@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import PublicLayout from "@/components/layout/PublicLayout";
 import SEOHead from "@/components/SEOHead";
+import { CURRENT_APP_VERSION } from "@shared/release";
 import { Link } from "wouter";
 import { ArrowRight, CheckCircle2, Shield, Zap, Target, BarChart3, FileText, Brain, Users, TrendingUp, Clock, Eye, Lightbulb, Radar, CalendarDays, Layers, Rocket, MapPin, GitBranch, PieChart, Gem, Download, Table, FileDown, Sparkles, Mail, HardDrive, Cpu, Handshake, Activity, Share2, BookOpen, Wand2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -363,7 +364,7 @@ export default function Landing() {
       <section className="py-24 px-6" data-testid="section-whats-new">
         <div className="max-w-6xl mx-auto">
           <p className="text-sm font-medium text-primary uppercase tracking-widest text-center mb-4">What's New</p>
-          <h2 className="text-3xl font-bold text-center mb-6">Recently shipped capabilities</h2>
+          <h2 className="text-3xl font-bold text-center mb-6">New in Orbit {CURRENT_APP_VERSION}</h2>
           <p className="text-center text-muted-foreground mb-16 max-w-2xl mx-auto">
             Orbit keeps evolving. Here are the latest features powering your go-to-market teams.
           </p>
@@ -372,18 +373,18 @@ export default function Landing() {
             {[
               {
                 icon: Cpu,
-                title: "Market Study Wizard",
-                desc: "Run an end-to-end AI market study from a URL or brief — competitor discovery, segment modeling, TAM/SAM sizing, opportunity matrix, and executive summary, exported as a branded PDF."
+                title: "Ask Orbit",
+                desc: "Ask questions of your existing intelligence and inspect validated source excerpts with dated citations. Enterprise/Unlimited access, private conversations, and a shared monthly attempt allowance."
               },
               {
                 icon: Activity,
-                title: "Market Segments & Opportunity Matrix",
-                desc: "AI-ranked market segments with Census-grounded TAM/SAM/SOM sizing and needs maps, plus a segment × need × channel GTM heatmap with ROI scores and top-opportunity highlights."
+                title: "Win / Loss Analysis",
+                desc: "Log real deal outcomes, review HubSpot imports, and compare wins and losses by competitor and segment. Evidence-backed battlecard note additions always require your approval."
               },
               {
                 icon: Share2,
-                title: "Direct Social Publishing",
-                desc: "One-click social connections for X, LinkedIn, Facebook, and Instagram — with direct X publishing including images, and a unified post editor across queue, calendar, and pipeline."
+                title: "Personal Saved Views",
+                desc: "Save and restore filters and sorting across prospects, campaign lists, and the marketing calendar. Views stay personal to your account and workspace in this browser."
               },
               {
                 icon: Mail,

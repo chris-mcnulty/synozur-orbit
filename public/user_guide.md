@@ -1,4 +1,6 @@
-# Synozur Orbit User Guide — v3.1
+# Synozur Orbit User Guide — v3.2.0
+
+**Release: 3.2.0 · November 21, 2026.** This guide describes the merged release; availability on a published site depends on that site's deployed version and your organization's plan and permissions.
 
 ## Table of Contents
 1. [Overview](#overview)
@@ -34,6 +36,10 @@
 31. [Settings & Configuration](#settings--configuration)
 32. [Administrator Guide](#administrator-guide)
 33. [Troubleshooting & FAQs](#troubleshooting--faqs)
+34. [Ask Orbit](#ask-orbit)
+35. [Win / Loss Analysis](#win--loss-analysis)
+36. [Personal Saved Views](#personal-saved-views)
+37. [Outreach Campaign Workspace](#outreach-campaign-workspace)
 
 ---
 
@@ -2702,10 +2708,92 @@ Synozur Orbit empowers your team with AI-driven competitive intelligence, enabli
 6. Set up Intelligence Briefing subscriptions
 7. Invite your team members
 
+## Ask Orbit
+
+Open **Home → Ask Orbit**, or `/app/ask-orbit`. This read-only evidence workspace requires Enterprise/Unlimited access and the Ask Orbit feature to be enabled.
+
+### Ask a question and inspect evidence
+
+1. Confirm the active organization and market before starting a conversation.
+2. Start a conversation and enter a question about your existing intelligence. Press **Enter** to ask or **Shift + Enter** to insert a line break.
+3. Read the selected source excerpts and open the dated citations to inspect the underlying records. Follow-up questions can refer to previous turns.
+4. Use **Stop** to cancel an active answer. You can name, reopen, and delete your own conversations.
+
+Answers contain validated **exact quotations**, not newly synthesized factual claims. Sources include authorized competitor profiles, recorded changes, briefings, baseline GTM/messaging plans, marketing plans, and baseline product roadmap items. Client-project records and non-baseline product roadmaps are not included in this release.
+
+Retrieval is bounded and is not an exhaustive search of every historical record or every character of a long document. Old or undated evidence is flagged; a missing result does not prove nothing happened. Plans describe intentions and prior AI analyses are not independent verification. Ask Orbit does not browse the live web, edit plans, create tasks, or send messages.
+
+### Allowance and privacy
+
+- The default allowance is **200 attempts per organization per UTC calendar month**, shared across its users and markets, including the Unlimited plan. Remaining usage is shown in the workspace.
+- Once a valid question reserves an attempt, success, insufficient evidence, provider failure, stopping, or disconnection still uses that attempt. An explicit retry is a new attempt; deleting a conversation does not restore usage.
+- Invalid/unauthorized requests and quota denials do not consume attempts. If configuration is unavailable, the workspace blocks new questions and explains the problem.
+- Conversations belong to their creator within the organization and market. Administrators do not receive access to another user's conversation history. Public or team sharing and dashboard pinning are not available in this release.
+
+---
+
+## Win / Loss Analysis
+
+Open **Sales → Win / Loss Analysis**, or `/app/sales/win-loss`. Access follows the organization's battlecard entitlement and your existing role permissions. Read-only users can inspect results; authorized editors can change records and approve battlecard additions.
+
+### Log a deal outcome
+
+Create an outcome with a deal label, close date, **won**, **lost**, or **no decision** result, and any available amount/currency, segment, reason codes, and supporting notes. Explicitly confirm competitor participation rather than treating every company associated with a CRM deal as a competitor. You can edit records and confirm deletion when a record should be removed. Manual logging works without HubSpot.
+
+### Import reviewed HubSpot outcomes
+
+1. Connect your organization's existing HubSpot account in **Settings → Integrations**, if needed.
+2. Open the HubSpot import area and map the relevant properties and closed pipeline stages. Custom stages need an explicit outcome mapping.
+3. Choose **Build complete preview** and wait for all pages. Connection, scope, rate-limit, or pagination errors must be resolved rather than accepting a silently partial import.
+4. Inspect and edit candidates, confirm competitor attribution and outcomes, and select the records to import. Nothing is selected by default.
+5. Choose **Import selected outcomes**. Existing records require explicit replacement confirmation; ordinary repeat imports do not create duplicates. If a preview expires, build a new preview.
+
+Importing does not write back to HubSpot, start an unattended sync, infer missing loss reasons, or authorize outreach.
+
+### Read analytics and review guidance
+
+Filter the outcome set to compare competitors, segments, dates, and currencies. **Win rate is wins divided by wins plus losses**; no-decision outcomes appear separately. Inspect missing-data coverage and sample sizes before drawing conclusions. Amounts remain separated by currency; Orbit does not convert or combine different currencies into one total.
+
+Generate evidence-backed themes from the selected outcomes and inspect their retained evidence. Review a proposed battlecard note separately before explicitly approving it. Approval requires an authorized editor and current evidence; a changed or deleted source can require regenerating the proposal. Themes never automatically rewrite a battlecard.
+
+---
+
+## Personal Saved Views
+
+Saved views are available in **outreach campaign prospect directories**, **outreach and marketing campaign lists**, and the **Master Marketing Calendar**.
+
+1. Set the available filters, search, sorting, or calendar view mode.
+2. Choose **Save view**, name it, and save. Select it later from **Personal views**.
+3. Use **Manage saved view** to apply the saved state again, update it with your current filters, rename it, or delete it.
+4. Use **Reset to defaults** to return to that surface's default filters. A **Modified** indicator means the current state differs from the selected saved view.
+
+The last-used valid view state is remembered when you return or reload. Explicit URL filters and item deep links take precedence. Up to **20 named views** can be saved per scoped surface.
+
+**Personal · this browser only:** preferences are isolated by user, organization, and applicable market/campaign. They are not synced between devices or shared with teammates, and clearing browser storage removes them. Browser storage being unavailable or a referenced filter becoming invalid may prevent restoration; the controls show a notice.
+
+Saved views are not marketing contact audience segments. They do not preserve selected recipients, open dialogs, unsaved editor contents, or action state, and applying a view never sends, schedules, exports, or changes a record.
+
+---
+
+## Outreach Campaign Workspace
+
+Open an outreach campaign from **Sales → Outreach**. The campaign starts on **Prospects** and separates work into:
+
+- **Overview:** campaign metrics, summary, and performance.
+- **Prospects:** find, filter, score, and work contacts. **Edit** remains directly on the contact row. **Add prospect** opens a dedicated dialog; save errors remain visible so you can correct and retry without retyping.
+- **Meetings:** booked/agreed meetings and meeting tools. Meeting links from other work areas open the relevant contact here.
+- **Setup:** campaign settings and messaging briefs, linked event context, private brief, availability, and the existing **Scheduling URL**.
+- **Next Steps:** pending campaign work and review actions.
+
+Switching tabs preserves unsaved setup input. Keep a configured booking link in the existing Scheduling URL field; no second booking-link field is needed. Approved outreach email drafts use HTML for clickable links while preserving reviewed plaintext internally. Existing mailbox drafts are not rewritten, and preparing a draft does not automatically send it.
+
+---
+
 **Need Help?** Submit a support ticket from the Support page or contact Synozur support at support@synozur.com
 
 ---
 
-*Document Version: 3.1*  
-*Last Updated: August 2026*  
+*Document Version: 3.2.0*
+
+*Last Updated: November 21, 2026*
 *For the latest updates, see changelog.md*

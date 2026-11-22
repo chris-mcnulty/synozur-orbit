@@ -57,7 +57,7 @@ export default function WhatsNewModal() {
           <div className="space-y-3">
             {data.highlights?.map((highlight: { emoji: string; text: string }, i: number) => (
               <div key={i} className="flex items-start gap-3 p-3 rounded-lg bg-muted/30" data-testid={`highlight-${i}`}>
-                <span className="text-lg">{highlight.emoji}</span>
+                {highlight.emoji && <span className="text-lg">{highlight.emoji}</span>}
                 <span className="text-sm">{highlight.text}</span>
               </div>
             ))}
