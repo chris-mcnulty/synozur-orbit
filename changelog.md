@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.2.0] - 2026-11-21
+
+### Added
+
+- **Ask Orbit** (`/app/ask-orbit`, Home → Ask Orbit): Enterprise/Unlimited read-only questions over authorized active-market intelligence, including competitor profiles, recorded changes, briefings, baseline GTM/messaging plans, marketing plans, and baseline product roadmaps. Answers select exact source excerpts with server-validated quotations, dated citations, and stale/insufficient-evidence warnings; they are not unrestricted AI summaries or live web research.
+- **Private Ask Orbit conversations**: Name, reopen, and delete your own conversations. Access remains scoped to the owner, tenant, and market. The default allowance is **200 submitted attempts per organization per UTC month**, shared across users and markets; reserved failed, stopped, or insufficient-evidence attempts also count. Ask Orbit never sends messages, changes plans, or creates tasks.
+- **Win / Loss Analysis** (`/app/sales/win-loss`, Sales): Create, edit, and delete deal outcomes with explicit competitor attribution, won/lost/no-decision results, segments, reason codes, supporting notes, amounts, currencies, and provenance.
+- **Reviewed HubSpot outcome imports**: Map custom deal properties and closed pipeline stages, build a complete paginated preview, review and select rows, and explicitly confirm replacements. Imports are read-only toward HubSpot, deduplicated, and do not infer competitor participation or missing loss reasons.
+- **Outcome analytics and evidence**: Filter competitor/segment results, inspect win-rate denominators and missing-data coverage, and keep currency totals separate. AI themes retain outcome evidence; adding a proposed battlecard note requires a separate authorized approval and current evidence.
+- **Personal saved workspace views**: Remember filters/sorting and save, apply, update, rename, or delete named views for outreach prospects, outreach and marketing campaign lists, and the Master Marketing Calendar. Up to 20 views per scoped surface; personal to the current browser, not synced across devices or shared with teammates. Explicit deep links override remembered state.
+
+### Changed
+
+- **Focused outreach campaign navigation**: Overview, Prospects, Meetings, Setup, and Next Steps are separate tabs; Prospects opens initially. Switching work areas preserves unsaved input, and meeting entry points open the appropriate meeting.
+- **Release surfaces**: Public release notes, the signed-in What's New splash, landing-page highlights, backlog, and user guide now describe the 3.2.0 release. Earlier release history is retained.
+
+### Fixed
+
+- **Add prospect discoverability**: Opens a dedicated dialog instead of an off-screen inline form, with persistent validation errors and retry preservation.
+- **Outreach Outlook drafts**: Approved email drafts use HTML with clickable web links while preserving the reviewed plaintext internally; existing mailbox drafts are not rewritten and approval does not automatically send email.
+
+---
+
 ## [3.1.0] - 2026-08-16
 
 ### Added

@@ -1,10 +1,45 @@
 import React from "react";
 import PublicLayout from "@/components/layout/PublicLayout";
 import SEOHead from "@/components/SEOHead";
+import { CURRENT_APP_VERSION, APP_RELEASE_DATE_LABEL } from "@shared/release";
 import { Link } from "wouter";
 import { ArrowLeft, CheckCircle2, Plus, Sparkles, Wrench, AlertTriangle, Shield } from "lucide-react";
 
 const changelogEntries = [
+  {
+    version: CURRENT_APP_VERSION,
+    date: APP_RELEASE_DATE_LABEL,
+    sections: [
+      {
+        type: "added",
+        items: [
+          {
+            category: "Ask Orbit",
+            features: [
+              "Enterprise/Unlimited read-only evidence answers with validated exact excerpts, dated source links, and explicit evidence limitations",
+              "Private named conversations with reopen/delete controls and a shared monthly attempt allowance"
+            ]
+          },
+          {
+            category: "Win / Loss Analysis",
+            features: [
+              "Manual deal outcome logging and reviewed, read-only HubSpot imports with custom field and closed-stage mapping",
+              "Competitor and segment analytics with explicit win-rate denominators, missing-data coverage, and separate currency totals",
+              "Evidence-backed themes and battlecard note additions that require explicit approval"
+            ]
+          },
+          {
+            category: "Personal Views & Outreach Navigation",
+            features: [
+              "Named browser-local saved views and remembered filters for prospects, campaign lists, and the Master Marketing Calendar",
+              "Separate Overview, Prospects, Meetings, Setup, and Next Steps campaign tabs that preserve unsaved work",
+              "Dedicated Add prospect dialog with persistent validation and retry feedback"
+            ]
+          }
+        ]
+      }
+    ]
+  },
   {
     version: "3.1.0",
     date: "August 16, 2026",

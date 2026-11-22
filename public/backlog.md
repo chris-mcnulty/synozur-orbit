@@ -2,6 +2,17 @@
 
 > This is the canonical, publicly viewable planning document. The Roadmap contains work committed to a dated timeframe, usually a quarter. The Backlog contains undated ideas and work that has not been committed to a delivery date. Completed work dated before June 30, 2026 is recorded in the history section at the bottom.
 
+## Current Release — 3.2.0 (November 21, 2026)
+
+Release documentation reflects the merged application code; production receives these changes when this release is published. See the [changelog](/app/changelog) and [user guide](/app/guide) for usage and release details.
+
+- **Ask Orbit — first release implemented**: Enterprise/Unlimited, read-only validated source excerpts and dated citations, owner-private conversations, and a shared monthly attempt allowance. Retrieval is bounded, not exhaustive; live research, assistant write actions, shared answers, and dashboard pinning are not included.
+- **Win / Loss Analysis — implemented**: Manual outcome logging, reviewed read-only HubSpot imports, filtered analytics with currency separation, evidence-backed themes, and explicitly approved battlecard note additions.
+- **Personal saved views — first release implemented**: Browser-local remembered filters and named views across prospects, campaign lists, and the Master Marketing Calendar. Cross-device sync, sharing, and sidebar pinning are not included.
+- **Outreach campaign navigation — implemented**: Separate Overview, Prospects, Meetings, Setup, and Next Steps tabs, preserving unsaved input, plus a dedicated Add prospect dialog.
+
+The capability entries below retain unfinished extensions separately; a completed first release does not imply every future enhancement is delivered.
+
 ## Priority 1: Critical (Must Have for Launch)
 
 ### 1.1 SSO Authentication (Microsoft Entra ID + Google)
@@ -397,11 +408,11 @@ Prevent new social connections from silently selecting the wrong company page:
 **Effort**: Medium
 
 #### Competitor Document Uploads
-**Status**: Not implemented
+**Status**: Implemented
 Allow users to upload documents about competitors (whitepapers, case studies, sales collateral, product sheets) to enrich competitive intelligence:
-- [ ] Document upload UI similar to company grounding documents
-- [ ] Text extraction and indexing
-- [ ] Include in AI analysis context
+- [x] Competitor-scoped document upload and management UI
+- [x] Document text extraction for grounding
+- [x] Include uploaded competitor documents in AI analysis context
 **Effort**: Medium
 
 #### Vega Launchpad Export from Marketing Planner
@@ -545,13 +556,13 @@ These candidates are logged for consideration and are not committed to a quarter
 ### Chat & Collaboration Surfaces
 
 #### Slack & Microsoft Teams Integration
-**Status**: Proposed
+**Status**: Incoming-webhook notifications implemented; OAuth bots and slash commands remain proposed
 **Why**: Customers live in chat. Pushing competitor alerts, briefing summaries, and action-item notifications into Slack/Teams channels turns Orbit from a destination into an always-on signal.
 - [ ] OAuth app for Slack (bot token) and Teams (Graph + bot framework)
 - [ ] Channel routing per tenant: competitor alerts, briefing digests, support replies, plan-limit warnings
 - [ ] Slash commands: `/orbit competitor <name>`, `/orbit briefing latest`, `/orbit action items`
 - [ ] Per-user mute / per-channel digest cadence settings
-- [ ] Reuse `alert-dispatch` service as the delivery fan-out
+- [x] Tenant-configured Slack/Teams incoming webhooks with notification fan-out and event-category selection
 **Effort**: High
 
 #### AI Conversational Intelligence Assistant ("Ask Orbit")
@@ -609,12 +620,12 @@ These candidates are logged for consideration and are not committed to a quarter
 ### New Intelligence Domains
 
 #### Competitor Pricing Intelligence Tracker
-**Status**: Proposed
+**Status**: Implemented
 **Why**: Pricing changes are among the most actionable competitive signals but get lost in generic page diffs. A specialised extractor and change feed is high-leverage.
-- [ ] Dedicated pricing-page URL on each competitor with structured-data extraction (plans, tiers, monthly/annual, features)
-- [ ] Change history with side-by-side diff and AI-summarised "what changed and why it matters"
-- [ ] Pricing-event alerts routed through existing alert thresholds
-- [ ] Pricing snapshot section in battlecards and PDF reports
+- [x] Dedicated pricing-page URL and structured tier extraction
+- [x] Pricing snapshot history and AI-summarised change comparison
+- [x] Scheduled pricing monitoring and change notifications
+- [x] Pricing snapshots in battlecard PDF exports
 **Effort**: Medium-High
 
 #### Win/Loss Analysis Module
