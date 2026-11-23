@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { rollupPosts, batchSourceOf } from "@shared/social-rollup";
+import { isUnusedSocialPost } from "@shared/unused-social-posts";
 import { deriveBulkDeliveryScope, postPassesScopeFilters as _postPassesScopeFilters } from "@/lib/bulk-delivery-scope";
 import { OptimizedThumbnail, thumbnailUrl, buildSrcSet } from "@/components/ui/optimized-thumbnail";
 import AppLayout from "@/components/layout/AppLayout";
@@ -308,6 +309,10 @@ interface GeneratedPost {
   publishedUrl?: string;
   publishError?: string;
   publishAttemptCount?: number;
+  publishClaimToken?: string | null;
+  publishClaimOwner?: string | null;
+  publishClaimExpiresAt?: string | null;
+  publishNextAttemptAt?: string | null;
   linkUrl?: string | null;
   linkLabel?: string | null;
   sourceBriefId?: string | null;
@@ -841,6 +846,18 @@ export default function CampaignDetailPage() {
     () => new Set(postBatches.batches.map((b) => b.key)),
     [postBatches.batches],
   );
+  const visibleUnusedPosts = posts.filter(p => {
+    const src = batchSourceOf(p);
+    if (batchFilter ? src !== batchFilter : src != null && batchKeySet.has(src)) return false;
+    if (postAccountFilter !== "all" && p.socialAccountId !== postAccountFilter) return false;
+    return postPassesScopeFilters(p) && isUnusedSocialPost(p);
+  });
+  const unusedInBatch = (p: GeneratedPost) => isUnusedSocialPost(p)
+    && (postAccountFilter === "all" || p.socialAccountId === postAccountFilter)
+    && postPassesScopeFilters(p);
+  const displayedPostBatches = postFilter === "unused"
+    ? postBatches.batches.filter(b => b.posts.some(unusedInBatch))
+    : postBatches.batches;
   // Count of unscheduled drafts visible under every active filter (platform,
   // lifecycle, date range, account, batch drill, and status-list).  Mirrors the
   // predicate used by _bulkFilteredIds so the button label and the actual
@@ -855,6 +872,7 @@ export default function CampaignDetailPage() {
           else if (isBatched) return false;
           if (postAccountFilter !== "all" && p.socialAccountId !== postAccountFilter) return false;
           if (!postPassesScopeFilters(p)) return false;
+          if (postFilter === "unused") return isUnusedSocialPost(p);
           if (postFilter === "all") return p.status !== "deleted";
           if (postFilter === "active") return p.status !== "deleted" && p.status !== "rejected" && p.status !== "archived";
           if (postFilter === "missing_image") return p.status !== "deleted" && !p.overrideImageUrl && !p.overrideBrandAssetId;
@@ -1126,14 +1144,19 @@ export default function CampaignDetailPage() {
   });
 
   const wipeDraftPostsMutation = useMutation({
-    mutationFn: async () => {
-      const r = await fetch(`/api/campaigns/${id}/generated-posts`, { method: "DELETE", credentials: "include" });
+    mutationFn: async (ids: string[]) => {
+      const r = await fetch(`/api/campaigns/${id}/generated-posts`, {
+        method: "DELETE", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Failed to wipe posts");
-      return r.json() as Promise<{ deleted: number }>;
+      return r.json() as Promise<{ deleted: number; skipped: number }>;
     },
-    onSuccess: (d: { deleted: number }) => {
+    onSuccess: (d: { deleted: number; skipped: number }) => {
       queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${id}/generated-posts`] });
-      toast({ title: `${d.deleted} draft post${d.deleted !== 1 ? "s" : ""} cleared`, description: "Ready to generate fresh on-mission posts." });
+      setPostSelectedIds(new Set());
+      toast({ title: `${d.deleted} unused post${d.deleted !== 1 ? "s" : ""} deleted`, description: d.skipped ? `${d.skipped} changed or protected post(s) were kept. Scheduled and posted posts were preserved.` : "Scheduled, posted, exported, and publishing posts were preserved." });
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
@@ -3474,23 +3497,31 @@ export default function CampaignDetailPage() {
                   </Button>
                 </div>
               )}
-              {posts.filter(p => !["exported", "scheduled_external", "published", "posted", "delivered"].includes(p.status)).length > 0 && (
+              {posts.length > 0 && (
                 <Button
                   variant="ghost"
                   size="sm"
                   className="gap-1.5 text-muted-foreground hover:text-destructive"
                   onClick={() => {
-                    const count = posts.filter(p => !["exported", "scheduled_external", "published", "posted", "delivered"].includes(p.status)).length;
-                    if (window.confirm(`Delete all ${count} draft post${count !== 1 ? "s" : ""}? This cannot be undone — but you can regenerate them.`)) {
-                      wipeDraftPostsMutation.mutate();
+                    if (postFilter !== "unused") {
+                      setPostFilter("unused");
+                      setPostSelectedIds(new Set());
+                      setPostTimeFilter("all");
+                      setPostDateFrom("");
+                      setPostDateTo("");
+                      return;
+                    }
+                    const ids = visibleUnusedPosts.map(p => p.id);
+                    if (window.confirm(`Permanently delete these ${ids.length} visible unused post(s) from ${batchFilter ? "this batch" : "the individual posts shown"}? Includes approved posts with no scheduled date. Scheduled, posted, exported, publishing, and previously attempted posts are kept. Other batches and hidden posts are not affected. This cannot be undone.`)) {
+                      wipeDraftPostsMutation.mutate(ids);
                     }
                   }}
-                  disabled={wipeDraftPostsMutation.isPending}
-                  title="Delete all drafts so you can regenerate on-mission posts"
+                  disabled={wipeDraftPostsMutation.isPending || (postFilter === "unused" && visibleUnusedPosts.length === 0)}
+                  title="Review and delete only visible unused, unscheduled posts, including approved leftovers"
                   data-testid="button-wipe-draft-posts"
                 >
                   {wipeDraftPostsMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                  Clear drafts
+                  {postFilter === "unused" ? `Delete unused visible (${visibleUnusedPosts.length})` : "Review unused posts"}
                 </Button>
               )}
               {jobStatus?.status === "completed" && posts.length > 0 && (
@@ -3542,6 +3573,7 @@ export default function CampaignDetailPage() {
                       else if (isBatched) return false;
                       if (postAccountFilter !== "all" && p.socialAccountId !== postAccountFilter) return false;
                       if (!postPassesScopeFilters(p)) return false;
+                      if (postFilter === "unused") return isUnusedSocialPost(p);
                       if (postFilter === "all") return p.status !== "deleted";
                       if (postFilter === "active") return p.status !== "deleted" && p.status !== "rejected" && p.status !== "archived";
                       if (postFilter === "missing_image") return p.status !== "deleted" && !p.overrideImageUrl && !p.overrideBrandAssetId;
@@ -3668,13 +3700,14 @@ export default function CampaignDetailPage() {
             {posts.length > 0 && (
               <div className="flex items-center gap-2 flex-wrap">
                 <Filter className="w-3.5 h-3.5 text-muted-foreground" />
-                <Select value={postFilter} onValueChange={setPostFilter}>
-                  <SelectTrigger className="w-36" data-testid="select-post-filter">
+                <Select value={postFilter} onValueChange={value => { setPostFilter(value); setPostSelectedIds(new Set()); }}>
+                  <SelectTrigger className="w-48" data-testid="select-post-filter">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="active">Active</SelectItem>
                     <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="unused">Unused / unscheduled</SelectItem>
                     <SelectItem value="approved">Approved</SelectItem>
                     <SelectItem value="rejected">Rejected</SelectItem>
                     <SelectItem value="missing_image">Missing image</SelectItem>
@@ -3859,6 +3892,22 @@ export default function CampaignDetailPage() {
               </div>
             )}
 
+            {postFilter === "unused" && (
+              <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="unused-posts-help">
+                Showing unused posts with no scheduled date, including approved leftovers.
+                Scheduled, posted, exported, publishing, and previously attempted posts are protected.
+                Open a batch to review its leftovers, then use “Delete unused visible” to permanently remove only the posts shown.
+                Account and platform filters still apply; other batches are not deleted.
+                {visibleUnusedPosts.length === 0 && (
+                  <p className="mt-1 font-medium">
+                    {batchFilter || displayedPostBatches.length === 0
+                      ? "No unused posts match this view."
+                      : "Open a batch below to review and delete its unused posts."}
+                  </p>
+                )}
+              </div>
+            )}
+
             {campaign?.alwaysHashtags && campaign.alwaysHashtags.length > 0 && (
               <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
                 <span className="font-medium">Always include:</span>
@@ -3907,19 +3956,21 @@ export default function CampaignDetailPage() {
             ) : (
               <div className="space-y-4">
                 {/* WS4: collapse dense batches so we don't show a wall of identical posts */}
-                {!batchFilter && postBatches.batches.length > 0 && (
+                {!batchFilter && displayedPostBatches.length > 0 && (
                   <div className="space-y-2" data-testid="batch-overview">
                     <p className="text-xs text-muted-foreground">
-                      {postBatches.batches.length} social {postBatches.batches.length === 1 ? "batch" : "batches"} —
+                      {displayedPostBatches.length} social {displayedPostBatches.length === 1 ? "batch" : "batches"} —
                       open one to review and act on its posts.
                     </p>
-                    {postBatches.batches.map((b) => (
+                    {displayedPostBatches.map((b) => (
                       <Card key={b.key} data-testid={`batch-${b.key}`}>
                         <CardContent className="py-3 flex items-center justify-between gap-3 flex-wrap">
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <Share2 className="w-4 h-4 text-muted-foreground" />
-                              <span className="font-medium text-sm">{b.count} social posts</span>
+                              <span className="font-medium text-sm">
+                                {postFilter === "unused" ? `${b.posts.filter(unusedInBatch).length} unused / ${b.count} total posts` : `${b.count} social posts`}
+                              </span>
                               {b.posts[0]?.conferenceId && <Badge variant="outline" className="text-[10px]">Event</Badge>}
                             </div>
                             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
@@ -3967,6 +4018,7 @@ export default function CampaignDetailPage() {
                   else if (isBatched) return false;
                   if (postAccountFilter !== "all" && p.socialAccountId !== postAccountFilter) return false;
                   if (!postPassesScopeFilters(p)) return false;
+                  if (postFilter === "unused") return isUnusedSocialPost(p);
                   if (postFilter === "all") return p.status !== "deleted";
                   if (postFilter === "active") return p.status !== "deleted" && p.status !== "rejected" && p.status !== "archived";
                   if (postFilter === "missing_image") return p.status !== "deleted" && !p.overrideImageUrl && !p.overrideBrandAssetId;

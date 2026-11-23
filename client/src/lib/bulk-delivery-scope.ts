@@ -7,9 +7,10 @@
  */
 
 import { batchSourceOf } from "@shared/social-rollup";
+import { isUnusedSocialPost, type CleanupPost } from "@shared/unused-social-posts";
 
 /** Minimal post shape required by the scope predicates. */
-export interface ScopablePost {
+export interface ScopablePost extends CleanupPost {
   id: string;
   platform: string;
   status: string;
@@ -110,6 +111,7 @@ export function deriveBulkDeliveryScope(
       if (!postPassesScopeFilters(p, filters)) return false;
 
       // Status / content filter
+      if (filters.postFilter === "unused") return isUnusedSocialPost(p);
       if (filters.postFilter === "all") return p.status !== "deleted";
       if (filters.postFilter === "active")
         return (
