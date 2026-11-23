@@ -1338,6 +1338,14 @@ After creating a campaign:
 - Posts automatically inherit the lead image from their source content asset
 - Override with a brand asset from your Brand Library if desired
 
+**Clean up unused posts after approvals:**
+1. Click **Review unused posts**, or choose **Unused / unscheduled** in the post filter.
+2. Open the batch you want to clean. The filter includes approved posts with no scheduled date, along with draft, rejected, and archived leftovers.
+3. Review the visible posts. Account and platform filters can narrow the cleanup.
+4. Click **Delete unused visible (N)** and confirm the exact count. This permanently deletes only those visible unused posts—not other batches or hidden posts. Individual selections do not narrow this action; its label and confirmation refer to all visible unused posts.
+
+Scheduled posts (including dated drafts), posted/published posts, exported or externally scheduled posts, and posts with publishing attempts, errors, retries, or claims are protected. Failed or uncertain delivery attempts require separate review, not cleanup. Eligibility is checked again when deleting; posts that became scheduled or protected after review are kept. Deletion cannot be undone. The former campaign-wide **Clear drafts** action has been replaced with this safer workflow.
+
 ### CSV Export
 
 Export your approved posts for use in social media scheduling tools:

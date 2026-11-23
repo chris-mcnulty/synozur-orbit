@@ -1,4 +1,5 @@
 import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide, isCascadiaAccount, CASCADIA_CONTENT_ANGLES, socialCaptionForDelivery } from "../services/social-editorial-policy";
+import { unusedSocialPostsWhere } from "../services/unused-social-posts";
 /**
  * Saturn Marketing Integration Routes
  *
@@ -4006,22 +4007,23 @@ export function registerSaturnMarketingRoutes(app: Express) {
     }
   });
 
-  // Bulk-wipe all non-published posts for a campaign so the team can regenerate
-  // from scratch. Preserves anything already exported, published, or delivered.
+  // Cleanup requires explicit reviewed IDs; never wipe an entire campaign.
   app.delete("/api/campaigns/:id/generated-posts", async (req, res) => {
     if (!await guardFeature(req, res, "socialPosts")) return;
     try {
+      const ids = req.body?.ids;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 5000
+        || ids.some((id: unknown) => typeof id !== "string" || !id.trim())) {
+        return res.status(400).json({ error: "Provide 1–5000 reviewed unused post IDs. Campaign-wide deletion is not supported." });
+      }
       const ctx = await getRequestContext(req);
       const [campaign] = await db.select().from(campaigns)
         .where(and(eq(campaigns.id, req.params.id), eq(campaigns.tenantDomain, ctx.tenantDomain)));
       if (!campaign) return res.status(404).json({ error: "Campaign not found" });
       const deleted = await db.delete(generatedPosts)
-        .where(and(
-          eq(generatedPosts.campaignId, campaign.id),
-          inArray(generatedPosts.status, ["draft", "approved", "scheduled", "failed", "deleted", "rejected"]),
-        ))
+        .where(unusedSocialPostsWhere(ctx.tenantDomain, campaign.id, ids))
         .returning({ id: generatedPosts.id });
-      res.json({ deleted: deleted.length });
+      res.json({ deleted: deleted.length, skipped: new Set(ids).size - deleted.length });
     } catch (err: any) {
       console.error("[Wipe Posts Error]", err.message);
       res.status(500).json({ error: "Failed to wipe posts" });

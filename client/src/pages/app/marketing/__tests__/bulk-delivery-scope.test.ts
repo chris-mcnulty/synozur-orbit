@@ -52,6 +52,32 @@ const defaultFilters: ScopeFilters = {
   batchKeySet: new Set(),
 };
 
+describe("unused cleanup view scope", () => {
+  const posts = [
+    makePost({ id: "approved-leftover", generationJobId: "batch-a", socialAccountId: "account-a" }),
+    makePost({ id: "draft-leftover", generationJobId: "batch-a", socialAccountId: "account-a", status: "draft" }),
+    makePost({ id: "scheduled", generationJobId: "batch-a", socialAccountId: "account-a", scheduledDate: "2026-12-01" }),
+    makePost({ id: "posted", generationJobId: "batch-a", socialAccountId: "account-a", publishedAt: "2026-11-21" }),
+    makePost({ id: "publishing", generationJobId: "batch-a", socialAccountId: "account-a", publishClaimToken: "claim" }),
+    makePost({ id: "other-account", generationJobId: "batch-a", socialAccountId: "account-b" }),
+    makePost({ id: "other-batch", generationJobId: "batch-b", socialAccountId: "account-a" }),
+    makePost({ id: "other-platform", generationJobId: "batch-a", socialAccountId: "account-a", platform: "instagram" }),
+    makePost({ id: "standalone" }),
+  ];
+  it("shows only eligible leftovers from the drilled batch, account, and platform", () => {
+    expect(deriveBulkDeliveryScope(posts, new Set(), {
+      ...defaultFilters, postFilter: "unused", batchFilter: "batch-a",
+      batchKeySet: new Set(["batch-a", "batch-b"]),
+      postAccountFilter: "account-a", postPlatformFilter: "linkedin",
+    })).toEqual(["approved-leftover", "draft-leftover"]);
+  });
+  it("never includes posts in collapsed batches in the individual visible scope", () => {
+    expect(deriveBulkDeliveryScope(posts, new Set(), {
+      ...defaultFilters, postFilter: "unused", batchKeySet: new Set(["batch-a", "batch-b"]),
+    })).toEqual(["standalone"]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // postPassesScopeFilters
 // ---------------------------------------------------------------------------
