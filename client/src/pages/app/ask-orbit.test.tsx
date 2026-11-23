@@ -87,10 +87,51 @@ function deferred<T>() {
 
 afterEach(() => {
   cleanup();
+  document.documentElement.classList.remove("dark");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   testContext.tenant = "tenant-original";
   testContext.market = "market-original";
+});
+
+describe("Ask Orbit app-theme integration", () => {
+  const expectThemeTokens = (container: HTMLElement) => {
+    const classes = Array.from(container.querySelectorAll("[class]"))
+      .map((node) => node.getAttribute("class")).join(" ");
+    expect(classes).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|font-display|\bbg-white\b|\btext-white\b/i);
+    expect(classes).toContain("text-muted-foreground");
+  };
+
+  it.each(["light", "dark"])("uses shared theme styling for the %s workspace and evidence", async (theme) => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/ask-orbit") {
+        return jsonResponse(workspace([{ id: "theme", title: "Theme evidence", updatedAt: new Date().toISOString() }]));
+      }
+      return jsonResponse(conversation("theme", "Theme evidence", [{
+        id: "evidence-turn", question: "What do our records support?", status: "completed", error: null,
+        answer: {
+          text: "An exact excerpt from the stored record.",
+          limitations: ["Stored evidence is not independently verified."],
+          citations: [{
+            sourceId: "source-1", title: "Market evidence", url: "/app/research",
+            date: "2026-11-21", quote: "An exact excerpt from the stored record.", stale: true,
+          }],
+        },
+      }]));
+    }));
+    const { container } = render(<AskOrbitPage />);
+    await screen.findByText("New question");
+    expectThemeTokens(container);
+    expect(screen.getByRole("button", { name: /Ask Orbit/ }).classList.contains("bg-primary")).toBe(true);
+    expect(screen.getByRole("textbox", { name: "Ask your records" })).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Theme evidence"));
+    await screen.findByText("Limitations");
+    expect(screen.getByText("This source may be out of date.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Market evidence/ }).getAttribute("href")).toBe("/app/research");
+    expectThemeTokens(container);
+  });
 });
 
 describe("Ask Orbit focused helpers", () => {
