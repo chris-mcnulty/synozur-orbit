@@ -43,6 +43,7 @@ import { SOCIAL_POST_NO_SLOP_RULES } from "../services/social-post-writing-quali
 import { guardFeature } from "./helpers";
 import { resolveSocialPostImages } from "../services/social-post-images";
 import { cancelQueuedPosts } from "../services/social-queue-cancel";
+import { deleteSocialPost, POST_DELETE_PUBLISH_CONFLICT } from "../services/delete-social-post";
 import {
   CampaignAccountLinkError,
   ensureCampaignSocialAccountLink,
@@ -597,21 +598,9 @@ export function registerMarketingPostsRoutes(app: Express) {
     if (!await guardFeature(req, res, "socialPosts")) return;
     try {
       const ctx = await getRequestContext(req);
-      const [post] = await db.select().from(generatedPosts).where(and(
-        eq(generatedPosts.id, req.params.id),
-        eq(generatedPosts.tenantDomain, ctx.tenantDomain),
-      ));
-      if (!post) return res.status(404).json({ error: "Post not found" });
-      // Archive post-wrap marketing links embedded in this post's content before deleting
-      if (post.campaignId && post.content) {
-        const slugs = [...post.content.matchAll(/\/r\/([a-z0-9]+)/gi)].map(m => m[1]);
-        if (slugs.length > 0) {
-          await db.update(marketingLinks).set({ status: "archived", updatedAt: new Date() }).where(
-            and(eq(marketingLinks.campaignId, post.campaignId), eq(marketingLinks.source, "post-wrap"), inArray(marketingLinks.slug, slugs))
-          );
-        }
-      }
-      await db.delete(generatedPosts).where(eq(generatedPosts.id, post.id));
+      const result = await deleteSocialPost(ctx.tenantDomain, req.params.id, { archiveWrappedLinks: true });
+      if (result === "not_found") return res.status(404).json({ error: "Post not found" });
+      if (result === "publishing") return res.status(409).json({ error: POST_DELETE_PUBLISH_CONFLICT });
       res.status(204).send();
     } catch (err: any) {
       console.error("[Post Delete Error]", err.message);

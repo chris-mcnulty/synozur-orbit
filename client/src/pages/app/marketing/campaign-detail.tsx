@@ -1372,7 +1372,7 @@ export default function CampaignDetailPage() {
         method: "DELETE",
         credentials: "include",
       });
-      if (!r.ok) throw new Error("Delete failed");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Delete failed");
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${id}/generated-posts`] });
