@@ -1,5 +1,6 @@
 import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide, isCascadiaAccount, CASCADIA_CONTENT_ANGLES, socialCaptionForDelivery } from "../services/social-editorial-policy";
 import { unusedSocialPostsWhere } from "../services/unused-social-posts";
+import { deleteSocialPost, POST_DELETE_PUBLISH_CONFLICT } from "../services/delete-social-post";
 /**
  * Saturn Marketing Integration Routes
  *
@@ -4037,8 +4038,9 @@ export function registerSaturnMarketingRoutes(app: Express) {
       const [campaign] = await db.select().from(campaigns)
         .where(and(eq(campaigns.id, req.params.campaignId), eq(campaigns.tenantDomain, ctx.tenantDomain)));
       if (!campaign) return res.status(404).json({ error: "Campaign not found" });
-      await db.delete(generatedPosts)
-        .where(and(eq(generatedPosts.id, req.params.postId), eq(generatedPosts.campaignId, campaign.id)));
+      const result = await deleteSocialPost(ctx.tenantDomain, req.params.postId, { campaignId: campaign.id });
+      if (result === "not_found") return res.status(404).json({ error: "Post not found" });
+      if (result === "publishing") return res.status(409).json({ error: POST_DELETE_PUBLISH_CONFLICT });
       res.status(204).send();
     } catch (err: any) {
       console.error("[Generated Post Delete Error]", err.message);
