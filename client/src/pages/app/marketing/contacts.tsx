@@ -75,6 +75,8 @@ import HubspotRolloutReadiness from "@/components/marketing/HubspotRolloutReadin
 import { CONTACT_IMPORT_FIELDS, initialContactImportMapping, type ContactImportMapping, type ImportDecision, type summarizeContactImport } from "@shared/contact-import";
 import { getTabContextSnapshot, getTabContextHeaders, subscribeTabContext } from "@/lib/tabContext";
 import ContactImportEvidence from "@/components/marketing/ContactImportEvidence";
+import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
+import type { ContactProtectionFilters as ProtectionFilterValues } from "@shared/contact-protection-filters";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -970,6 +972,9 @@ export default function ContactsPage() {
   const [q, setQ] = useState("");
   const [lifecycle, setLifecycle] = useState<string>("");
   const [origin, setOrigin] = useState<string>("");
+  const [protectionFilters, setProtectionFilters] = useState<ProtectionFilterValues>({
+    subscription: "", importHold: "", contactView: "",
+  });
   const [selectedContact, setSelectedContact] = useState<MarketingContact | null>(null);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<MarketingContact | null>(null);
@@ -988,9 +993,14 @@ export default function ContactsPage() {
   if (debouncedQ) params.set("q", debouncedQ);
   if (lifecycle) params.set("lifecycle", lifecycle);
   if (origin) params.set("source", origin);
+  for (const [key, value] of Object.entries(protectionFilters)) {
+    if (value) params.set(key, value);
+  }
+  const hasFilters = !!(debouncedQ || lifecycle || origin || protectionFilters.subscription ||
+    protectionFilters.importHold || protectionFilters.contactView);
 
   const { data, isLoading, isError } = useQuery<ContactsResponse>({
-    queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin],
+    queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin, protectionFilters],
     queryFn: async () => {
       const res = await fetch(`/api/marketing-contacts?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load contacts");
@@ -1157,6 +1167,14 @@ export default function ContactsPage() {
               </Select>
             </div>
 
+            <ContactProtectionFilters value={protectionFilters} onChange={value => {
+              setProtectionFilters(value); setPage(1);
+            }} />
+            {hasFilters && <Button variant="ghost" size="sm" className="mb-3" onClick={() => {
+              setQ(""); setLifecycle(""); setOrigin("");
+              setProtectionFilters({subscription:"", importHold:"", contactView:""}); setPage(1);
+            }}>Clear all filters</Button>}
+
             {/* Table */}
             <Card>
               <CardHeader className="pb-2">
@@ -1177,7 +1195,7 @@ export default function ContactsPage() {
                   <div className="text-center py-16">
                     <Users className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
                     <p className="text-sm text-muted-foreground">
-                      {debouncedQ || lifecycle || origin
+                      {hasFilters
                         ? "No contacts match your filters."
                         : "No contacts yet. Events from your website will appear here once the webhook is configured."}
                     </p>
