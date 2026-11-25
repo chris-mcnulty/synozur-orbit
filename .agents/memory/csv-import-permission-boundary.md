@@ -19,7 +19,7 @@ The user reports that Wix can assign “never subscribed” when new contacts ar
 
 **Why:** Source administrative status may be incorrect. Preserve genuine unsubscribes, but distinguish a documented source-data correction from a new recipient opt-in.
 
-**How to apply:** Do not assume all “never subscribed” records have consent or treat them as explicit opt-outs. Any correction workflow must require supporting permission evidence and preserve independent delivery protections.
+**How to apply:** Do not assume all “never subscribed” records have consent or treat them as explicit opt-outs. Corrections require documented existing permission for the original address and an explicit admin confirmation. Permission evidence may predate the import and be older than 30 days: this reviews an existing permission record, not a fresh recipient opt-in. Preserve original source evidence and every independent delivery protection.
 
 Import regression tests must exercise the same request-body limits as production, not install a more permissive parser only in the test harness.
 

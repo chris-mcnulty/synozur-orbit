@@ -6,6 +6,8 @@ export const importHoldReviewRequest = z.object({
   decision: z.enum(["release", "retain"]),
   reason: z.string().trim().min(10).max(4000),
   evidenceType: z.enum(["affirmative_permission", "delivery_risk_resolution"]),
+  permissionBasis: z.enum(["new_permission", "wix_entry_correction"]).optional(),
+  existingPermissionConfirmed: z.boolean().optional(),
   evidenceReference: z.string().trim().min(10).max(2000),
   evidenceSummary: z.string().trim().min(20).max(8000),
   evidenceObservedAt: z.string().datetime({ offset: true }),
@@ -27,6 +29,7 @@ export interface ImportHoldReview {
   evidenceReference: string;
   evidenceSummary: string;
   evidenceObservedAt: string;
+  permissionBasis?: "new_permission" | "wix_entry_correction";
   reviewedEmail: string;
   createdAt: string;
 }

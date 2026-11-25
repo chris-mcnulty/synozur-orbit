@@ -51,8 +51,51 @@ describe("explicit imported hold review", () => {
     expect(m.api).toHaveBeenCalledWith("POST", "/api/marketing-contacts/contact/import-protections/protection/reviews",
       expect.objectContaining({hold:"no_affirmative_permission",decision:"release",evidenceType:"affirmative_permission",expectedEmail:"person@example.test"}));
     fireEvent.change(screen.getByLabelText("Hold to review"), {target:{value:"catch-all"}});
+    fireEvent.change(screen.getByLabelText("Evidence collected at"), { target: { value: "2026-11-24T10:00" } });
     await m.mutations.at(-1).mutationFn("retain");
     expect(m.api.mock.calls.at(-1)?.[2]).toMatchObject({hold:"catch-all",decision:"retain",evidenceType:"delivery_risk_resolution"});
+  });
+  it("requires documented permission and an explicit confirmation for a Wix correction", async () => {
+    render(<ContactImportEvidence contactId="contact" />); open();
+    fireEvent.change(screen.getByLabelText("Permission review basis"), {target:{value:"wix_entry_correction"}});
+    expect(screen.getByText(/Existing evidence may predate this import/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Review reason"), {target:{value:"Wix manual entry incorrectly set the status"}});
+    fireEvent.change(screen.getByLabelText("Supporting evidence reference"), {target:{value:"Original signup record 12345"}});
+    fireEvent.change(screen.getByLabelText("How the evidence resolves this hold"), {target:{value:"The original signup records marketing permission for this email address."}});
+    fireEvent.change(screen.getByLabelText("Existing permission dated"), {target:{value:"2025-09-01T12:00"}});
+    const release = screen.getByRole("button", {name:"Record and release selected hold"}) as HTMLButtonElement;
+    expect(release.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", {name:/I confirm documented existing marketing permission/}));
+    expect(release.disabled).toBe(false);
+    await m.mutations.at(-1).mutationFn("release");
+    expect(m.api.mock.calls.at(-1)?.[2]).toMatchObject({
+      permissionBasis:"wix_entry_correction", existingPermissionConfirmed:true,
+      hold:"no_affirmative_permission", evidenceType:"affirmative_permission",
+    });
+    fireEvent.change(screen.getByLabelText("Hold to review"), {target:{value:"catch-all"}});
+    expect(screen.queryByLabelText("Permission review basis")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByLabelText("Existing permission dated")).toBeNull();
+  });
+  it.each(["unsubscribed", "unknown"])("does not offer Wix correction for %s records", subscription => {
+    m.row.subscription = subscription;
+    render(<ContactImportEvidence contactId="contact" />); open();
+    expect(screen.queryByLabelText("Permission review basis")).toBeNull();
+  });
+  it("does not offer correction when imported history includes an unsubscribe", () => {
+    m.row.unsubscribed = true;
+    render(<ContactImportEvidence contactId="contact" />); open();
+    expect(screen.queryByLabelText("Permission review basis")).toBeNull();
+  });
+  it("labels historical permission corrections in the immutable review history", () => {
+    m.row.reviews = [{
+      id:"correction", hold:"no_affirmative_permission", decision:"release", reviewerId:"admin",
+      permissionBasis:"wix_entry_correction", reason:"Corrected Wix entry error", evidenceType:"affirmative_permission",
+      evidenceReference:"Signup record 12345", evidenceSummary:"Original signup confirms existing marketing permission.",
+      evidenceObservedAt:"2025-09-01T12:00:00Z", reviewedEmail:"person@example.test", createdAt:"2026-11-24T13:00:00Z",
+    }];
+    render(<ContactImportEvidence contactId="contact" />);
+    expect(screen.getByText("Wix data-entry correction: documented existing marketing permission.")).toBeTruthy();
   });
   it("discards drafts on workspace and contact changes, and rejects queued old-workspace reviews", async () => {
     const view = render(<ContactImportEvidence contactId="contact" />); open();

@@ -52,7 +52,8 @@ export async function contactImportEvidence(tenant: string, contactId: string) {
     WHERE p.tenant_domain=${tenant} AND p.contact_id=${contactId} ORDER BY p.created_at,p.id`);
   const history = await db.execute(sql`SELECT id,protection_id AS "protectionId",hold,decision,reviewer_id AS "reviewerId",
     reason,evidence_type AS "evidenceType",evidence_reference AS "evidenceReference",evidence_summary AS "evidenceSummary",
-    evidence_observed_at AS "evidenceObservedAt",reviewed_email AS "reviewedEmail",created_at AS "createdAt"
+    evidence_observed_at AS "evidenceObservedAt",reviewed_email AS "reviewedEmail",created_at AS "createdAt",
+    protection_snapshot->>'reviewBasis' AS "permissionBasis"
     FROM contact_import_hold_reviews WHERE tenant_domain=${tenant} AND contact_id=${contactId} ORDER BY created_at,id`);
   return (result.rows as any[]).map(row => {
     const reviews = (history.rows as any[]).filter(r => r.protectionId === row.id);
@@ -86,7 +87,23 @@ export async function reviewImportedHold(
     if (!protection.holds.includes(input.hold)) fail("This hold does not belong to the selected import", 400);
     const observed = Date.parse(input.evidenceObservedAt);
     const now = Date.now();
-    if (observed > now || observed < now - 30 * 86400000 || observed <= new Date(protection.created_at).getTime()) {
+    const correction = input.permissionBasis === "wix_entry_correction";
+    const importedAt = new Date(protection.created_at).getTime();
+    if (correction) {
+      if (protection.subscription !== "never_subscribed" || protection.unsubscribed ||
+          input.hold !== "no_affirmative_permission") {
+        fail("Wix entry corrections apply only to the permission hold on never-subscribed records without an imported unsubscribe", 400);
+      }
+      if (email !== protection.email.trim().toLowerCase()) {
+        fail("Existing permission must match the original imported email address", 400);
+      }
+      if (input.existingPermissionConfirmed !== true) {
+        fail("Confirm documented existing marketing permission and that the Wix status was a data-entry error", 400);
+      }
+      if (!Number.isFinite(observed) || observed <= 0 || observed > now || observed > importedAt) {
+        fail("Existing permission evidence must be dated on or before this import and not in the future", 400);
+      }
+    } else if (observed > now || observed < now - 30 * 86400000 || observed <= importedAt) {
       fail("Evidence must be collected after import, within the last 30 days, and not in the future", 400);
     }
     const prior = await tx.execute(sql`SELECT id FROM contact_import_hold_reviews
@@ -99,7 +116,11 @@ export async function reviewImportedHold(
        evidence_type,evidence_reference,evidence_summary,evidence_observed_at,reviewed_email,protection_snapshot)
       VALUES (${id},${tenant},${contactId},${protectionId},${input.hold},${input.decision},${reviewer.id},${reviewer.role},
         ${input.reason},${input.evidenceType},${input.evidenceReference},${input.evidenceSummary},
-        ${input.evidenceObservedAt}::timestamptz,${email},${JSON.stringify(protection)}::jsonb)`);
+        ${input.evidenceObservedAt}::timestamptz,${email},${JSON.stringify({
+          ...protection,
+          reviewBasis: input.permissionBasis ?? "new_permission",
+          existingPermissionConfirmed: input.existingPermissionConfirmed === true,
+        })}::jsonb)`);
     return { ok: true, id, decision: input.decision };
   });
 }
