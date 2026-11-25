@@ -2,6 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { sendTestCopies } from "../email-test-copies";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
 
+it("counts dispatcher suppression details when no scalar count is returned", async () => {
+  const result = await sendTestCopies(["held@example.test"], async () => ({
+    sentCount: 0, failedCount: 0, suppressed: [{ reason: "unsubscribed" }],
+  }));
+  expect(result.suppressedCount).toBe(1);
+});
+
 describe("selected recipients and separate test copies", () => {
   it("normalizes and deduplicates selected addresses across domains", () => {
     expect(testRecipientsSchema.parse(["Me@Synozur.test ", "me@chrismcnulty.test", "me@yahoo.test", "me@synozur.test"]))

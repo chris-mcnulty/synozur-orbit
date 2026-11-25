@@ -2994,7 +2994,7 @@ export default function EmailNewslettersPage() {
                     sendEmailMutation.isPending ||
                     importHubspotListMutation.isPending ||
                     (sendResultRows.length === 0 && (
-                    ((sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (!hasMailingAddress || sendDialogEmail?.status !== "approved")) ||
+                    ((sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (!hasMailingAddress || !["approved", "sent"].includes(sendDialogEmail?.status ?? ""))) ||
                     (sendMode === "test"
                       ? ((!sendTestRecipient.trim() && !pickedTestContacts.length && !pickedTestAddresses.length) ||
                         (!!sendTestRecipient.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sendTestRecipient.trim())) ||
@@ -3019,7 +3019,7 @@ export default function EmailNewslettersPage() {
                     const sendContextAtStart = getTabContextSnapshot();
                     try {
                     const isBulk = sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot";
-                    if (sendMode === "contacts" && !selectedContactIdsSchema.safeParse(pickedRecipientIds).success) {
+                    if (sendMode === "contacts" && !selectedContactIdsSchema.safeParse({ contactIds: pickedRecipientIds }).success) {
                       toast({ title: "Selection limit", description: "Choose up to 500 contacts for one saved audience.", variant: "destructive" });
                       return;
                     }
