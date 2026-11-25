@@ -73,11 +73,12 @@ import { parseCSV } from "@/lib/csv-export";
 import { useUser } from "@/lib/userContext";
 import HubspotRolloutReadiness from "@/components/marketing/HubspotRolloutReadiness";
 import { CONTACT_IMPORT_FIELDS, initialContactImportMapping, type ContactImportMapping, type ImportDecision, type summarizeContactImport } from "@shared/contact-import";
-import { getTabContextSnapshot, getTabContextHeaders, subscribeTabContext } from "@/lib/tabContext";
+import { getTabContextSnapshot, getTabContextHeaders, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
 import ContactImportEvidence from "@/components/marketing/ContactImportEvidence";
 import ContactProtectionSummary from "@/components/marketing/ContactProtectionSummary";
 import type { ContactProtectionSummary as ProtectionSummary } from "@shared/contact-protection-filters";
 import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
+import AudienceMembersPanel from "@/components/marketing/AudienceMembersPanel";
 import type { ContactProtectionFilters as ProtectionFilterValues } from "@shared/contact-protection-filters";
 
 // ---------------------------------------------------------------------------
@@ -1101,13 +1102,13 @@ export default function ContactsPage() {
             </div>
         </div>
 
-        <Tabs defaultValue="contacts">
+        <Tabs defaultValue={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "audiences" ? "segments" : "contacts"}>
           <TabsList className="mb-2">
             <TabsTrigger value="contacts" className="flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5" /> Contacts
             </TabsTrigger>
             <TabsTrigger value="segments" className="flex items-center gap-1.5">
-              <Filter className="h-3.5 w-3.5" /> Segments
+              <Filter className="h-3.5 w-3.5" /> Audiences
             </TabsTrigger>
           </TabsList>
 
@@ -1328,7 +1329,7 @@ export default function ContactsPage() {
 
           {/* ── Segments tab ── */}
           <TabsContent value="segments">
-            <SegmentsPanel />
+            <AudienceMembersPanel legacyGroupsManager={<SegmentsPanel />} />
           </TabsContent>
         </Tabs>
       </div>
@@ -2011,20 +2012,26 @@ function SegmentsPanel() {
   const [editingSegment, setEditingSegment] = useState<ContactSegment | null>(null);
 
   const { data: segments = [], isLoading } = useQuery<ContactSegment[]>({
-    queryKey: ["/api/marketing-contacts/segments"],
+    queryKey: ["/api/marketing-contacts/segments", getTabTenantId(), getTabMarketId()],
     queryFn: async () => {
-      const res = await fetch("/api/marketing-contacts/segments");
+      const context = getTabContextSnapshot();
+      const res = await fetch("/api/marketing-contacts/segments", { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load segments");
-      return res.json();
+      const data = await res.json();
+      if (context !== getTabContextSnapshot()) throw new Error("Workspace context changed.");
+      return data;
     },
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await fetch(`/api/marketing-contacts/segments/${id}`, { method: "DELETE" });
+    mutationFn: async ({ id, context }: { id: string; context: string }) => {
+      if (context !== getTabContextSnapshot()) throw new Error("Workspace context changed. Delete cancelled.");
+      const res = await fetch(`/api/marketing-contacts/segments/${id}`, { method: "DELETE", credentials: "include" });
+      if (context !== getTabContextSnapshot()) throw new Error("Workspace context changed. Delete cancelled.");
       if (!res.ok) throw new Error("Delete failed");
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
+      if (variables.context !== getTabContextSnapshot()) return;
       qc.invalidateQueries({ queryKey: ["/api/marketing-contacts/segments"] });
       toast({ title: "Segment deleted" });
     },
@@ -2146,7 +2153,7 @@ function SegmentsPanel() {
                       className="h-8 w-8 text-muted-foreground"
                       onClick={() => {
                         if (confirm(`Delete segment "${seg.name}"?`)) {
-                          deleteMutation.mutate(seg.id);
+                          deleteMutation.mutate({ id: seg.id, context: getTabContextSnapshot() });
                         }
                       }}
                       disabled={deleteMutation.isPending}
@@ -2216,14 +2223,20 @@ function SegmentDialog({
   }
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (context: string) => {
+      if (context !== getTabContextSnapshot()) throw new Error("Workspace context changed. Save cancelled.");
       const body = { name: name.trim(), description: description.trim(), rules };
+      let response: Response;
       if (segment) {
-        return apiRequest("PUT", `/api/marketing-contacts/segments/${segment.id}`, body);
+        response = await apiRequest("PUT", `/api/marketing-contacts/segments/${segment.id}`, body);
+      } else {
+        response = await apiRequest("POST", "/api/marketing-contacts/segments", body);
       }
-      return apiRequest("POST", "/api/marketing-contacts/segments", body);
+      if (context !== getTabContextSnapshot()) throw new Error("Workspace context changed. Save cancelled.");
+      return response;
     },
-    onSuccess: () => {
+    onSuccess: (_, context) => {
+      if (context !== getTabContextSnapshot()) return;
       qc.invalidateQueries({ queryKey: ["/api/marketing-contacts/segments"] });
       toast({ title: segment ? "Segment updated" : "Segment created" });
       onClose();
@@ -2237,8 +2250,11 @@ function SegmentDialog({
     setPreviewing(true);
     setPreview(null);
     try {
+      const context = getTabContextSnapshot();
       const res = await apiRequest("POST", "/api/marketing-contacts/segments/preview", { rules });
+      if (context !== getTabContextSnapshot()) return;
       const data = await res.json();
+      if (context !== getTabContextSnapshot()) return;
       setPreview(data);
     } catch {
       toast({ title: "Preview failed", variant: "destructive" });
@@ -2396,7 +2412,7 @@ function SegmentDialog({
             Cancel
           </Button>
           <Button
-            onClick={() => saveMutation.mutate()}
+            onClick={() => saveMutation.mutate(getTabContextSnapshot())}
             disabled={!isValid || saveMutation.isPending}
           >
             {saveMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}

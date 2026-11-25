@@ -5856,8 +5856,8 @@ export const marketingSegments = pgTable(
     //  - source='rules':        membership is mirrored TO that list (outbound).
     //  - source='hubspot_list': membership is imported FROM that list (inbound).
     hubspotListId: text("hubspot_list_id"),
-    // 'rules' (default, rule_json evaluation) | 'hubspot_list' (membership
-    // snapshot imported from the linked HubSpot contact list).
+    // 'rules' (dynamic rule evaluation) | 'static' (manually edited membership)
+    // | 'hubspot_list' (membership imported from the linked HubSpot list).
     source: text("source").notNull().default("rules"),
     // Display name of the linked HubSpot list (source='hubspot_list' only).
     hubspotListName: text("hubspot_list_name"),

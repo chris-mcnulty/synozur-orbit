@@ -16,7 +16,7 @@
 
 import type { Express, Request, Response } from "express";
 import { db } from "../db";
-import { eq, and, desc, count } from "drizzle-orm";
+import { eq, and, desc, count, or, ilike } from "drizzle-orm";
 import {
   marketingSegments,
   marketingSegmentMembers,
@@ -31,6 +31,8 @@ import {
   getSegmentMemberEmails,
 } from "../services/segment-evaluation-service";
 import { syncSegmentToHubSpotList } from "../services/hubspot-service";
+import { selectedContactIdsSchema } from "@shared/audience-selection";
+import { editStaticSegmentMembers, freezeSegment } from "../services/static-segment-service";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -122,32 +124,29 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
     const tenantDomain = await guardSegmentsAdmin(req, res);
     if (!tenantDomain) return;
     try {
-      const { name, description, ruleJson, refreshIntervalMinutes, hubspotListId } = req.body;
-      if (!name?.trim()) {
+      const { name, description, ruleJson, refreshIntervalMinutes, hubspotListId, source = "rules" } = req.body;
+      if (typeof name !== "string" || !name.trim()) {
         return res.status(400).json({ error: "name is required" });
       }
+      if (!["rules", "static"].includes(source)) return res.status(400).json({ error: "Choose a dynamic or static segment." });
+      if (source === "static" && hubspotListId) return res.status(400).json({ error: "Static segments cannot mirror a HubSpot list." });
       const [segment] = await db
         .insert(marketingSegments)
         .values({
           tenantDomain,
           name: name.trim(),
+          source,
           description: description?.trim() ?? null,
           ruleJson: ruleJson ?? { logic: "AND", conditions: [] },
-          refreshIntervalMinutes: refreshIntervalMinutes ?? 60,
+          refreshIntervalMinutes: source === "static" ? 0 : (refreshIntervalMinutes ?? 60),
           hubspotListId: hubspotListId?.trim() || null,
           isActive: true,
           createdBy: req.session.userId!,
         })
         .returning();
 
-      // Immediately compute initial membership
-      try {
-        await refreshSegmentMembership(segment);
-      } catch (refreshErr: any) {
-        console.warn("[Segments] Initial refresh failed:", refreshErr.message);
-      }
-
-      res.status(201).json({ ...segment, memberCount: 0 });
+      const memberCount = await refreshSegmentMembership(segment);
+      res.status(201).json({ ...segment, memberCount });
     } catch (err: any) {
       console.error("[Segments] Create error:", err.message);
       res.status(500).json({ error: "Failed to create segment" });
@@ -197,6 +196,12 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
           ),
         );
       if (!existing) return res.status(404).json({ error: "Segment not found" });
+      if (req.body.source !== undefined && req.body.source !== existing.source) {
+        return res.status(400).json({ error: "Use Convert to static to change segment mode." });
+      }
+      if (existing.source !== "rules" && ["ruleJson", "refreshIntervalMinutes", "hubspotListId"].some(key => req.body[key] !== undefined)) {
+        return res.status(409).json({ error: "Rules, refresh intervals and HubSpot mirroring can only be edited on dynamic segments." });
+      }
 
       const updates: Record<string, any> = { updatedAt: new Date() };
       if (req.body.name !== undefined) updates.name = req.body.name.trim();
@@ -209,8 +214,10 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
       const [updated] = await db
         .update(marketingSegments)
         .set(updates)
-        .where(eq(marketingSegments.id, req.params.id))
+        .where(and(eq(marketingSegments.id, req.params.id),
+          eq(marketingSegments.tenantDomain, tenantDomain), eq(marketingSegments.source, existing.source)))
         .returning();
+      if (!updated) return res.status(409).json({ error: "Segment changed. Reload before editing." });
 
       // If rules changed, re-evaluate membership
       if (req.body.ruleJson !== undefined) {
@@ -278,7 +285,7 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
       // Mirror to HubSpot if configured — best-effort. Never mirror back a
       // hubspot_list-sourced segment: it IMPORTS membership from HubSpot and
       // pushing would mutate the customer's source list.
-      if (segment.hubspotListId && segment.source !== "hubspot_list") {
+      if (segment.hubspotListId && segment.source === "rules") {
         const emails = await getSegmentMemberEmails(segment.id, tenantDomain);
         syncSegmentToHubSpotList(tenantDomain, segment.hubspotListId, emails).catch((err) =>
           console.warn("[Segments] HubSpot sync failed:", err.message),
@@ -291,6 +298,31 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
       res.status(500).json({ error: "Failed to refresh segment" });
     }
   });
+
+  app.post("/api/marketing-segments/:id/freeze", async (req: Request, res: Response) => {
+    const tenantDomain = await guardSegmentsAdmin(req, res);
+    if (!tenantDomain) return;
+    try {
+      res.json(await freezeSegment(tenantDomain, req.params.id));
+    } catch (err: any) {
+      res.status(err.status ?? 500).json({ error: err.status ? err.message : "Failed to convert segment." });
+    }
+  });
+
+  for (const method of ["post", "delete"] as const) {
+    app[method]("/api/marketing-segments/:id/members", async (req: Request, res: Response) => {
+      const tenantDomain = await guardSegmentsAdmin(req, res);
+      if (!tenantDomain) return;
+      const parsed = selectedContactIdsSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: "Select between 1 and 500 contacts." });
+      try {
+        res.json(await editStaticSegmentMembers(tenantDomain, req.params.id, parsed.data.contactIds,
+          method === "post" ? "add" : "remove"));
+      } catch (err: any) {
+        res.status(err.status ?? 500).json({ error: err.status ? err.message : "Failed to update segment members." });
+      }
+    });
+  }
 
   // ── GET /api/marketing-segments/:id/members ───────────────────────────────
   app.get("/api/marketing-segments/:id/members", async (req: Request, res: Response) => {
@@ -308,14 +340,24 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
         );
       if (!segment) return res.status(404).json({ error: "Segment not found" });
 
-      const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10));
-      const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "50"), 10)));
+      const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "50"), 10) || 50));
       const offset = (page - 1) * limit;
+      const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 200) : "";
+      const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+      const membersWhere = and(
+        eq(marketingSegmentMembers.segmentId, req.params.id),
+        eq(marketingSegmentMembers.tenantDomain, tenantDomain),
+        eq(marketingContacts.tenantDomain, tenantDomain),
+        q ? or(ilike(marketingContacts.email, pattern), ilike(marketingContacts.firstName, pattern),
+          ilike(marketingContacts.lastName, pattern), ilike(marketingContacts.company, pattern)) : undefined,
+      );
 
       const [totalRow] = await db
         .select({ total: count(marketingSegmentMembers.contactId) })
         .from(marketingSegmentMembers)
-        .where(eq(marketingSegmentMembers.segmentId, req.params.id));
+        .innerJoin(marketingContacts, eq(marketingSegmentMembers.contactId, marketingContacts.id))
+        .where(membersWhere);
 
       const members = await db
         .select({
@@ -333,8 +375,8 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
           marketingContacts,
           eq(marketingSegmentMembers.contactId, marketingContacts.id),
         )
-        .where(eq(marketingSegmentMembers.segmentId, req.params.id))
-        .orderBy(desc(marketingSegmentMembers.addedAt))
+        .where(membersWhere)
+        .orderBy(desc(marketingSegmentMembers.addedAt), marketingContacts.id)
         .limit(limit)
         .offset(offset);
 

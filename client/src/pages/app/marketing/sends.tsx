@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
 import { Lock, Send, ListPlus, Users, Ban, Trash2, Plus, AlertTriangle, ChevronDown, ChevronRight, Download, Pencil, Check, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
@@ -108,13 +108,35 @@ interface SenderIdentity {
   createdAt: string;
 }
 
-export default function SendsPage() {
+function assertSendListContext(expected: string) {
+  if (getTabContextSnapshot() !== expected) throw new Error("Workspace context changed. This action was cancelled.");
+}
+
+async function fetchForSendListContext(url: string, init: RequestInit, expected: string) {
+  assertSendListContext(expected);
+  const response = await fetch(url, init);
+  assertSendListContext(expected);
+  return response;
+}
+
+async function readSendListJson<T>(response: Response, expected: string): Promise<T> {
+  const value = await response.json();
+  assertSendListContext(expected);
+  return value as T;
+}
+
+export default function SendsPage({ embeddedListManager = false }: { embeddedListManager?: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
   const isAllowed = useFeatureFlag("directEmailDelivery");
+  const PageShell = embeddedListManager ? Fragment : AppLayout;
 
-  const [tab, setTab] = useState<SendsTab>("sends");
+  const [tab, setTab] = useState<SendsTab>(() => {
+    if (embeddedListManager) return "lists";
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "lists") return "lists";
+    return "sends";
+  });
   const [drilldownSendId, setDrilldownSendId] = useState<string | null>(null);
   const [createListOpen, setCreateListOpen] = useState(false);
   const [listForm, setListForm] = useState({ name: "", description: "" });
@@ -123,6 +145,20 @@ export default function SendsPage() {
   const [singleEmail, setSingleEmail] = useState("");
   const [singleName, setSingleName] = useState("");
   const [suppressEmail, setSuppressEmail] = useState("");
+  const [activeContext, setActiveContext] = useState(getTabContextSnapshot());
+
+  useEffect(() => subscribeTabContext(() => {
+    const next = getTabContextSnapshot();
+    if (next === activeContext) return;
+    setActiveContext(next);
+    setCreateListOpen(false);
+    setListForm({ name: "", description: "" });
+    setRecipientsForList(null);
+    setBulkText("");
+    setSingleEmail("");
+    setSingleName("");
+    setEditingRecipientId(null);
+  }), [activeContext]);
 
   const { data: sends = [] } = useQuery<EmailSend[]>({
     queryKey: ["/api/email-sends", getTabMarketId()],
@@ -135,7 +171,7 @@ export default function SendsPage() {
   });
 
   const { data: lists = [] } = useQuery<RecipientList[]>({
-    queryKey: ["/api/email-recipient-lists", getTabMarketId()],
+    queryKey: ["/api/email-recipient-lists", getTabTenantId(), getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/email-recipient-lists", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -215,102 +251,119 @@ export default function SendsPage() {
   });
 
   const { data: recipients = [] } = useQuery<Recipient[]>({
-    queryKey: [`/api/email-recipient-lists/${recipientsForList?.id}/recipients`],
+    queryKey: ["/api/email-recipient-lists", getTabTenantId(), getTabMarketId(), recipientsForList?.id, "recipients"],
     queryFn: async () => {
       if (!recipientsForList) return [];
+      const context = getTabContextSnapshot();
       const r = await fetch(`/api/email-recipient-lists/${recipientsForList.id}/recipients`, { credentials: "include" });
-      return r.ok ? r.json() : [];
+      if (context !== getTabContextSnapshot()) throw new Error("Workspace context changed.");
+      if (!r.ok) throw new Error("Failed to load recipients.");
+      return r.json();
     },
     enabled: !!recipientsForList,
   });
 
   const createListMutation = useMutation({
-    mutationFn: async () => {
-      const r = await fetch("/api/email-recipient-lists", {
+    mutationFn: async ({ form, context }: { form: typeof listForm; context: string }) => {
+      const r = await fetchForSendListContext("/api/email-recipient-lists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(listForm),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Create failed");
-      return r.json();
+        body: JSON.stringify(form),
+      }, context);
+      if (!r.ok) {
+        const errorBody = await readSendListJson<{ error?: string }>(r, context).catch((): { error?: string } => ({}));
+        throw new Error(errorBody.error || "Create failed");
+      }
+      return readSendListJson(r, context);
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
       setCreateListOpen(false);
       setListForm({ name: "", description: "" });
       toast({ title: "Recipient list created" });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => { if (getTabContextSnapshot() === variables?.context) toast({ title: "Error", description: err.message, variant: "destructive" }); },
   });
 
   const deleteListMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const r = await fetch(`/api/email-recipient-lists/${id}`, { method: "DELETE", credentials: "include" });
+    mutationFn: async ({ id, context }: { id: string; context: string }) => {
+      const r = await fetchForSendListContext(`/api/email-recipient-lists/${id}`, { method: "DELETE", credentials: "include" }, context);
       if (!r.ok) throw new Error("Delete failed");
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
       toast({ title: "List deleted" });
     },
   });
 
   const addRecipientsMutation = useMutation({
-    mutationFn: async ({ listId, payload }: { listId: string; payload: any }) => {
-      const r = await fetch(`/api/email-recipient-lists/${listId}/recipients`, {
+    mutationFn: async ({ listId, payload, context }: { listId: string; payload: any; context: string }) => {
+      const r = await fetchForSendListContext(`/api/email-recipient-lists/${listId}/recipients`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify(payload),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Add failed");
-      return r.json() as Promise<{ inserted: number; total: number }>;
+      }, context);
+      if (!r.ok) {
+        const errorBody = await readSendListJson<{ error?: string }>(r, context).catch((): { error?: string } => ({}));
+        throw new Error(errorBody.error || "Add failed");
+      }
+      return readSendListJson<{ inserted: number; total: number }>(r, context);
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
       if (recipientsForList) {
-        queryClient.invalidateQueries({ queryKey: [`/api/email-recipient-lists/${recipientsForList.id}/recipients`] });
+        queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists", getTabTenantId(), getTabMarketId(), recipientsForList.id, "recipients"] });
       }
       setBulkText(""); setSingleEmail(""); setSingleName("");
       toast({ title: `Added ${data.inserted}`, description: `${data.total} total recipients in list` });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => { if (getTabContextSnapshot() === variables?.context) toast({ title: "Error", description: err.message, variant: "destructive" }); },
   });
 
   const removeRecipientMutation = useMutation({
-    mutationFn: async ({ listId, rid }: { listId: string; rid: string }) => {
-      const r = await fetch(`/api/email-recipient-lists/${listId}/recipients/${rid}`, {
+    mutationFn: async ({ listId, rid, context }: { listId: string; rid: string; context: string }) => {
+      const r = await fetchForSendListContext(`/api/email-recipient-lists/${listId}/recipients/${rid}`, {
         method: "DELETE",
         credentials: "include",
-      });
+      }, context);
       if (!r.ok) throw new Error("Remove failed");
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
       if (recipientsForList) {
-        queryClient.invalidateQueries({ queryKey: [`/api/email-recipient-lists/${recipientsForList.id}/recipients`] });
+        queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists", getTabTenantId(), getTabMarketId(), recipientsForList.id, "recipients"] });
       }
     },
   });
 
   const updateRecipientMutation = useMutation({
-    mutationFn: async ({ listId, rid, patch }: { listId: string; rid: string; patch: { name?: string | null; email?: string; status?: string } }) => {
-      const r = await fetch(`/api/email-recipient-lists/${listId}/recipients/${rid}`, {
+    mutationFn: async ({ listId, rid, patch, context }: { listId: string; rid: string; patch: { name?: string | null; email?: string; status?: string }; context: string }) => {
+      const r = await fetchForSendListContext(`/api/email-recipient-lists/${listId}/recipients/${rid}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify(patch),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Update failed");
-      return r.json() as Promise<Recipient>;
+      }, context);
+      if (!r.ok) {
+        const errorBody = await readSendListJson<{ error?: string }>(r, context).catch((): { error?: string } => ({}));
+        throw new Error(errorBody.error || "Update failed");
+      }
+      return readSendListJson<Recipient>(r, context);
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
       if (recipientsForList) {
-        queryClient.invalidateQueries({ queryKey: [`/api/email-recipient-lists/${recipientsForList.id}/recipients`] });
+        queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists", getTabTenantId(), getTabMarketId(), recipientsForList.id, "recipients"] });
       }
       setEditingRecipientId(null);
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => { if (getTabContextSnapshot() === variables?.context) toast({ title: "Error", description: err.message, variant: "destructive" }); },
   });
 
   const [editingRecipientId, setEditingRecipientId] = useState<string | null>(null);
@@ -353,7 +406,7 @@ export default function SendsPage() {
 
   if (!isAllowed) {
     return (
-      <AppLayout>
+      <PageShell>
         <div className="p-6 max-w-7xl mx-auto flex items-center justify-center min-h-[60vh]">
           <Card className="max-w-md text-center">
             <CardHeader>
@@ -370,26 +423,26 @@ export default function SendsPage() {
             </CardContent>
           </Card>
         </div>
-      </AppLayout>
+      </PageShell>
     );
   }
 
   return (
-    <AppLayout>
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <div>
+    <PageShell>
+      <div className={embeddedListManager ? "p-4 space-y-4" : "p-6 max-w-7xl mx-auto space-y-6"}>
+        {!embeddedListManager && <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Send className="w-6 h-6" /> Email Sends
           </h1>
           <p className="text-muted-foreground text-sm mt-1">Track campaign deliveries, manage recipient lists, and review suppressions.</p>
-        </div>
+        </div>}
 
         <Tabs value={tab} onValueChange={(v) => setTab(v as SendsTab)}>
           <TabsList>
-            <TabsTrigger value="sends" data-testid="tab-sends"><Send className="w-3.5 h-3.5 mr-1.5" />Sends ({sends.length})</TabsTrigger>
+            {!embeddedListManager && <TabsTrigger value="sends" data-testid="tab-sends"><Send className="w-3.5 h-3.5 mr-1.5" />Sends ({sends.length})</TabsTrigger>}
             <TabsTrigger value="lists" data-testid="tab-lists"><Users className="w-3.5 h-3.5 mr-1.5" />Recipient Lists ({lists.length})</TabsTrigger>
-            <TabsTrigger value="suppressions" data-testid="tab-suppressions"><Ban className="w-3.5 h-3.5 mr-1.5" />Suppressions ({suppressions.length})</TabsTrigger>
-            <TabsTrigger value="senders" data-testid="tab-senders"><Send className="w-3.5 h-3.5 mr-1.5" />Senders ({senderIdentities.length})</TabsTrigger>
+            {!embeddedListManager && <TabsTrigger value="suppressions" data-testid="tab-suppressions"><Ban className="w-3.5 h-3.5 mr-1.5" />Suppressions ({suppressions.length})</TabsTrigger>}
+            {!embeddedListManager && <TabsTrigger value="senders" data-testid="tab-senders"><Send className="w-3.5 h-3.5 mr-1.5" />Senders ({senderIdentities.length})</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="sends" className="space-y-3 mt-4">
@@ -468,7 +521,7 @@ export default function SendsPage() {
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-destructive shrink-0"
-                          onClick={() => deleteListMutation.mutate(l.id)}
+                          onClick={() => deleteListMutation.mutate({ id: l.id, context: getTabContextSnapshot() })}
                           data-testid={`button-delete-list-${l.id}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -614,7 +667,7 @@ export default function SendsPage() {
                 <Button variant="outline" onClick={() => setCreateListOpen(false)}>Cancel</Button>
                 <Button
                   disabled={!listForm.name.trim() || createListMutation.isPending}
-                  onClick={() => createListMutation.mutate()}
+                  onClick={() => createListMutation.mutate({ form: listForm, context: getTabContextSnapshot() })}
                   data-testid="button-confirm-create-list"
                 >
                   {createListMutation.isPending ? "Creating..." : "Create"}
@@ -638,7 +691,7 @@ export default function SendsPage() {
                   <Input placeholder="Name (optional)" value={singleName} onChange={e => setSingleName(e.target.value)} data-testid="input-single-name" />
                   <Button
                     disabled={!singleEmail.includes("@") || addRecipientsMutation.isPending}
-                    onClick={() => recipientsForList && addRecipientsMutation.mutate({ listId: recipientsForList.id, payload: { email: singleEmail, name: singleName } })}
+                    onClick={() => recipientsForList && addRecipientsMutation.mutate({ listId: recipientsForList.id, payload: { email: singleEmail, name: singleName }, context: getTabContextSnapshot() })}
                     data-testid="button-add-single"
                   >Add</Button>
                 </CardContent>
@@ -649,7 +702,7 @@ export default function SendsPage() {
                   <Textarea rows={5} value={bulkText} onChange={e => setBulkText(e.target.value)} placeholder="alice@example.com,Alice&#10;bob@example.com,Bob" data-testid="input-bulk-text" />
                   <Button
                     disabled={!bulkText.trim() || addRecipientsMutation.isPending}
-                    onClick={() => recipientsForList && addRecipientsMutation.mutate({ listId: recipientsForList.id, payload: { bulkText } })}
+                    onClick={() => recipientsForList && addRecipientsMutation.mutate({ listId: recipientsForList.id, payload: { bulkText }, context: getTabContextSnapshot() })}
                     data-testid="button-add-bulk"
                   >Add bulk</Button>
                 </CardContent>
@@ -702,6 +755,7 @@ export default function SendsPage() {
                                 onClick={() => recipientsForList && updateRecipientMutation.mutate({
                                   listId: recipientsForList.id,
                                   rid: r.id,
+                                  context: getTabContextSnapshot(),
                                   patch: { name: editDraft.name.trim() || null, email: editDraft.email.trim(), status: editDraft.status },
                                 })}
                                 data-testid={`button-save-recipient-${r.id}`}
@@ -739,7 +793,7 @@ export default function SendsPage() {
                           variant="ghost"
                           size="icon"
                           className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity hover:text-destructive"
-                          onClick={() => recipientsForList && removeRecipientMutation.mutate({ listId: recipientsForList.id, rid: r.id })}
+                          onClick={() => recipientsForList && removeRecipientMutation.mutate({ listId: recipientsForList.id, rid: r.id, context: getTabContextSnapshot() })}
                           title="Remove from list"
                           data-testid={`button-remove-recipient-${r.id}`}
                         >
@@ -759,7 +813,7 @@ export default function SendsPage() {
           onOpenChange={(o) => { if (!o) setDrilldownSendId(null); }}
         />
       </div>
-    </AppLayout>
+    </PageShell>
   );
 }
 

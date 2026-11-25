@@ -35,6 +35,8 @@ import type { Express, Request, Response } from "express";
 import { db } from "../db";
 import { and, eq, ne, desc, inArray, sql, notInArray } from "drizzle-orm";
 import { randomBytes } from "crypto";
+import { testRecipientsSchema } from "@shared/audience-selection";
+import { sendTestCopies } from "../services/email-test-copies";
 import {
   socialAccounts,
   socialPublishAttempts,
@@ -2017,12 +2019,24 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     if (!await guardFeature(req, res, "directEmailDelivery")) return;
     const ctx = await getRequestContext(req);
     const [email] = await db.select().from(generatedEmails)
-      .where(and(eq(generatedEmails.id, req.params.id), eq(generatedEmails.tenantDomain, ctx.tenantDomain)));
+      .where(and(eq(generatedEmails.id, req.params.id), eq(generatedEmails.tenantDomain, ctx.tenantDomain),
+        sql`${generatedEmails.marketId} IS NOT DISTINCT FROM ${ctx.marketId}`));
     if (!email) return res.status(404).json({ error: "Email not found" });
 
-    const { listId, segmentId, testRecipient, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds } = req.body ?? {};
-    if (!listId && !segmentId && !testRecipient) {
-      return res.status(400).json({ error: "Either listId, segmentId, or testRecipient is required" });
+    const { listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds } = req.body ?? {};
+    if ([listId, segmentId].some(id => id != null && (typeof id !== "string" || !id.trim() || id.length > 100))) {
+      return res.status(400).json({ error: "Choose a valid audience." });
+    }
+    if ([listId, segmentId, testRecipient, testRecipients].filter(v => v !== undefined && v !== null && v !== "").length !== 1) {
+      return res.status(400).json({ error: "Choose exactly one audience: recipient list, segment, or test addresses." });
+    }
+    const isTest = testRecipients !== undefined || !!testRecipient;
+    const parsedTests = isTest ? testRecipientsSchema.safeParse(testRecipients ?? [testRecipient]) : null;
+    if (parsedTests && !parsedTests.success) {
+      return res.status(400).json({ error: "Enter between 1 and 10 valid test email addresses." });
+    }
+    if (isTest && scheduledAt) {
+      return res.status(400).json({ error: "Test copies are sent immediately and cannot be scheduled." });
     }
 
     // Validate segmentId belongs to this tenant before dispatching.
@@ -2038,11 +2052,18 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     // re-sent to a different list) may be dispatched. Test sends to the
     // creator are exempt so reviewers can preview without a state change.
     const allowedStatuses = new Set(["approved", "sent"]);
-    if (!testRecipient && !allowedStatuses.has(email.status)) {
+    if (!isTest && !allowedStatuses.has(email.status)) {
       return res.status(409).json({
         error: `Email must be approved before sending (current status: ${email.status}).`,
         status: email.status,
       });
+    }
+    if (listId) {
+      const [list] = await db.select({ id: emailRecipientLists.id }).from(emailRecipientLists).where(and(
+        eq(emailRecipientLists.id, listId), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
+        sql`${emailRecipientLists.marketId} IS NOT DISTINCT FROM ${ctx.marketId}`,
+      ));
+      if (!list) return res.status(404).json({ error: "Recipient list not found in this workspace." });
     }
 
     let scheduledAtDate: Date | null = null;
@@ -2053,13 +2074,24 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     }
 
     try {
+      if (testRecipients !== undefined && parsedTests?.success) {
+        const result = await sendTestCopies(parsedTests.data, address => dispatchEmailSend({
+          tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, email,
+          testRecipient: address, createdBy: req.session.userId!, baseUrl: getBaseUrl(req),
+          trackOpens: typeof trackOpens === "boolean" ? trackOpens : undefined,
+          trackClicks: typeof trackClicks === "boolean" ? trackClicks : undefined,
+          senderIdentityId: typeof senderIdentityId === "string" ? senderIdentityId : null,
+          subscriptionTypeIds: Array.isArray(subscriptionTypeIds) ? subscriptionTypeIds.filter((x: any) => typeof x === "string") : [],
+        }));
+        return res.status(201).json(result);
+      }
       const result = await dispatchEmailSend({
         tenantDomain: ctx.tenantDomain,
         marketId: ctx.marketId,
         email,
         listId: listId ?? null,
         segmentId: segmentId ?? null,
-        testRecipient: testRecipient ?? null,
+        testRecipient: parsedTests?.success ? parsedTests.data[0] : null,
         createdBy: req.session.userId!,
         baseUrl: getBaseUrl(req),
         scheduledAt: scheduledAtDate,

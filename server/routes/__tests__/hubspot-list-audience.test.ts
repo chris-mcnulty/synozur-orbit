@@ -133,6 +133,62 @@ beforeEach(() => {
   enqueueHubspotListSegmentSync.mockReset().mockResolvedValue(3);
 });
 
+describe("selected email test recipients", () => {
+  it("rejects a recipient list outside the active tenant or market", async () => {
+    dbQ.push([{ id: "email-1", status: "approved" }], []);
+    const result = await request(makeApp()).post("/api/generated-emails/email-1/send").send({ listId: "other-list" });
+    expect(result.status).toBe(404);
+    expect(dispatchEmailSend).not.toHaveBeenCalled();
+  });
+  it("preserves approved campaign delivery through an existing recipient list", async () => {
+    dbQ.push([{ id: "email-1", status: "approved" }], [{ id: "current-list" }]);
+    const result = await request(makeApp()).post("/api/generated-emails/email-1/send").send({ listId: "current-list" });
+    expect(result.status).toBe(201);
+    expect(dispatchEmailSend).toHaveBeenCalledWith(expect.objectContaining({ listId: "current-list", testRecipient: null }));
+  });
+  it("sends separate normalized test copies from an unapproved draft", async () => {
+    dbQ.push([{ id: "email-1", tenantDomain: "acme.example.com", status: "draft" }]);
+    dispatchEmailSend.mockResolvedValue({ sendId: "test-1", sentCount: 1, failedCount: 0, suppressedCount: 0 });
+    const result = await request(makeApp()).post("/api/generated-emails/email-1/send").send({
+      testRecipients: ["Me@Synozur.test", "me@yahoo.test", "me@synozur.test"],
+    });
+    expect(result.status).toBe(201);
+    expect(result.body.results).toHaveLength(2);
+    expect(result.body.sentCount).toBe(2);
+    expect(dispatchEmailSend.mock.calls.map(call => call[0].testRecipient)).toEqual(["me@synozur.test", "me@yahoo.test"]);
+    expect(dispatchEmailSend.mock.calls.every(call => !call[0].segmentId && !call[0].listId && !call[0].workflowRecipients)).toBe(true);
+  });
+  it.each([
+    { testRecipients: ["one@example.test"], segmentId: "segment-1" },
+    { testRecipient: "one@example.test", listId: "list-1" },
+    { testRecipients: [] },
+    { testRecipients: ["bad-address"] },
+    { testRecipients: Array.from({ length: 11 }, (_, i) => `${i}@example.test`) },
+    { testRecipients: ["one@example.test"], scheduledAt: "2028-01-01T00:00:00Z" },
+  ])("rejects ambiguous or invalid test audiences before delivery: %j", async body => {
+    dbQ.push([{ id: "email-1", status: "draft" }]);
+    const result = await request(makeApp()).post("/api/generated-emails/email-1/send").send(body);
+    expect(result.status).toBe(400);
+    expect(dispatchEmailSend).not.toHaveBeenCalled();
+  });
+  it("does not turn a selected campaign audience into an unapproved test send", async () => {
+    dbQ.push([{ id: "email-1", status: "draft" }], [{ id: "static-1" }]);
+    const result = await request(makeApp()).post("/api/generated-emails/email-1/send").send({ segmentId: "static-1" });
+    expect(result.status).toBe(409);
+    expect(dispatchEmailSend).not.toHaveBeenCalled();
+  });
+  it("reports partial test failures without discarding successful deliveries", async () => {
+    dbQ.push([{ id: "email-1", status: "draft" }]);
+    dispatchEmailSend.mockResolvedValueOnce({ sendId: "test-1", sentCount: 1, failedCount: 0, suppressedCount: 0 })
+      .mockRejectedValueOnce(new Error("Provider unavailable"));
+    const result = await request(makeApp()).post("/api/generated-emails/email-1/send")
+      .send({ testRecipients: ["one@example.test", "two@example.test"] });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ sentCount: 1, failedCount: 1 });
+    expect(result.body.results[1]).toEqual({ email: "two@example.test", error: "Provider unavailable" });
+  });
+});
+
 // ── Browse ────────────────────────────────────────────────────────────────────
 
 describe("GET /api/marketing/hubspot-lists", () => {

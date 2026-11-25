@@ -107,7 +107,6 @@ import OAuthClientsAdminPage from "@/pages/app/admin/oauth-clients";
 import GlobalPlatformCredentialsPage from "@/pages/app/admin/platform-credentials";
 import DeveloperPortalPage from "@/pages/app/developer";
 import LeadScoringPage from "@/pages/app/marketing/lead-scoring";
-import SegmentsPage from "@/pages/app/marketing/segments";
 import WorkflowsPage from "@/pages/app/marketing/workflows";
 
 function GlobalAdminOnly({ children }: { children: React.ReactNode }) {
@@ -226,7 +225,7 @@ function Router() {
       <Route path="/app/marketing/social-accounts" component={SocialAccountsPage} />
       <Route path="/app/marketing/composer" component={ComposerPage} />
       <Route path="/app/marketing/calendar" component={CalendarPage} />
-      <Route path="/app/marketing/sends" component={SendsPage} />
+      <Route path="/app/marketing/sends">{() => <SendsPage />}</Route>
       <Route path="/app/marketing/browser-extension" component={BrowserExtensionPage} />
       <Route path="/app/marketing/personas">{() => <PageFeatureGate featureKey="personaBuilder" label="Persona & ICP Builder" description="Define buyer personas and inject audience context. Upgrade to unlock this feature."><PersonasPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/market-segments">{() => <PageFeatureGate featureKey="marketSegments" label="Market Segments" description="Quantified market segments with AI-estimated TAM/SAM, priority ranking, and Needs Maps. Upgrade to unlock this feature."><MarketSegmentsPage /></PageFeatureGate>}</Route>
@@ -235,7 +234,7 @@ function Router() {
       <Route path="/app/marketing/market-studies">{() => <PageFeatureGate featureKey="marketStudyWizard" label="Market Study Wizard" description="End-to-end market study from a brief or URL: segments, TAM/SAM, opportunity matrix, and executive summary. Upgrade to unlock this feature."><MarketStudiesPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/contacts">{() => <PageFeatureGate featureKey="marketingContacts" label="Marketing Contacts" description="First-party contact database with lifecycle stages and activity timeline. Upgrade to unlock this feature."><ContactsPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/lead-scoring">{() => <PageFeatureGate featureKey="marketingContacts" label="Lead Scoring" description="Rule-based lead scoring with lifecycle stage transitions. Upgrade to unlock this feature."><LeadScoringPage /></PageFeatureGate>}</Route>
-      <Route path="/app/marketing/segments">{() => <PageFeatureGate featureKey="marketingContacts" label="Contact Segments" description="Rule-based contact segments that recompute automatically. Upgrade to unlock this feature."><SegmentsPage /></PageFeatureGate>}</Route>
+      <Route path="/app/marketing/segments">{() => <Redirect to="/app/marketing/contacts?tab=audiences" />}</Route>
       <Route path="/app/marketing/workflows">{() => <PageFeatureGate featureKey="marketingWorkflows" label="Marketing Workflows" description="Multi-step automation sequences with enrollment triggers, email sends, waits, and branches. Upgrade to unlock this feature."><WorkflowsPage /></PageFeatureGate>}</Route>
       {/* Marketing Projects (formerly "Marketing Planner" at /app/marketing-planner). */}
       <Route path="/app/marketing/projects" component={MarketingPlannerPage} />
