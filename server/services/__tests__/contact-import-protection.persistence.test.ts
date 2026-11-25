@@ -9,7 +9,7 @@ vi.mock("../../db",()=>({db:{
   execute:(q:any)=>m.db.execute(q),
   transaction:(fn:any)=>m.db.transaction(fn),
 }}));
-import { persistContactImport, importedDeliveryBlocks, previewContactImport, signImportPreview, verifyImportPreview } from "../contact-import-protection-service";
+import { persistContactImport, importedDeliveryBlocks, previewContactImport, signImportPreview, verifyImportPreview, reviewImportedHold, contactImportEvidence } from "../contact-import-protection-service";
 const client=new pg.Client({connectionString:process.env.DATABASE_URL});
 const source=(extra:Record<string,string>={})=>({"Email 1":"p@example.test","First Name":"Person",
   "Email subscriber status":"Subscribed",ZB_Status:"valid",ZB_SubStatus:"",ZB_Validation_Timestamp:"2025-09-27",...extra});
@@ -32,10 +32,100 @@ describe.skipIf(!process.env.DATABASE_URL)("protected import real PostgreSQL per
     const migration=readFileSync("migrations/0111_contact_import_protections.sql","utf8")
       .replace("CREATE TABLE IF NOT EXISTS","CREATE TEMP TABLE IF NOT EXISTS");
     await client.query(migration);
+    const reviewsMigration = readFileSync("migrations/0112_contact_import_hold_reviews.sql", "utf8")
+      .replace("CREATE TABLE IF NOT EXISTS", "CREATE TEMP TABLE IF NOT EXISTS")
+      .replaceAll("reject_contact_import_review_mutation()", "pg_temp.reject_contact_import_review_mutation()");
+    await client.query(reviewsMigration);
   });
   afterAll(async()=>{await client.end();});
   beforeEach(async()=>{
+    await client.query(`ALTER TABLE pg_temp.contact_import_hold_reviews DISABLE TRIGGER contact_import_reviews_immutable;
+      TRUNCATE pg_temp.contact_import_hold_reviews;
+      ALTER TABLE pg_temp.contact_import_hold_reviews ENABLE TRIGGER contact_import_reviews_immutable;`);
     await client.query("TRUNCATE pg_temp.marketing_contacts,pg_temp.contact_import_protections,pg_temp.email_suppressions,pg_temp.email_recipients,pg_temp.email_subscription_preferences");
+  });
+  const reviewer = { id: "admin", role: "Domain Admin" };
+  async function held(extra: Record<string,string> = {}) {
+    await persistContactImport(input([source({"Email subscriber status":"Never subscribed",ZB_Status:"catch-all",...extra})]),"a.test");
+    // Model evidence collected after an earlier import without changing the wall clock.
+    await client.query("UPDATE pg_temp.contact_import_protections SET created_at=now()-interval '2 days'");
+    return (await client.query("SELECT id,contact_id FROM pg_temp.contact_import_protections")).rows[0];
+  }
+  const review = (hold = "no_affirmative_permission", extra: Record<string,unknown> = {}) => ({
+    hold, decision: "release", reason: "Reviewed new supporting evidence",
+    evidenceType: hold === "no_affirmative_permission" ? "affirmative_permission" : "delivery_risk_resolution",
+    evidenceReference: "Evidence record 12345", evidenceSummary: "New evidence specifically resolves the selected imported restriction.",
+    evidenceObservedAt: new Date(Date.now()-3600000).toISOString(), expectedEmail: "p@example.test", ...extra,
+  });
+  it("releases only the reviewed risk, retains source evidence and records the authenticated reviewer",async()=>{
+    const p=await held();
+    await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review());
+    expect((await importedDeliveryBlocks("a.test",["p@example.test"])).size).toBe(1);
+    let evidence=await contactImportEvidence("a.test",p.contact_id);
+    expect(evidence[0].holds).toEqual(["no_affirmative_permission","catch-all"]);
+    expect(evidence[0].activeHolds).toEqual(["catch-all"]);
+    expect(evidence[0].reviews[0]).toMatchObject({reviewerId:"admin",decision:"release",hold:"no_affirmative_permission"});
+    await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review("catch-all"));
+    expect((await importedDeliveryBlocks("a.test",["p@example.test"])).size).toBe(0);
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='changed@example.test'");
+    expect((await importedDeliveryBlocks("a.test",["p@example.test","changed@example.test"])).size).toBe(2);
+    for (const hold of ["no_affirmative_permission", "catch-all"]) {
+      await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review(hold,{expectedEmail:"changed@example.test"}));
+    }
+    // Evidence for the replacement address must not authorize the original address.
+    expect([...(await importedDeliveryBlocks("a.test",["p@example.test","changed@example.test"]))]).toEqual(["p@example.test"]);
+  });
+  it("records retained decisions without releasing the hold",async()=>{
+    const p=await held();
+    await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review("catch-all",{decision:"retain"}));
+    expect((await importedDeliveryBlocks("a.test",["p@example.test"])).size).toBe(1);
+    expect((await contactImportEvidence("a.test",p.contact_id))[0].reviews[0].decision).toBe("retain");
+  });
+  it("cannot remove global unsubscribes, recovery holds or independent suppressions",async()=>{
+    const p=await held({"Email subscriber status":"Unsubscribed"});
+    await client.query(`UPDATE pg_temp.marketing_contacts SET email_opt_out_source='recovery_hold';
+      INSERT INTO pg_temp.email_suppressions(tenant_domain,email,reason) VALUES('a.test','p@example.test','spam');
+      INSERT INTO pg_temp.email_subscription_preferences(tenant_domain,email,opted_out_at) VALUES('a.test','p@example.test',now())`);
+    await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review("catch-all"));
+    expect((await importedDeliveryBlocks("a.test",["p@example.test"])).size).toBe(1);
+    expect((await client.query("SELECT email_opt_out,email_opt_out_source FROM pg_temp.marketing_contacts")).rows[0])
+      .toEqual({email_opt_out:true,email_opt_out_source:"recovery_hold"});
+    expect((await client.query("SELECT reason FROM pg_temp.email_suppressions")).rows).toEqual([{reason:"unsubscribe"},{reason:"spam"}]);
+    expect((await client.query("SELECT count(*)::int n FROM pg_temp.email_subscription_preferences WHERE opted_out_at IS NOT NULL")).rows[0].n).toBe(1);
+  });
+  it.each(["Standard User","Analyst","Consultant"])("rejects %s review before writing",async role=>{
+    const p=await held();
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,{id:"user",role},review())).rejects.toMatchObject({statusCode:403});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("rejects cross-tenant, wrong contact, wrong hold and stale email reviews",async()=>{
+    const p=await held();
+    await expect(reviewImportedHold("b.test",p.contact_id,p.id,reviewer,review())).rejects.toMatchObject({statusCode:404});
+    await expect(reviewImportedHold("a.test","other",p.id,reviewer,review())).rejects.toMatchObject({statusCode:404});
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review("not_a_hold"))).rejects.toMatchObject({statusCode:400});
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review(undefined,{expectedEmail:"other@example.test"}))).rejects.toMatchObject({statusCode:409});
+  });
+  it.each([
+    {reason:""}, {evidenceSummary:""}, {evidenceReference:""}, {reviewerId:"forged"},
+    {evidenceType:"delivery_risk_resolution"},
+    {evidenceObservedAt:"2020-01-01T00:00:00.000Z"},
+    {evidenceObservedAt:new Date(Date.now()+86400000).toISOString()},
+    {evidenceObservedAt:new Date(Date.now()-3*86400000).toISOString()},
+  ])("rejects missing, forged or non-fresh evidence: %j",async extra=>{
+    const p=await held();
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review(undefined,extra))).rejects.toMatchObject({statusCode:400});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("rejects duplicate releases and makes review history immutable in PostgreSQL",async()=>{
+    const p=await held();
+    await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review());
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,review())).rejects.toMatchObject({statusCode:409});
+    for (const statement of ["UPDATE pg_temp.contact_import_hold_reviews SET reason='changed'", "DELETE FROM pg_temp.contact_import_hold_reviews", "TRUNCATE pg_temp.contact_import_hold_reviews"]) {
+      await expect(client.query(statement)).rejects.toThrow("immutable");
+    }
+    const row=(await client.query("SELECT protection_snapshot,reviewer_role FROM pg_temp.contact_import_hold_reviews")).rows[0];
+    expect(row.reviewer_role).toBe("Domain Admin");
+    expect(row.protection_snapshot.holds).toContain("no_affirmative_permission");
   });
   it("creates identity and unsubscribe atomically, reimporting is idempotent",async()=>{
     const payload=input([source({"Email subscriber status":"Unsubscribed"})]);

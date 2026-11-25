@@ -5718,6 +5718,25 @@ export const contactImportProtections = pgTable("contact_import_protections", {
   contactIdx: index("contact_import_protections_contact").on(table.tenantDomain, table.contactId),
 }));
 
+export const contactImportHoldReviews = pgTable("contact_import_hold_reviews", {
+  id: text("id").primaryKey(),
+  tenantDomain: text("tenant_domain").notNull(),
+  contactId: varchar("contact_id").notNull(),
+  protectionId: text("protection_id").notNull(),
+  hold: text("hold").notNull(),
+  decision: text("decision").notNull(),
+  reviewerId: text("reviewer_id").notNull(),
+  reviewerRole: text("reviewer_role").notNull(),
+  reason: text("reason").notNull(),
+  evidenceType: text("evidence_type").notNull(),
+  evidenceReference: text("evidence_reference").notNull(),
+  evidenceSummary: text("evidence_summary").notNull(),
+  evidenceObservedAt: timestamp("evidence_observed_at", { withTimezone: true }).notNull(),
+  reviewedEmail: text("reviewed_email").notNull(),
+  protectionSnapshot: jsonb("protection_snapshot").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const insertMarketingContactSchema = createInsertSchema(marketingContacts).omit({
   createdAt: true,
   updatedAt: true,

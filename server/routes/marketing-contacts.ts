@@ -46,7 +46,8 @@ import {
 import { fireContactEvent } from "../services/marketing-workflow-service";
 import { registerHubspotOutboundReadiness } from "./hubspot-outbound-readiness";
 import { contactImportRequest } from "@shared/contact-import";
-import { previewContactImport, persistContactImport, verifyImportPreview, contactImportEvidence } from "../services/contact-import-protection-service";
+import { previewContactImport, persistContactImport, verifyImportPreview, contactImportEvidence, reviewImportedHold } from "../services/contact-import-protection-service";
+import { canReviewImportHolds } from "@shared/contact-import-review";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -568,8 +569,25 @@ export function registerMarketingContactsRoutes(app: Express) {
 
   app.get("/api/marketing-contacts/:id/import-protections", async (req, res) => {
     if (!await guardContacts(req, res)) return;
-    const ctx = await getRequestContext(req);
-    res.json(await contactImportEvidence(ctx.tenantDomain, req.params.id));
+    try {
+      const ctx = await getRequestContext(req);
+      res.json((await contactImportEvidence(ctx.tenantDomain, req.params.id))
+        .map(row => ({ ...row, canReview: canReviewImportHolds(ctx.userRole) })));
+    } catch {
+      res.status(500).json({ error: "Could not load import protection evidence" });
+    }
+  });
+
+  app.post("/api/marketing-contacts/:id/import-protections/:protectionId/reviews", async (req, res) => {
+    if (!await guardContacts(req, res)) return;
+    try {
+      const ctx = await getRequestContext(req);
+      if (!canReviewImportHolds(ctx.userRole)) return res.status(403).json({ error: "Only domain or global admins may review import holds" });
+      res.json(await reviewImportedHold(ctx.tenantDomain, req.params.id, req.params.protectionId,
+        { id: ctx.userId, role: ctx.userRole }, req.body));
+    } catch (err: any) {
+      res.status(err.statusCode ?? err.status ?? 500).json({ error: err.statusCode || err.status ? err.message : "Could not save review. Reload history before retrying." });
+    }
   });
 
   // Specific path must be registered before the generic /:id contact route.
