@@ -189,3 +189,17 @@ mtime_ms = 1794517442961
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:4bc92ae4-16a8-4580-8f70-f19fac0c101f/41eeb1aa-b0d6-4cdd-a91d-1ec6186a5d1f/fc8d455d-289a-42c4-a354-8fb355c83d42"
 storage_version_token = "1794517502652493"
 content_type = "text/markdown"
+
+[[outputs]]
+id = "BiVeaGX9UrCqnB9YJDFgp"
+uri = "file://generated-artifacts/orbit-contact-import/protection-preview-summary.html"
+type = "html"
+title = "Wix import protection preview"
+description = "Aggregate reconciliation of all 346 rows, including the additional historical-risk holds. No source contacts were imported and no messages were sent."
+logical_id = "17275ead-0b25-45aa-89b8-b3118ce7b83d"
+content_hash = "sha256:d3b756385d630266a86004183f59300099cf1a6ca40a3d17d351044482d64161"
+size = 4127
+mtime_ms = 1795572098642
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:4bc92ae4-16a8-4580-8f70-f19fac0c101f/17275ead-0b25-45aa-89b8-b3118ce7b83d/87358561-5014-4bbc-aad9-e849b70fbf54"
+storage_version_token = "1795572228102772"
+content_type = "text/html"

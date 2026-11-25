@@ -139,6 +139,7 @@ describe("unsubscribe remote outcomes and durable retry",()=>{
 describe("permission and evidence are independent",()=>{
   const baseline={email:"p@e.test",held:false,optedOut:false,mappingReady:true,fresh:true,state:"subscribed"};
   it("recovery hold wins over subscribed consent",()=>expect(classifyEligibility({...baseline,held:true})).toBe("recovery_hold"));
+  it("independent import protection wins over subscribed provider consent",()=>expect(classifyEligibility({...baseline,importHeld:true})).toBe("import_protection"));
   it("local opt-out wins over subscribed consent",()=>expect(classifyEligibility({...baseline,optedOut:true})).toBe("opted_out"));
   it("stale consent is unknown",()=>expect(classifyEligibility({...baseline,fresh:false})).toBe("unknown_permission"));
   it("missing email cannot receive delivery",()=>expect(classifyEligibility({...baseline,email:null})).toBe("missing_email"));

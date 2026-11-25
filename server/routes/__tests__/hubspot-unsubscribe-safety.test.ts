@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 const m=vi.hoisted(()=>({
   fail:false, outboxFail:false, committed:[] as string[], staged:[] as string[], selects:0,
-  governed:true, contactSource:"manual" as string | null, stagedSource:"manual" as string | null,
+  governed:true, importHeld:false, contactSource:"manual" as string | null, stagedSource:"manual" as string | null,
   recipient:{id:"recipient",tenantDomain:"a.test",email:"p@e.test",sendId:"send",status:"sent",unsubscribedAt:null},
 }));
 vi.mock("../../db",async()=> {
@@ -56,6 +56,9 @@ vi.mock("../../db",async()=> {
 vi.mock("../../storage",()=>({storage:{}}));
 vi.mock("../../context",()=>({getRequestContext:vi.fn()}));
 vi.mock("../../services/hubspot-email-sync",()=>({isHubspotGoverned:async()=>m.governed}));
+vi.mock("../../services/contact-import-protection-service",()=>({
+  importedDeliveryBlocks:async (_tenant:string,emails:string[])=>new Set(m.importHeld?emails:[]),
+}));
 vi.mock("../../services/email-campaign-sender",()=>({
   dispatchEmailSend:vi.fn(),previewListDeliverability:vi.fn(),
   verifyUnsubscribeToken:()=>({sendId:"send",email:"p@e.test"}),verifySendGridWebhook:()=>({ok:true}),
@@ -72,7 +75,7 @@ function app(){
 }
 beforeEach(()=>{
   m.fail=false;m.outboxFail=false;m.selects=0;m.committed=[];m.staged=[];m.recipient.status="sent";
-  m.governed=true;m.contactSource="manual";m.stagedSource="manual";
+  m.governed=true;m.importHeld=false;m.contactSource="manual";m.stagedSource="manual";
 });
 describe("unsubscribe confirmation depends on atomic local persistence",()=>{
   it("commits contact suppression and outbox before showing success",async()=>{
@@ -98,6 +101,15 @@ describe("unsubscribe confirmation depends on atomic local persistence",()=>{
   it("cannot clear a governed global opt-out through resubscribe-all",async()=>{
     const response=await request(app()).post("/p/token").send({action:"resubscribe_all"});
     expect(response.status).toBe(409);expect(m.committed).toEqual([]);
+  });
+  it.each([true,false])("cannot release an import hold through preferences, governed=%s", async governed => {
+    m.importHeld=true;m.governed=governed;
+    for (const body of [{action:"resubscribe_all"},{optedin_news:"on"}]) {
+      m.selects=0;
+      const response=await request(app()).post("/p/token").send(body);
+      expect(response.status).toBe(409);expect(response.text).toContain("separate review");
+      expect(m.committed).toEqual([]);
+    }
   });
   it("asks the signed webhook provider to retry rather than acknowledging a lost opt-out",async()=>{
     m.fail=true;

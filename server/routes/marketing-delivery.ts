@@ -72,6 +72,7 @@ import { pushEmailTimelineEvent } from "../services/hubspot-timeline";
 import { timelineEventId, type TimelineEventKey } from "../services/hubspot-email-sync-core";
 import { enqueueConsentOptOut } from "../services/hubspot-consent-outbox";
 import { isHubspotGoverned } from "../services/hubspot-email-sync";
+import { importedDeliveryBlocks } from "../services/contact-import-protection-service";
 import { buildExternalSendRow, mergeSendHistory } from "../services/email-sends-history-core";
 import {
   alignOAuthResultToExistingIdentity,
@@ -383,6 +384,9 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       const body = req.body ?? {};
       const action = String(body.action ?? "").toLowerCase();
       const now = new Date();
+      if (action !== "unsubscribe" && (await importedDeliveryBlocks(row.tenantDomain, [email])).has(email)) {
+        return res.status(409).send("Imported subscription or delivery-risk protection requires a separate review. Saving preferences cannot release it.");
+      }
 
       // A global opt-out never authorizes resubscription of other categories.
       if (action === "resubscribe_all") {

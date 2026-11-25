@@ -96,6 +96,8 @@ vi.mock("../hubspot-contact-resolver", () => ({ resolveSendRecipientContacts: vi
 vi.mock("../hubspot-timeline", () => ({ pushSentEventsForSend: vi.fn() }));
 
 const pullSubscriptionStatus = vi.hoisted(() => vi.fn());
+const importedDeliveryBlocks = vi.hoisted(() => vi.fn());
+vi.mock("../contact-import-protection-service", () => ({ importedDeliveryBlocks }));
 vi.mock("../hubspot-email-sync", () => ({
   pullSubscriptionStatus,
   requireHubspotConsent: async (...args: unknown[]) => (await pullSubscriptionStatus(...args)).optedOut,
@@ -108,6 +110,7 @@ const resolveSegmentContacts = vi.hoisted(() => vi.fn());
 vi.mock("../marketing-contact-service", () => ({ resolveSegmentContacts }));
 
 import { dispatchEmailSend, resolveDeliveryRecipients, deliverEmailSend, tickEmailSendWorker } from "../email-campaign-sender";
+import sgMail from "@sendgrid/mail";
 
 const email: any = {
   id: "email-1",
@@ -134,7 +137,9 @@ beforeEach(() => {
   state.insertedSends.length = 0;
   state.insertedRecipients.length = 0;
   state.updates.length = 0;
+  vi.mocked(sgMail.send).mockClear();
   pullSubscriptionStatus.mockReset().mockResolvedValue({ optedOut: new Set() });
+  importedDeliveryBlocks.mockReset().mockResolvedValue(new Set());
   resolveMarketingSegmentContacts.mockReset();
   resolveSegmentContacts.mockReset();
 });
@@ -210,6 +215,7 @@ describe("resolveDeliveryRecipients — delivery-time recipient assembly", () =>
       ...baseOpts(),abVariantLabel:variant==="B"?"B":null,isAbHoldback:variant==="holdback",
     },"queued-cohort")).rejects.toThrow("consent check incomplete");
     expect(state.insertedRecipients.flat()).toHaveLength(0);
+    expect(sgMail.send).not.toHaveBeenCalled();
   });
 
   it("excludes a new HubSpot opt-out at A/B delivery rather than trusting dispatch", async () => {
@@ -273,6 +279,37 @@ describe("resolveDeliveryRecipients — delivery-time recipient assembly", () =>
     expect(resolveMarketingSegmentContacts).not.toHaveBeenCalled();
     // No recipients were inserted/delivered for the opted-out contact.
     expect(state.insertedRecipients.flat()).toHaveLength(0);
+  });
+  it("rechecks imported holds for an already queued cohort before any provider delivery", async () => {
+    state.selectQ.push([{plan:"enterprise"}], [{mailingAddress:"1 Main St",name:"Acme"}],
+      [{email:"held@example.test",name:null}], [], []);
+    importedDeliveryBlocks.mockResolvedValue(new Set(["held@example.test"]));
+    const result=await deliverEmailSend({...baseOpts(),abVariantLabel:"B"},"send-held");
+    expect(result.sentCount).toBe(0);
+    expect(result.suppressed).toContainEqual({email:"held@example.test",reason:"import_protection"});
+    expect(state.insertedRecipients.flat()).toHaveLength(0);
+    expect(sgMail.send).not.toHaveBeenCalled();
+  });
+  it("blocks a hold committed after audience preparation immediately before the provider call", async () => {
+    vi.stubEnv("REPLIT_CONNECTORS_HOSTNAME","connector.invalid");
+    vi.stubEnv("REPL_IDENTITY","test-only");
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue({json:async()=>({
+      items:[{settings:{api_key:"test-only",from_email:"sender@example.test"}}],
+    })}));
+    try {
+      state.selectQ.push([{plan:"enterprise"}],[{mailingAddress:"1 Main St",name:"Acme"}],
+        [{email:"late-held@example.test",name:null}],[],[]);
+      importedDeliveryBlocks.mockResolvedValueOnce(new Set()).mockResolvedValue(new Set(["late-held@example.test"]));
+      const result=await deliverEmailSend({...baseOpts(),email:{...email,subject:"Test",htmlBody:"",textBody:"Test"},
+        abVariantLabel:"A"},"late-held-send");
+      expect(importedDeliveryBlocks).toHaveBeenCalledTimes(2);
+      expect(result.sentCount).toBe(0);
+      expect(result.suppressed).toContainEqual({email:"late-held@example.test",reason:"import_protection"});
+      expect(state.updates).toContainEqual({status:"suppressed",suppressionReason:"import_protection"});
+      expect(sgMail.send).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();vi.unstubAllGlobals();
+    }
   });
 
   it("an EMPTY pre-assigned cohort is authoritative — never falls back to the source audience", async () => {

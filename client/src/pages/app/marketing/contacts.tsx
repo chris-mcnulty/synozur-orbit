@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +72,9 @@ import { apiRequest } from "@/lib/queryClient";
 import { parseCSV } from "@/lib/csv-export";
 import { useUser } from "@/lib/userContext";
 import HubspotRolloutReadiness from "@/components/marketing/HubspotRolloutReadiness";
+import { CONTACT_IMPORT_FIELDS, initialContactImportMapping, type ContactImportMapping, type ImportDecision, type summarizeContactImport } from "@shared/contact-import";
+import { getTabContextSnapshot, getTabContextHeaders, subscribeTabContext } from "@/lib/tabContext";
+import ContactImportEvidence from "@/components/marketing/ContactImportEvidence";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -713,6 +716,7 @@ function TimelinePanel({
                   {displayedContact.hubspotContactId ? "HubSpot linked" : "Not linked to HubSpot"}
                 </Badge>
               </div>
+              <ContactImportEvidence contactId={displayedContact.id} />
               {displayedContact.company && (
                 <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                   <Building2 className="h-3 w-3" /> {displayedContact.company}
@@ -1012,7 +1016,9 @@ export default function ContactsPage() {
   };
 
   const prepareCsvImport = async (file: File) => {
+    const scope = getTabContextSnapshot();
     const rows = parseCSV(await file.text());
+    if (getTabContextSnapshot() !== scope) return;
     if (!rows.length) {
       toast({
         title: "No contacts found",
@@ -1021,7 +1027,7 @@ export default function ContactsPage() {
       });
       return;
     }
-    setCsvImport({ fileName: file.name, rows });
+    setCsvImport({ fileName: file.name, rows, scope });
   };
 
   return (
@@ -1356,32 +1362,15 @@ export default function ContactsPage() {
 type CsvImportData = {
   fileName: string;
   rows: Record<string, string>[];
+  scope: string;
 };
 
-type CsvMappingKey = "email" | "firstName" | "lastName" | "company" | "jobTitle" | "linkedinUrl" | "lifecycleStage";
+type ImportPreview = {
+  tenantDomain: string; rows: ImportDecision[];
+  summary: ReturnType<typeof summarizeContactImport>; previewToken: string;
+};
 
-const CSV_MAPPING_FIELDS: { key: CsvMappingKey; label: string; aliases: string[] }[] = [
-  { key: "email", label: "Email", aliases: ["email", "emailaddress"] },
-  { key: "firstName", label: "First name", aliases: ["firstname", "first"] },
-  { key: "lastName", label: "Last name", aliases: ["lastname", "last"] },
-  { key: "company", label: "Company", aliases: ["company", "companyname", "organization"] },
-  { key: "jobTitle", label: "Job title", aliases: ["jobtitle", "title", "role"] },
-  { key: "linkedinUrl", label: "LinkedIn profile", aliases: ["linkedin", "linkedinurl", "linkedinprofile"] },
-  { key: "lifecycleStage", label: "Lifecycle stage", aliases: ["lifecyclestage", "lifecycle"] },
-];
-
-function compactCsvHeader(header: string) {
-  return header.toLowerCase().replace(/[\s_-]/g, "");
-}
-
-function initialCsvMapping(headers: string[]): Record<CsvMappingKey, string> {
-  return Object.fromEntries(CSV_MAPPING_FIELDS.map((field) => [
-    field.key,
-    headers.find((header) => field.aliases.includes(compactCsvHeader(header))) ?? "",
-  ])) as Record<CsvMappingKey, string>;
-}
-
-function CsvContactImportDialog({
+export function CsvContactImportDialog({
   data,
   onClose,
   onImported,
@@ -1391,65 +1380,84 @@ function CsvContactImportDialog({
   onImported: () => void;
 }) {
   const { toast } = useToast();
+  const scope = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot);
   const headers = data?.rows[0] ? Object.keys(data.rows[0]) : [];
-  const [mapping, setMapping] = useState<Record<CsvMappingKey, string>>(() => initialCsvMapping(headers));
+  const [mapping, setMapping] = useState<ContactImportMapping>(() => initialContactImportMapping(headers));
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [importOutcome, setImportOutcome] = useState<{
+    created:number; updated:number; skipped:number; failed:number;
+    protections:{protected:number}; errors:Array<{row:number;error:string}>;
+  } | null>(null);
+  const generation = useRef(0);
 
   useEffect(() => {
-    setMapping(initialCsvMapping(headers));
-  }, [data?.fileName]);
-
-  const contacts = (data?.rows ?? []).map((row) => ({
-    email: mapping.email ? row[mapping.email] ?? "" : "",
-    firstName: mapping.firstName ? row[mapping.firstName] ?? "" : "",
-    lastName: mapping.lastName ? row[mapping.lastName] ?? "" : "",
-    company: mapping.company ? row[mapping.company] ?? "" : "",
-    jobTitle: mapping.jobTitle ? row[mapping.jobTitle] ?? "" : "",
-    linkedinUrl: mapping.linkedinUrl ? row[mapping.linkedinUrl] ?? "" : "",
-    lifecycleStage: mapping.lifecycleStage ? row[mapping.lifecycleStage] ?? "" : "",
-  })).filter((contact) => contact.email.trim() || contact.linkedinUrl.trim());
+    generation.current++;
+    setMapping(initialContactImportMapping(headers));
+    setPreview(null);
+    setImportOutcome(null);
+  }, [data]);
+  useEffect(() => {
+    if (data && data.scope !== scope) { generation.current++; setPreview(null); onClose(); }
+  }, [scope, data]);
+  // Same-tab notifications invalidate outstanding responses synchronously.
+  useEffect(() => subscribeTabContext(() => { generation.current++; }), []);
 
   const importMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/marketing-contacts/import-csv", {
+    mutationFn: async (action: { confirm: boolean; scope: string; generation: number; headers: Record<string,string>; payload: unknown }) => {
+      if (getTabContextSnapshot() !== action.scope || generation.current !== action.generation) throw new Error("Workspace or mapping changed. Preview again.");
+      const res = await fetch(`/api/marketing-contacts/import-csv${action.confirm ? "" : "/preview"}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...action.headers },
         credentials: "include",
-        body: JSON.stringify({ contacts }),
+        body: JSON.stringify(action.payload),
       });
       const result = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(result.error || "CSV import failed");
-      return result as { created: number; updated: number; skipped: number };
+      if (!res.ok) throw new Error((result.error || "CSV import failed") +
+        (result.rolledBack ? ` Added: 0; updated: 0; skipped: 0; failed: ${result.failed}. No rows were committed.` : ""));
+      return result;
     },
-    onSuccess: (result) => {
+    onSuccess: (result, action) => {
+      if (getTabContextSnapshot() !== action.scope || generation.current !== action.generation) return;
+      if (!action.confirm) { setPreview(result as ImportPreview); return; }
+      setImportOutcome(result);
       toast({
-        title: "CSV import complete",
-        description: `${result.created} added · ${result.updated} updated · ${result.skipped} skipped`,
+        title: result.skipped || result.failed ? "CSV import needs attention" : "CSV import complete",
+        description: `${result.created} added · ${result.updated} updated · ${result.skipped} skipped · ${result.failed} failed · ${result.protections.protected} protected. ${result.skipped ? "Review skipped rows below." : ""}`,
       });
-      onImported();
+      if (!result.skipped && !result.failed) onImported();
     },
-    onError: (error: Error) => toast({
+    onError: (error: Error, action) => {
+      if (getTabContextSnapshot() !== action.scope || generation.current !== action.generation) return;
+      toast({
       title: "CSV import failed",
       description: error.message,
       variant: "destructive",
-    }),
+      });
+    },
   });
+  const submit = (confirm: boolean) => {
+    if (!data || data.scope !== getTabContextSnapshot() || (confirm && !preview)) return;
+    importMutation.mutate({ confirm, scope: data.scope, generation: generation.current, headers: getTabContextHeaders(),
+      payload: { rows: data.rows, mapping, ...(confirm ? { previewToken: preview!.previewToken } : {}) } });
+  };
 
   return (
     <Dialog open={!!data} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Map CSV columns</DialogTitle>
           <SheetDescription>
-            Review the columns from {data?.fileName ?? "your CSV"} before importing. An email or LinkedIn profile is required for each contact.
+            Review {data?.fileName ?? "your CSV"} before importing. Use the original export, not a reduced ready file: removed protection columns cannot be recovered.
           </SheetDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
-          {CSV_MAPPING_FIELDS.map((field) => (
+          {CONTACT_IMPORT_FIELDS.map((field) => (
             <div key={field.key}>
               <Label>{field.label}</Label>
               <Select
                 value={mapping[field.key] || "__ignore"}
-                onValueChange={(value) => setMapping({ ...mapping, [field.key]: value === "__ignore" ? "" : value })}
+                disabled={importMutation.isPending || (!!initialContactImportMapping(headers)[field.key] && ["subscription","validationStatus","validationSubstatus","validationDate","activity","activityDate"].includes(field.key))}
+                onValueChange={(value) => { generation.current++; setPreview(null); setImportOutcome(null); setMapping({ ...mapping, [field.key]: value === "__ignore" ? "" : value }); }}
               >
                 <SelectTrigger><SelectValue placeholder="Do not import" /></SelectTrigger>
                 <SelectContent>
@@ -1463,16 +1471,44 @@ function CsvContactImportDialog({
           ))}
         </div>
         <div className="rounded-md bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
-          {contacts.length.toLocaleString()} of {(data?.rows.length ?? 0).toLocaleString()} rows have an email or LinkedIn profile and will be imported. Existing email or LinkedIn matches are updated.
+          {data?.rows.length ?? 0} source rows. Recognized Wix protection columns are mandatory. Importing grants no consent, sends no messages, and enrolls nobody in automation. Existing protections are retained.
         </div>
+        {preview && <section className="space-y-3" aria-label="Protection preview">
+          <h3 className="font-semibold">Destination workspace: {preview.tenantDomain}</h3>
+          <p className="text-sm">{preview.summary.total} rows · {preview.summary.unsubscribed} global unsubscribes · {preview.summary.held} review holds · {preview.summary.protected} protected · {preview.summary.skipped} invalid/skipped</p>
+          <div className="flex flex-wrap gap-2">
+            {["ready","unsubscribed","never_subscribed","abuse","spamtrap","global_suppression","role_based","catch_all","review"].map(bucket =>
+              <Badge key={bucket} variant="outline">{bucket.replaceAll("_"," ")}: {preview.summary.buckets[bucket] ?? 0}</Badge>)}
+          </div>
+          <p className="text-xs text-muted-foreground">“Normal send checks required” is not permission to send. Holds include historical bounces/complaints; source “subscribed” is not a new provider opt-in. All rows are shown below.</p>
+          <div className="max-h-80 overflow-auto border rounded-md">
+            <table className="w-full text-xs"><thead><tr className="text-left">
+              {["Row / identity","Source subscription","Validation evidence","Source activity","Result / reasons"].map(h => <th key={h} className="p-2">{h}</th>)}
+            </tr></thead><tbody>{preview.rows.map(row => <tr key={row.row} className="border-t align-top">
+              <td className="p-2">{row.row}. {[row.identity.firstName,row.identity.lastName].join(" ")}<br/>{row.identity.email || row.identity.linkedinUrl}</td>
+              <td className="p-2">{row.evidence.subscription || "Not provided"}</td>
+              <td className="p-2">{[row.evidence.validationStatus,row.evidence.validationSubstatus,row.evidence.validationDate].filter(Boolean).join(" · ") || "Not provided"}</td>
+              <td className="p-2">{row.evidence.activity}<br/>{row.evidence.activityDate}</td>
+              <td className="p-2">{row.eligibility.replaceAll("_"," ")}<br/>{row.error || row.holds.join(", ")}</td>
+            </tr>)}</tbody></table>
+          </div>
+        </section>}
+        {importOutcome && <section className="rounded-md border p-3 text-sm space-y-2" aria-label="Import result">
+          <p>{importOutcome.created} created · {importOutcome.updated} updated · {importOutcome.skipped} skipped · {importOutcome.failed} failed · {importOutcome.protections.protected} protected</p>
+          {importOutcome.errors.length > 0 && <div className="max-h-40 overflow-y-auto text-destructive">
+            <p>Import needs attention. These source rows were not imported:</p>
+            {importOutcome.errors.map(error=><p key={error.row}>Row {error.row}: {error.error}</p>)}
+          </div>}
+        </section>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" onClick={() => submit(false)} disabled={!data?.rows.length || importMutation.isPending || data.scope !== scope}>Preview protections</Button>
           <Button
-            onClick={() => importMutation.mutate()}
-            disabled={!contacts.length || importMutation.isPending}
+            onClick={() => submit(true)}
+            disabled={!preview || importMutation.isPending || data?.scope !== scope}
           >
             {importMutation.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-            Import {contacts.length.toLocaleString()} contacts
+            Confirm import to {preview?.tenantDomain ?? "reviewed workspace"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -108,11 +108,15 @@ export function parseCSV(text: string): Record<string, string>[] {
   const allRows = parseCSVRows(text);
   if (allRows.length < 2) return [];
 
-  const headers = allRows[0].map(h => h.trim());
+  const headers = allRows[0].map(h => h.replace(/^\uFEFF/, "").trim());
+  if (headers.some(h => !h) || new Set(headers).size !== headers.length) {
+    throw new Error("CSV headers must be non-empty and unique; duplicate columns could hide protection evidence.");
+  }
   const result: Record<string, string>[] = [];
 
   for (let i = 1; i < allRows.length; i++) {
     const values = allRows[i];
+    if (values.length !== headers.length) throw new Error(`CSV row ${i + 1} has ${values.length} fields; expected ${headers.length}. No rows were imported.`);
     const row: Record<string, string> = {};
     headers.forEach((header, idx) => {
       row[header] = (values[idx] || "").trim();
@@ -168,6 +172,7 @@ function parseCSVRows(text: string): string[][] {
     }
   }
 
+  if (inQuotes) throw new Error("CSV contains an unterminated quoted field. No rows were imported.");
   fields.push(current);
   if (fields.some(f => f.trim())) rows.push(fields);
 

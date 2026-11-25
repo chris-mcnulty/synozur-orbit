@@ -23,6 +23,7 @@ interface ReadinessPayload {
     linked: number;
     missingEmail: number;
     recoveryHeld: number;
+    importHeld: number;
     optedOut: number;
     unknownPermission: number;
     eligible: number;
@@ -48,6 +49,7 @@ const countItems: Array<{ key: keyof ReadinessPayload["counts"]; label: string; 
   { key: "linked", label: "HubSpot linked", note: "A contact link exists; this alone is not permission." },
   { key: "missingEmail", label: "Missing email", note: "Cannot be considered for commercial email." },
   { key: "recoveryHeld", label: "Recovery held", note: "Historical recovery hold; current consent must be reviewed before any separate release." },
+  { key: "importHeld", label: "Import protected", note: "Source subscription or delivery-risk evidence blocks sending independently of provider consent." },
   { key: "optedOut", label: "Opted out", note: "Suppressed for the selected category." },
   { key: "unknownPermission", label: "Unknown permission", note: "No affirmative permission evidence was found." },
   { key: "eligible", label: "Eligible", note: "Permission check result only; not send authorization." },
