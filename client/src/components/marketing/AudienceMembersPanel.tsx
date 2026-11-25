@@ -15,7 +15,7 @@ import { AlertTriangle, ArrowRight, RefreshCw, UserRoundPlus, X } from "lucide-r
 import { SegmentDialog, type Segment } from "@/pages/app/marketing/segments";
 import SendsPage from "@/pages/app/marketing/sends";
 
-export interface MarketingSegment {
+export interface MarketingSegment extends Partial<Omit<Segment, "source">> {
   id: string;
   name: string;
   description?: string | null;
@@ -23,7 +23,7 @@ export interface MarketingSegment {
   memberCount: number;
   isActive?: boolean;
   hubspotListId?: string | null;
-  ruleJson?: { logic?: "AND" | "OR"; conditions?: Array<Record<string, unknown>> };
+  ruleJson?: Segment["ruleJson"];
   lastRefreshedAt?: string | null;
 }
 

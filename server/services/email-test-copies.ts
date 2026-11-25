@@ -2,7 +2,7 @@ import { testRecipientsSchema } from "@shared/audience-selection";
 
 /** Separate deliveries and results: never put test recipients together in To/CC. */
 export async function sendTestCopies<T extends {
-  sentCount: number; failedCount: number; suppressedCount?: number; suppressed?: unknown[];
+  sentCount: number; failedCount: number; suppressedCount?: number; suppressed?: readonly unknown[];
 }>(
   addresses: unknown, deliver: (email: string) => Promise<T>,
 ) {
@@ -20,6 +20,6 @@ export async function sendTestCopies<T extends {
     results,
     sentCount: results.reduce((n, r) => n + ("sentCount" in r ? r.sentCount : 0), 0),
     failedCount: results.reduce((n, r) => n + ("error" in r ? 1 : r.failedCount), 0),
-    suppressedCount: results.reduce((n, r) => n + ("suppressedCount" in r ? r.suppressedCount : 0), 0),
+    suppressedCount: results.reduce((n, r) => n + ("error" in r ? 0 : r.suppressedCount ?? r.suppressed?.length ?? 0), 0),
   };
 }

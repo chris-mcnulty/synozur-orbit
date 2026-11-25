@@ -927,6 +927,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
         const assets = await db.select().from(contentAssets)
           .where(and(
             eq(contentAssets.tenantDomain, ctx.tenantDomain),
+            eq(contentAssets.marketId, ctx.marketId),
             inArray(contentAssets.id, assetIds),
             sql`(${contentAssets.aiSummary} IS NULL OR ${contentAssets.aiSummary} = '')`,
           ));
@@ -944,7 +945,14 @@ export function registerSaturnMarketingRoutes(app: Express) {
             );
             await db.update(contentAssets)
               .set({ aiSummary: summary, updatedAt: new Date() })
-              .where(eq(contentAssets.id, asset.id));
+              .where(and(
+                eq(contentAssets.id, asset.id),
+                eq(contentAssets.tenantDomain, ctx.tenantDomain),
+                eq(contentAssets.marketId, ctx.marketId),
+                // An optional import summary must not replace a human edit
+                // made while the model was running.
+                sql`(${contentAssets.aiSummary} IS NULL OR ${contentAssets.aiSummary} = '')`,
+              ));
             processed++;
           } catch (err: any) {
             console.error(`[Saturn] Import summary failed for ${asset.id}:`, err.message);
@@ -1584,7 +1592,15 @@ export function registerSaturnMarketingRoutes(app: Express) {
           );
           await db.update(contentAssets)
             .set({ aiSummary: summary, updatedAt: new Date() })
-            .where(eq(contentAssets.id, asset.id));
+            .where(and(
+              eq(contentAssets.id, asset.id),
+              eq(contentAssets.tenantDomain, ctx.tenantDomain),
+              eq(contentAssets.marketId, ctx.marketId),
+              // Only explicitly selected regeneration may replace saved copy.
+              ...(!assetIds?.length
+                ? [sql`(${contentAssets.aiSummary} IS NULL OR ${contentAssets.aiSummary} = '')`]
+                : []),
+            ));
           processed++;
         } catch (err: any) {
           console.error(`[Saturn] Bulk summary failed for ${asset.id}:`, err.message);
