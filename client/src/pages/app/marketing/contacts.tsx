@@ -79,7 +79,7 @@ import ContactProtectionSummary from "@/components/marketing/ContactProtectionSu
 import type { ContactProtectionSummary as ProtectionSummary } from "@shared/contact-protection-filters";
 import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
 import AudienceMembersPanel from "@/components/marketing/AudienceMembersPanel";
-import type { ContactProtectionFilters as ProtectionFilterValues } from "@shared/contact-protection-filters";
+import { useContactReviewFilters } from "@/hooks/use-contact-review-filters";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -972,13 +972,9 @@ function RuleValueInput({
   );
 }
 export default function ContactsPage() {
-  const [page, setPage] = useState(1);
-  const [q, setQ] = useState("");
-  const [lifecycle, setLifecycle] = useState<string>("");
-  const [origin, setOrigin] = useState<string>("");
-  const [protectionFilters, setProtectionFilters] = useState<ProtectionFilterValues>({
-    subscription: "", importHold: "", contactView: "",
-  });
+  const { page, search: q, stage: lifecycle, origin, subscription, importHold, contactView,
+    update: updateFilters, clear: clearFilters } = useContactReviewFilters();
+  const protectionFilters = { subscription, importHold, contactView };
   const [selectedContact, setSelectedContact] = useState<MarketingContact | null>(null);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<MarketingContact | null>(null);
@@ -1000,11 +996,12 @@ export default function ContactsPage() {
   for (const [key, value] of Object.entries(protectionFilters)) {
     if (value) params.set(key, value);
   }
-  const hasFilters = !!(debouncedQ || lifecycle || origin || protectionFilters.subscription ||
+  const hasFilters = !!(q || lifecycle || origin || protectionFilters.subscription ||
     protectionFilters.importHold || protectionFilters.contactView);
 
   const { data, isLoading, isError } = useQuery<ContactsResponse>({
     queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin, protectionFilters],
+    enabled: debouncedQ === q,
     queryFn: async () => {
       const res = await fetch(`/api/marketing-contacts?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load contacts");
@@ -1126,16 +1123,14 @@ export default function ContactsPage() {
                   placeholder="Search by name, email, or company…"
                   value={q}
                   onChange={(e) => {
-                    setQ(e.target.value);
-                    setPage(1);
+                    updateFilters({ search: e.target.value });
                   }}
                 />
               </div>
               <Select
                 value={lifecycle || "__all"}
                 onValueChange={(v) => {
-                  setLifecycle(v === "__all" ? "" : v);
-                  setPage(1);
+                  updateFilters({ stage: v === "__all" ? "" : v as typeof lifecycle });
                 }}
               >
                 <SelectTrigger className="w-[160px]">
@@ -1153,8 +1148,7 @@ export default function ContactsPage() {
               <Select
                 value={origin || "__all"}
                 onValueChange={(v) => {
-                  setOrigin(v === "__all" ? "" : v);
-                  setPage(1);
+                  updateFilters({ origin: v === "__all" ? "" : v as typeof origin });
                 }}
               >
                 <SelectTrigger className="w-[175px]">
@@ -1172,12 +1166,9 @@ export default function ContactsPage() {
             </div>
 
             <ContactProtectionFilters value={protectionFilters} onChange={value => {
-              setProtectionFilters(value); setPage(1);
+              updateFilters(value);
             }} />
-            {hasFilters && <Button variant="ghost" size="sm" className="mb-3" onClick={() => {
-              setQ(""); setLifecycle(""); setOrigin("");
-              setProtectionFilters({subscription:"", importHold:"", contactView:""}); setPage(1);
-            }}>Clear all filters</Button>}
+            {hasFilters && <Button variant="ghost" size="sm" className="mb-3" onClick={clearFilters}>Clear all filters</Button>}
 
             {/* Table */}
             <Card>
@@ -1308,7 +1299,7 @@ export default function ContactsPage() {
                         variant="outline"
                         size="sm"
                         disabled={pagination.page <= 1}
-                        onClick={() => setPage((p) => p - 1)}
+                        onClick={() => updateFilters({ page: page - 1 })}
                       >
                         <ChevronLeft className="h-4 w-4" />
                       </Button>
@@ -1316,7 +1307,7 @@ export default function ContactsPage() {
                         variant="outline"
                         size="sm"
                         disabled={pagination.page >= pagination.totalPages}
-                        onClick={() => setPage((p) => p + 1)}
+                        onClick={() => updateFilters({ page: page + 1 })}
                       >
                         <ChevronRight className="h-4 w-4" />
                       </Button>
