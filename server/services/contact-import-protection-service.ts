@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { classifyContactImport, summarizeContactImport, type ContactImportInput, type ImportDecision } from "@shared/contact-import";
+import { canReviewImportHolds, importHoldEvidenceType, importHoldReviewRequest } from "@shared/contact-import-review";
 
 const previewKey = randomBytes(32); // Restart expires previews; never authorizes delivery.
 const digest = (input: ContactImportInput) => createHash("sha256").update(JSON.stringify([input.rows, input.mapping])).digest("hex");
@@ -32,14 +33,75 @@ export async function importedDeliveryBlocks(tenant: string, emails: string[], e
     LEFT JOIN marketing_contacts c ON c.id=p.contact_id AND c.tenant_domain=p.tenant_domain
     CROSS JOIN LATERAL (VALUES (p.email),(c.email)) address(email)
     WHERE p.tenant_domain=${tenant} AND lower(address.email) IN (${sql.join(normalized.map(e => sql`${e}`), sql`,`)})
-      AND (p.unsubscribed OR jsonb_array_length(p.holds)>0)
+      AND (p.unsubscribed OR (jsonb_array_length(p.holds)>0 AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(p.holds) held(hold)
+        WHERE NOT EXISTS (SELECT 1 FROM contact_import_hold_reviews r
+          WHERE r.tenant_domain=p.tenant_domain AND r.protection_id=p.id AND r.contact_id=p.contact_id
+            AND r.hold=held.hold AND r.decision='release'
+            AND r.reviewed_email=lower(address.email)
+            AND r.reviewed_email=lower(COALESCE(c.email,p.email)))
+      )))
   `);
   return new Set((result.rows as { email: string }[]).map(r => r.email));
 }
 export async function contactImportEvidence(tenant: string, contactId: string) {
-  const result = await db.execute(sql`SELECT subscription,evidence,holds,unsubscribed,created_at AS "createdAt"
-    FROM contact_import_protections WHERE tenant_domain=${tenant} AND contact_id=${contactId} ORDER BY created_at`);
-  return result.rows;
+  const result = await db.execute(sql`SELECT p.id,p.subscription,p.evidence,p.holds,p.unsubscribed,p.created_at AS "createdAt",
+    lower(COALESCE(c.email,p.email)) AS "currentEmail"
+    FROM contact_import_protections p
+    LEFT JOIN marketing_contacts c ON c.id=p.contact_id AND c.tenant_domain=p.tenant_domain
+    WHERE p.tenant_domain=${tenant} AND p.contact_id=${contactId} ORDER BY p.created_at,p.id`);
+  const history = await db.execute(sql`SELECT id,protection_id AS "protectionId",hold,decision,reviewer_id AS "reviewerId",
+    reason,evidence_type AS "evidenceType",evidence_reference AS "evidenceReference",evidence_summary AS "evidenceSummary",
+    evidence_observed_at AS "evidenceObservedAt",reviewed_email AS "reviewedEmail",created_at AS "createdAt"
+    FROM contact_import_hold_reviews WHERE tenant_domain=${tenant} AND contact_id=${contactId} ORDER BY created_at,id`);
+  return (result.rows as any[]).map(row => {
+    const reviews = (history.rows as any[]).filter(r => r.protectionId === row.id);
+    return { ...row, reviews, activeHolds: row.holds.filter((hold: string) =>
+      !reviews.some(r => r.hold === hold && r.decision === "release" && r.reviewedEmail === row.currentEmail)) };
+  });
+}
+
+/** Explicit admin-only review. No contact, preference, suppression or provider writes. */
+export async function reviewImportedHold(
+  tenant: string, contactId: string, protectionId: string,
+  reviewer: { id: string; role: string }, body: unknown,
+) {
+  const fail = (message: string, statusCode = 409): never => { throw Object.assign(new Error(message), { statusCode }); };
+  if (!reviewer.id || !canReviewImportHolds(reviewer.role)) fail("Only domain or global admins may review import holds", 403);
+  const parsed = importHoldReviewRequest.safeParse(body);
+  if (!parsed.success) fail("Select one hold and provide a reason, evidence reference, summary, timestamp and current email", 400);
+  const input = parsed.data!;
+  if (input.evidenceType !== importHoldEvidenceType(input.hold)) fail("Evidence must address this specific hold", 400);
+  return db.transaction(async tx => {
+    // Lock the identity too: an address edit cannot race a release for an old address.
+    const contact = await tx.execute(sql`SELECT email FROM marketing_contacts
+      WHERE tenant_domain=${tenant} AND id=${contactId} FOR UPDATE`);
+    if (!contact.rows.length) fail("Contact not found", 404);
+    const result = await tx.execute(sql`SELECT * FROM contact_import_protections
+      WHERE tenant_domain=${tenant} AND contact_id=${contactId} AND id=${protectionId} FOR UPDATE`);
+    const protection = result.rows[0] as any;
+    if (!protection) fail("Import protection not found", 404);
+    const email = ((contact.rows[0] as any).email || protection.email).trim().toLowerCase();
+    if (email !== input.expectedEmail) fail("Contact email changed. Reload evidence before reviewing.");
+    if (!protection.holds.includes(input.hold)) fail("This hold does not belong to the selected import", 400);
+    const observed = Date.parse(input.evidenceObservedAt);
+    const now = Date.now();
+    if (observed > now || observed < now - 30 * 86400000 || observed <= new Date(protection.created_at).getTime()) {
+      fail("Evidence must be collected after import, within the last 30 days, and not in the future", 400);
+    }
+    const prior = await tx.execute(sql`SELECT id FROM contact_import_hold_reviews
+      WHERE tenant_domain=${tenant} AND protection_id=${protectionId} AND reviewed_email=${email}
+        AND hold=${input.hold} AND decision='release'`);
+    if (prior.rows.length) fail("This hold was already released for this address. Reload the review history.");
+    const id = randomUUID();
+    await tx.execute(sql`INSERT INTO contact_import_hold_reviews
+      (id,tenant_domain,contact_id,protection_id,hold,decision,reviewer_id,reviewer_role,reason,
+       evidence_type,evidence_reference,evidence_summary,evidence_observed_at,reviewed_email,protection_snapshot)
+      VALUES (${id},${tenant},${contactId},${protectionId},${input.hold},${input.decision},${reviewer.id},${reviewer.role},
+        ${input.reason},${input.evidenceType},${input.evidenceReference},${input.evidenceSummary},
+        ${input.evidenceObservedAt}::timestamptz,${email},${JSON.stringify(protection)}::jsonb)`);
+    return { ok: true, id, decision: input.decision };
+  });
 }
 async function existingProtectedEmails(tenant: string, emails: string[], executor: Pick<typeof db,"execute"> = db) {
   const blocked = await importedDeliveryBlocks(tenant, emails, executor);
