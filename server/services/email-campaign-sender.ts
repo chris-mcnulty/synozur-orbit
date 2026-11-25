@@ -1294,8 +1294,9 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
     }
     // Cross-channel opt-out check (marketing_contacts.emailOptOut) — first-party
     // source of truth for contacts who unsubscribed via any channel.
-    // Applied to list/segment sends only — test sends are always to the sender.
-    if (!testRecipient) {
+    // Also applied to selected test addresses: being selected for a preview
+    // must not bypass an existing global opt-out or recovery hold.
+    {
       const optedOutRows = await db
         .select({ email: marketingContacts.email })
         .from(marketingContacts)
@@ -1450,7 +1451,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       suppressed: suppressedFromSend,
     };
   }
-  if (recipients.length === 0 && suppressedFromSend.filter(s => s.reason === "active_prospect").length === 0) {
+  if (recipients.length === 0 && !testRecipient && suppressedFromSend.filter(s => s.reason === "active_prospect").length === 0) {
     // Genuinely empty: no deliverable recipients and no prospect suppression.
     // Update the existing row (worker path) and throw so the caller knows.
     if (existingSendId) {
@@ -1521,18 +1522,20 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
     );
   }
 
-  // If all recipients were excluded as active prospects, complete the send
+  // If every recipient was suppressed, complete the send
   // gracefully with 0 delivered (not "failed") so the operator sees an accurate
   // summary rather than a generic error.
   if (recipients.length === 0) {
-    const msg = `All ${activeProspectSuppressed.length} recipient${activeProspectSuppressed.length !== 1 ? "s" : ""} excluded as active sales prospects.`;
+    const msg = suppressedFromSend.length
+      ? `All ${suppressedFromSend.length} selected recipient(s) were excluded by delivery protections.`
+      : "This audience has no deliverable recipients.";
     await db.update(emailSends).set({
       status: "completed",
       errorMessage: msg,
       sentCount: 0,
       completedAt: new Date(),
     }).where(eq(emailSends.id, send.id));
-    return { send, totalRecipients: 0, sentCount: 0, failedCount: 0 };
+    return { send, totalRecipients: 0, sentCount: 0, failedCount: 0, suppressed: suppressedFromSend };
   }
 
   // ── A/B cohort filtering ─────────────────────────────────────────────────

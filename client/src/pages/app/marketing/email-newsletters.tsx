@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
 import {
   Mail,
   Lock,
@@ -47,6 +47,8 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useSearch, useLocation } from "wouter";
+import ContactRecipientPicker, { type MarketingContact } from "@/components/marketing/ContactRecipientPicker";
+import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
 
 // ── HubSpot stats mini-panel ──────────────────────────────────────────────
 interface HubspotStats {
@@ -206,6 +208,15 @@ async function fetchSavedEmailExport(id: string): Promise<{ html: string; fragme
   } catch {
     return null;
   }
+}
+
+async function fetchJsonForContext(url: string, init: RequestInit, expectedContext: string) {
+  if (getTabContextSnapshot() !== expectedContext) throw new Error("Workspace context changed. This action was cancelled.");
+  const response = await fetch(url, init);
+  const result = await response.json().catch(() => ({}));
+  if (getTabContextSnapshot() !== expectedContext) throw new Error("Workspace context changed. This action was cancelled.");
+  if (!response.ok) throw new Error(result.error || "Request failed.");
+  return result;
 }
 
 async function preparePreviewHtml(htmlBody: string): Promise<string> {
@@ -534,7 +545,23 @@ export default function EmailNewslettersPage() {
   const [sendListId, setSendListId] = useState<string>("");
   const [sendSegmentId, setSendSegmentId] = useState<string>("");
   const [sendTestRecipient, setSendTestRecipient] = useState<string>("");
-  const [sendMode, setSendMode] = useState<"list" | "segment" | "hubspot" | "test">("test");
+  const [sendResultRows, setSendResultRows] = useState<Array<{ email: string; sentCount?: number; failedCount?: number; suppressedCount?: number; sendId?: string; error?: string }>>([]);
+  const [preparingSend, setPreparingSend] = useState(false);
+  const preparingSendRef = useRef(false);
+  const preparingSendGenerationRef = useRef(0);
+  const [pickedRecipientIds, setPickedRecipientIds] = useState<string[]>([]);
+  const [pickedTestContacts, setPickedTestContacts] = useState<MarketingContact[]>([]);
+  const [pickedTestAddresses, setPickedTestAddresses] = useState<string[]>([]);
+  const [sendMode, setSendMode] = useState<"list" | "segment" | "contacts" | "hubspot" | "test">("test");
+  const changeSendMode = (mode: "list" | "segment" | "contacts" | "hubspot" | "test") => {
+    if (preparingSendRef.current) return;
+    setSendMode(mode);
+    setSendResultRows([]);
+    setPickedRecipientIds([]);
+    setPickedTestContacts([]);
+    setPickedTestAddresses([]);
+    setSendTestRecipient("");
+  };
   const [sendHubspotListId, setSendHubspotListId] = useState<string>("");
   const [sendScheduleAt, setSendScheduleAt] = useState<string>("");
   const [sendTrackOpens, setSendTrackOpens] = useState<boolean>(true);
@@ -547,6 +574,28 @@ export default function EmailNewslettersPage() {
   const [markSentDialogEmail, setMarkSentDialogEmail] = useState<SavedEmail | null>(null);
   const [markSentDate, setMarkSentDate] = useState<string>("");
   const [markSentHubspotUrl, setMarkSentHubspotUrl] = useState<string>("");
+  const [sendTabContext, setSendTabContext] = useState(getTabContextSnapshot());
+
+  useEffect(() => subscribeTabContext(() => {
+    const next = getTabContextSnapshot();
+    if (next === sendTabContext) return;
+    setSendTabContext(next);
+    setSendDialogEmail(null);
+    setSendListId("");
+    setSendSegmentId("");
+    setSendHubspotListId("");
+    setSendTestRecipient("");
+    setSendResultRows([]);
+    preparingSendGenerationRef.current += 1;
+    preparingSendRef.current = false;
+    setPreparingSend(false);
+    setPickedRecipientIds([]);
+    setPickedTestContacts([]);
+    setPickedTestAddresses([]);
+    setSendScheduleAt("");
+    setSendSenderIdentityId("");
+    setSendSubscriptionTypeIds([]);
+  }), [sendTabContext]);
 
   const { data: tenantInfo } = useQuery<{ features?: Record<string, boolean>; mailingAddress?: string | null }>({
     queryKey: ["/api/tenant/info"],
@@ -598,7 +647,7 @@ export default function EmailNewslettersPage() {
   }, [fontOptions?.brandBodyFont]);
 
   const { data: hubspotStatus } = useQuery<{ connection?: { activeProspectSuppressionDefault?: string } }>({
-    queryKey: ["/api/integrations/hubspot/status"],
+    queryKey: ["/api/integrations/hubspot/status", getTabTenantId()],
     queryFn: async () => {
       const r = await fetch("/api/integrations/hubspot/status", { credentials: "include" });
       return r.ok ? r.json() : {};
@@ -616,7 +665,7 @@ export default function EmailNewslettersPage() {
   }, [sendDialogEmail, hubspotStatus?.connection?.activeProspectSuppressionDefault]);
 
   const { data: recipientLists = [] } = useQuery<Array<{ id: string; name: string; recipientCount: number }>>({
-    queryKey: ["/api/email-recipient-lists", getTabMarketId()],
+    queryKey: ["/api/email-recipient-lists", getTabTenantId(), getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/email-recipient-lists", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -625,7 +674,7 @@ export default function EmailNewslettersPage() {
   });
 
   const { data: senderIdentities = [] } = useQuery<Array<{ id: string; name: string; email: string; replyToEmail: string | null; isDefault: boolean }>>({
-    queryKey: ["/api/email-sender-identities"],
+    queryKey: ["/api/email-sender-identities", getTabTenantId()],
     queryFn: async () => {
       const r = await fetch("/api/email-sender-identities", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -634,7 +683,7 @@ export default function EmailNewslettersPage() {
   });
 
   const { data: subscriptionTypes = [] } = useQuery<Array<{ id: string; name: string; isTransactional: boolean }>>({
-    queryKey: ["/api/email-subscription-types"],
+    queryKey: ["/api/email-subscription-types", getTabTenantId()],
     queryFn: async () => {
       const r = await fetch("/api/email-subscription-types", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -642,11 +691,12 @@ export default function EmailNewslettersPage() {
     enabled: isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled,
   });
 
-  const { data: marketingSegments = [] } = useQuery<Array<{ id: string; name: string; memberCount: number }>>({
-    queryKey: ["/api/marketing-segments"],
+  const { data: marketingSegments = [], isLoading: marketingSegmentsLoading, isError: marketingSegmentsError, refetch: refetchMarketingSegments } = useQuery<Array<{ id: string; name: string; memberCount: number }>>({
+    queryKey: ["/api/marketing-segments", getTabTenantId(), getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/marketing-segments", { credentials: "include" });
-      return r.ok ? r.json() : [];
+      if (!r.ok) throw new Error("Could not load audiences.");
+      return r.json();
     },
     enabled: isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled,
   });
@@ -666,7 +716,7 @@ export default function EmailNewslettersPage() {
   };
   const hubspotConnected = !!hubspotStatus?.connection;
   const { data: hubspotAudienceLists = [], isLoading: hubspotListsLoading } = useQuery<HubspotAudienceList[]>({
-    queryKey: ["/api/marketing/hubspot-lists"],
+    queryKey: ["/api/marketing/hubspot-lists", getTabTenantId(), getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/marketing/hubspot-lists", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -712,8 +762,8 @@ export default function EmailNewslettersPage() {
   });
 
   const sendEmailMutation = useMutation({
-    mutationFn: async ({ emailId, listId, segmentId, testRecipient, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds }: { emailId: string; listId?: string; segmentId?: string; testRecipient?: string; scheduledAt?: string; trackOpens?: boolean; trackClicks?: boolean; excludeActiveProspects?: boolean; senderIdentityId?: string; subscriptionTypeIds?: string[] }) => {
-      const r = await fetch(`/api/generated-emails/${emailId}/send`, {
+    mutationFn: async ({ emailId, listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds, context }: { emailId: string; listId?: string; segmentId?: string; testRecipient?: string; testRecipients?: string[]; scheduledAt?: string; trackOpens?: boolean; trackClicks?: boolean; excludeActiveProspects?: boolean; senderIdentityId?: string; subscriptionTypeIds?: string[]; context: string }) => {
+      return fetchJsonForContext(`/api/generated-emails/${emailId}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -721,6 +771,7 @@ export default function EmailNewslettersPage() {
           listId: listId || undefined,
           segmentId: segmentId || undefined,
           testRecipient: testRecipient || undefined,
+          testRecipients: testRecipients?.length ? testRecipients : undefined,
           scheduledAt: scheduledAt || undefined,
           trackOpens,
           trackClicks,
@@ -728,27 +779,66 @@ export default function EmailNewslettersPage() {
           senderIdentityId: senderIdentityId || undefined,
           subscriptionTypeIds: subscriptionTypeIds?.length ? subscriptionTypeIds : undefined,
         }),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Send failed");
-      return r.json();
+      }, context);
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       queryClient.invalidateQueries({ queryKey: ["/api/email-sends"] });
-      setSendDialogEmail(null);
       setSendListId("");
       setSendSegmentId("");
       setSendHubspotListId("");
       setSendTestRecipient("");
+      setPickedRecipientIds([]);
+      setPickedTestContacts([]);
+      setPickedTestAddresses([]);
       setSendScheduleAt("");
       setSendSenderIdentityId("");
       setSendSubscriptionTypeIds([]);
+      const results: any[] = Array.isArray(data.results) ? data.results : [];
+      const resultRows = results.map((result: any) => ({
+        email: String(result.email ?? ""),
+        sentCount: Number(result.sentCount ?? 0),
+        failedCount: Number(result.failedCount ?? 0),
+        suppressedCount: Number(result.suppressedCount ?? 0),
+        sendId: result.sendId ? String(result.sendId) : undefined,
+        error: result.error ? String(result.error) : undefined,
+      }));
+      setSendResultRows(resultRows);
+      if (!resultRows.length) setSendDialogEmail(null);
+      const failures = resultRows.filter((result: { failedCount?: number; error?: string }) => (result.failedCount ?? 0) > 0 || !!result.error);
+      const sent = Number(data.sentCount ?? resultRows.reduce<number>((sum, result) => sum + (result.sentCount ?? 0), 0));
+      const failed = Number(data.failedCount ?? resultRows.reduce<number>((sum, result) => sum + (result.failedCount ?? 0), 0));
+      const suppressed = Number(data.suppressedCount ?? resultRows.reduce<number>((sum, result) => sum + (result.suppressedCount ?? 0), 0));
       toast({
-        title: "Send started",
-        description: `${data.sentCount ?? data.totalRecipients ?? 0} of ${data.totalRecipients ?? 0} delivered. View progress in the Sends tab.`,
+        title: "Send results",
+        description: results.length
+          ? `${sent} sent · ${failed} failed · ${suppressed} suppressed`
+          : `${data.sentCount ?? data.totalRecipients ?? 0} of ${data.totalRecipients ?? 0} delivered. View progress in the Sends tab.`,
+        variant: failures.length ? "destructive" : "default",
       });
     },
-    onError: (err: Error) => toast({ title: "Send failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (getTabContextSnapshot() === variables?.context) toast({ title: "Send failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const approveEmailMutation = useMutation({
+    mutationFn: async ({ emailId, context }: { emailId: string; context: string }) => fetchJsonForContext(`/api/email/saved/${emailId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ status: "approved" }),
+      }, context),
+    onSuccess: (updated: SavedEmail, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
+      queryClient.setQueryData<SavedEmail[]>(["/api/email/saved", getTabMarketId()], old => old?.map(email => email.id === updated.id ? { ...email, ...updated } : email));
+      setSendDialogEmail(current => current?.id === updated.id ? { ...current, ...updated, status: "approved" } : current);
+      toast({ title: "Email approved", description: "Campaign sending is now enabled." });
+    },
+    onError: (error: Error, variables) => {
+      if (getTabContextSnapshot() === variables?.context) toast({ title: "Approval failed", description: error.message, variant: "destructive" });
+    },
   });
 
   const { data: strategicContext } = useQuery<{ available: boolean; sections: Record<string, boolean> }>({
@@ -1805,6 +1895,11 @@ export default function EmailNewslettersPage() {
                           title="Send this email via SendGrid"
                           onClick={e => {
                             e.stopPropagation();
+                            setPickedRecipientIds([]);
+                            setPickedTestContacts([]);
+                            setPickedTestAddresses([]);
+                            setSendTestRecipient("");
+                            setSendResultRows([]);
                             setSendDialogEmail(email);
                             setSendMode("test");
                             setSendListId("");
@@ -1929,6 +2024,7 @@ export default function EmailNewslettersPage() {
               <DialogDescription>Modify the subject line and email body.</DialogDescription>
             </DialogHeader>
             <div className="space-y-4">
+              {sendEmailMutation.isError && <div role="alert" className="rounded border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">{sendEmailMutation.error instanceof Error ? sendEmailMutation.error.message : "The send could not be completed. Review your recipients and try again."}</div>}
               <div>
                 <Label>Subject</Label>
                 <Input value={editSubject} onChange={e => setEditSubject(e.target.value)} data-testid="input-edit-email-subject" />
@@ -2542,56 +2638,89 @@ export default function EmailNewslettersPage() {
           </DialogContent>
         </Dialog>
 
-        <Dialog open={!!sendDialogEmail} onOpenChange={v => { if (!v) setSendDialogEmail(null); }}>
+        <Dialog open={!!sendDialogEmail} onOpenChange={v => { if (!v && !preparingSendRef.current) { setSendDialogEmail(null); setSendResultRows([]); } }}>
           <DialogContent className="sm:max-w-[480px]" data-testid="dialog-send-email">
             <DialogHeader>
               <DialogTitle>Send email</DialogTitle>
               <DialogDescription>Deliver this email to a recipient list or send a test message. Suppressions and unsubscribes are honored automatically.</DialogDescription>
             </DialogHeader>
             <div className="space-y-4">
+              {sendResultRows.length > 0 && <section className="max-h-56 space-y-2 overflow-y-auto rounded-md border bg-muted/20 p-3" aria-label="Individual send results">
+                <div><p className="text-sm font-medium">Results by address</p><p className="text-xs text-muted-foreground">Suppressed recipients are not counted as sent.</p></div>
+                {sendResultRows.map((result, index) => <div key={`${result.email}-${result.sendId ?? index}`} className="flex flex-wrap items-start justify-between gap-2 border-t pt-2 text-xs">
+                  <span className="min-w-0 flex-1 break-all font-mono">{result.email}</span>
+                  <span className="flex flex-wrap gap-2 text-right">
+                    {!!result.sentCount && <span className="text-emerald-700">{result.sentCount} sent</span>}
+                    {!!result.failedCount && <span className="text-destructive">{result.failedCount} failed</span>}
+                    {!!result.suppressedCount && <span className="text-amber-700">{result.suppressedCount} suppressed</span>}
+                    {result.error && <span className="text-destructive">{result.error}</span>}
+                    {result.sendId && <span className="text-muted-foreground">Send {result.sendId}</span>}
+                    {!result.sentCount && !result.failedCount && !result.suppressedCount && !result.error && <span className="text-muted-foreground">Processed</span>}
+                  </span>
+                </div>)}
+              </section>}
               <div className="flex gap-2">
                 <Button
                   variant={sendMode === "test" ? "default" : "outline"}
                   size="sm"
                   className="flex-1"
-                  onClick={() => setSendMode("test")}
+                  disabled={preparingSend}
+                  onClick={() => changeSendMode("test")}
                   data-testid="button-send-mode-test"
                 >Test send</Button>
                 <Button
                   variant={sendMode === "list" ? "default" : "outline"}
                   size="sm"
                   className="flex-1"
-                  onClick={() => setSendMode("list")}
+                  disabled={preparingSend}
+                  onClick={() => changeSendMode("list")}
                   data-testid="button-send-mode-list"
                 >Recipient list</Button>
                 <Button
                   variant={sendMode === "segment" ? "default" : "outline"}
                   size="sm"
                   className="flex-1"
-                  onClick={() => setSendMode("segment")}
+                  disabled={preparingSend}
+                  onClick={() => changeSendMode("segment")}
                   data-testid="button-send-mode-segment"
                 >Segment</Button>
+                <Button
+                  variant={sendMode === "contacts" ? "default" : "outline"}
+                  size="sm"
+                  className="flex-1"
+                  disabled={preparingSend}
+                  onClick={() => changeSendMode("contacts")}
+                  data-testid="button-send-mode-contacts"
+                >Choose contacts</Button>
                 {hubspotConnected && (
                   <Button
                     variant={sendMode === "hubspot" ? "default" : "outline"}
                     size="sm"
                     className="flex-1"
-                    onClick={() => setSendMode("hubspot")}
+                    disabled={preparingSend}
+                    onClick={() => changeSendMode("hubspot")}
                     data-testid="button-send-mode-hubspot"
                   >HubSpot list</Button>
                 )}
               </div>
               {sendMode === "test" ? (
                 <div>
-                  <Label>Test recipient email</Label>
-                  <Input
-                    value={sendTestRecipient}
-                    onChange={e => setSendTestRecipient(e.target.value)}
-                    placeholder="you@example.com"
-                    data-testid="input-test-recipient"
+                  <ContactRecipientPicker
+                    mode="test"
+                    selectedIds={pickedRecipientIds}
+                    onSelectedIdsChange={setPickedRecipientIds}
+                    onSelectedContactsChange={setPickedTestContacts}
+                    typedEmails={pickedTestAddresses}
+                    onTypedEmailsChange={setPickedTestAddresses}
                   />
-                  <p className="text-xs text-muted-foreground mt-1">A single test message will be sent and recorded under Sends.</p>
+                  <div className="space-y-1 pt-2">
+                    <Label htmlFor="input-test-recipient">Single test address (optional)</Label>
+                    <Input id="input-test-recipient" value={sendTestRecipient} onChange={e => setSendTestRecipient(e.target.value)} placeholder="you@example.com" data-testid="input-test-recipient" />
+                    <p className="text-xs text-muted-foreground">Use either the shared multi-recipient picker or one legacy single test address.</p>
+                  </div>
                 </div>
+              ) : sendMode === "contacts" ? (
+                <ContactRecipientPicker mode="campaign" selectedIds={pickedRecipientIds} onSelectedIdsChange={setPickedRecipientIds} />
               ) : sendMode === "hubspot" ? (
                 <div>
                   <Label>HubSpot contact list</Label>
@@ -2652,7 +2781,12 @@ export default function EmailNewslettersPage() {
               ) : sendMode === "segment" ? (
                 <div>
                   <Label>Segment</Label>
-                  {marketingSegments.length === 0 ? (
+                  {marketingSegmentsLoading ? <div className="mt-2 h-10 animate-pulse rounded bg-muted" aria-label="Loading audiences" /> : marketingSegmentsError ? (
+                    <div className="mt-2 flex items-center justify-between rounded border border-destructive/30 p-3 text-xs">
+                      <span className="text-destructive">Audiences could not be loaded.</span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => refetchMarketingSegments()}>Retry</Button>
+                    </div>
+                  ) : marketingSegments.length === 0 ? (
                     <p className="text-xs text-muted-foreground mt-2">No segments yet. Create one in Marketing → Segments.</p>
                   ) : (
                     <Select value={sendSegmentId} onValueChange={setSendSegmentId}>
@@ -2693,7 +2827,7 @@ export default function EmailNewslettersPage() {
                   )}
                 </div>
               )}
-              {(sendMode === "list" || sendMode === "segment" || sendMode === "hubspot") && (
+              {(sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (
                 <>
                   <div>
                     <Label htmlFor="send-schedule-at">Schedule for later (optional)</Label>
@@ -2798,7 +2932,7 @@ export default function EmailNewslettersPage() {
                   </div>
                 </>
               )}
-              {(sendMode === "list" || sendMode === "segment" || sendMode === "hubspot") && !hasMailingAddress && (
+              {(sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && !hasMailingAddress && (
                 <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 space-y-1" data-testid="banner-missing-mailing-address">
                   <div className="font-semibold flex items-center gap-1.5">
                     <span>⛔</span>
@@ -2817,9 +2951,13 @@ export default function EmailNewslettersPage() {
                   </p>
                 </div>
               )}
-              {sendDialogEmail && sendDialogEmail.status !== "approved" && sendDialogEmail.status !== "sent" && (sendMode === "list" || sendMode === "segment" || sendMode === "hubspot") && (
-                <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="text-approval-warning">
-                  This email is in <strong>{sendDialogEmail.status}</strong> status. Approve it before sending. Test sends are still allowed.
+              {sendDialogEmail && sendDialogEmail.status !== "approved" && sendDialogEmail.status !== "sent" && (sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (
+                <div className="rounded border border-amber-300 bg-amber-50 px-3 py-3 text-xs text-amber-900" data-testid="text-approval-warning">
+                  <p>This email is in <strong>{sendDialogEmail.status}</strong> status. A campaign cannot be sent until it is approved. Test sends remain available.</p>
+                  <Button className="mt-2" size="sm" variant="outline" disabled={approveEmailMutation.isPending} onClick={() => {
+                    if (window.confirm(`Approve “${sendDialogEmail.subject}” for campaign sending? This marks the saved email as approved.`)) approveEmailMutation.mutate({ emailId: sendDialogEmail.id, context: getTabContextSnapshot() });
+                  }} data-testid="button-approve-email-for-send">{approveEmailMutation.isPending ? "Approving…" : "Approve email"}</Button>
+                  {approveEmailMutation.isError && <p className="mt-1 text-destructive">{approveEmailMutation.error.message}</p>}
                 </div>
               )}
               {(() => {
@@ -2849,20 +2987,50 @@ export default function EmailNewslettersPage() {
                 );
               })()}
               <div className="flex justify-end gap-2 pt-2">
-                <Button variant="outline" onClick={() => setSendDialogEmail(null)} data-testid="button-cancel-send">Cancel</Button>
+                <Button variant="outline" disabled={preparingSend} onClick={() => { if (!preparingSendRef.current) setSendDialogEmail(null); }} data-testid="button-cancel-send">Cancel</Button>
                 <Button
                   disabled={
+                    preparingSend ||
                     sendEmailMutation.isPending ||
-                    ((sendMode === "list" || sendMode === "segment" || sendMode === "hubspot") && !hasMailingAddress) ||
                     importHubspotListMutation.isPending ||
-                    (sendMode === "test" ? !sendTestRecipient.includes("@") :
+                    (sendResultRows.length === 0 && (
+                    ((sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (!hasMailingAddress || sendDialogEmail?.status !== "approved")) ||
+                    (sendMode === "test"
+                      ? ((!sendTestRecipient.trim() && !pickedTestContacts.length && !pickedTestAddresses.length) ||
+                        (!!sendTestRecipient.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sendTestRecipient.trim())) ||
+                        (!!sendTestRecipient.trim() && (!!pickedTestContacts.length || !!pickedTestAddresses.length)) ||
+                        pickedTestContacts.length + pickedTestAddresses.length > 10) :
                      sendMode === "segment" ? !sendSegmentId :
                      sendMode === "hubspot" ? !sendHubspotListId :
+                     sendMode === "contacts" ? pickedRecipientIds.length === 0 || pickedRecipientIds.length > 500 :
                      !sendListId)
+                    ))
                   }
                   onClick={async () => {
-                    if (!sendDialogEmail) return;
-                    const isBulk = sendMode === "list" || sendMode === "segment" || sendMode === "hubspot";
+                    if (sendResultRows.length > 0) {
+                      setSendDialogEmail(null);
+                      setSendResultRows([]);
+                      return;
+                    }
+                    if (!sendDialogEmail || preparingSendRef.current || sendEmailMutation.isPending) return;
+                    const preparationToken = ++preparingSendGenerationRef.current;
+                    preparingSendRef.current = true;
+                    setPreparingSend(true);
+                    const sendContextAtStart = getTabContextSnapshot();
+                    try {
+                    const isBulk = sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot";
+                    if (sendMode === "contacts" && !selectedContactIdsSchema.safeParse(pickedRecipientIds).success) {
+                      toast({ title: "Selection limit", description: "Choose up to 500 contacts for one saved audience.", variant: "destructive" });
+                      return;
+                    }
+                    if (sendMode === "test" && !sendTestRecipient.trim()) {
+                      const candidateRecipients = [...new Set([...pickedTestContacts.map(contact => contact.email.toLowerCase()), ...pickedTestAddresses])];
+                      if (!testRecipientsSchema.safeParse(candidateRecipients).success) {
+                        toast({ title: "Test recipients need attention", description: "Choose up to 10 valid email addresses.", variant: "destructive" });
+                        return;
+                      }
+                    }
+                    if (isBulk && !window.confirm(`Confirm campaign send to ${sendMode === "contacts" ? `${pickedRecipientIds.length} selected contacts (saved as a static audience)` : sendMode === "segment" ? "the selected rule-based audience" : sendMode === "list" ? "the selected recipient list" : "the selected HubSpot audience"}? Suppressions and unsubscribe preferences will be honored.`)) return;
                     const scheduledAt = isBulk && sendScheduleAt
                       ? new Date(sendScheduleAt).toISOString()
                       : undefined;
@@ -2870,6 +3038,32 @@ export default function EmailNewslettersPage() {
                     // first if it hasn't been linked yet. Membership is also
                     // refreshed from HubSpot automatically at delivery time.
                     let hubspotSegmentId: string | undefined;
+                    let selectedContactsSegmentId: string | undefined;
+                    if (sendMode === "contacts") {
+                      try {
+                        const created = await fetchJsonForContext("/api/marketing-segments", {
+                          method: "POST",
+                          credentials: "include",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            source: "static",
+                            name: `${sendDialogEmail.subject.slice(0, 80)} · saved recipients`,
+                            description: `Saved from the campaign send dialog for “${sendDialogEmail.subject}”.`,
+                          }),
+                        }, sendContextAtStart);
+                        const added = await fetchJsonForContext(`/api/marketing-segments/${created.id}/members`, {
+                          method: "POST",
+                          credentials: "include",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ contactIds: pickedRecipientIds }),
+                        }, sendContextAtStart);
+                        selectedContactsSegmentId = created.id;
+                        queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments"] });
+                      } catch (error) {
+                        if (getTabContextSnapshot() === sendContextAtStart) toast({ title: "Audience save failed", description: error instanceof Error ? error.message : "Could not save contacts.", variant: "destructive" });
+                        return;
+                      }
+                    }
                     if (sendMode === "hubspot") {
                       const sel = hubspotAudienceLists.find(l => l.listId === sendHubspotListId);
                       if (sel?.linkedSegment) {
@@ -2883,22 +3077,38 @@ export default function EmailNewslettersPage() {
                         }
                       }
                     }
-                    sendEmailMutation.mutate({
+                    if (getTabContextSnapshot() !== sendContextAtStart) {
+                      toast({ title: "Send cancelled", description: "Workspace context changed before the send could be submitted.", variant: "destructive" });
+                      return;
+                    }
+                    await sendEmailMutation.mutateAsync({
                       emailId: sendDialogEmail.id,
                       listId: sendMode === "list" ? sendListId : undefined,
-                      segmentId: sendMode === "segment" ? sendSegmentId : sendMode === "hubspot" ? hubspotSegmentId : undefined,
-                      testRecipient: sendMode === "test" ? sendTestRecipient.trim() : undefined,
+                      segmentId: sendMode === "segment" ? sendSegmentId : sendMode === "contacts" ? selectedContactsSegmentId : sendMode === "hubspot" ? hubspotSegmentId : undefined,
+                      testRecipient: sendMode === "test" && sendTestRecipient.trim() ? sendTestRecipient.trim() : undefined,
+                      testRecipients: sendMode === "test" && !sendTestRecipient.trim()
+                        ? [...new Set([...pickedTestContacts.map(contact => contact.email.toLowerCase()), ...pickedTestAddresses])]
+                        : undefined,
                       scheduledAt,
                       trackOpens: isBulk ? sendTrackOpens : undefined,
                       trackClicks: isBulk ? sendTrackClicks : undefined,
                       excludeActiveProspects: isBulk ? sendExcludeActiveProspects : undefined,
                       senderIdentityId: sendSenderIdentityId || undefined,
                       subscriptionTypeIds: isBulk ? sendSubscriptionTypeIds : undefined,
+                      context: sendContextAtStart,
                     });
+                    } catch {
+                      // Mutation-level and preparation-step handlers already provide persistent feedback.
+                    } finally {
+                      if (preparingSendGenerationRef.current === preparationToken) {
+                        preparingSendRef.current = false;
+                        setPreparingSend(false);
+                      }
+                    }
                   }}
                   data-testid="button-confirm-send"
                 >
-                  {sendEmailMutation.isPending ? "Sending..." : "Send"}
+                  {sendResultRows.length > 0 ? "Done" : preparingSend && !sendEmailMutation.isPending ? "Preparing…" : sendEmailMutation.isPending ? "Sending..." : "Send"}
                 </Button>
               </div>
             </div>

@@ -36,6 +36,7 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { getTabContextSnapshot, getTabMarketId, getTabTenantId } from "@/lib/tabContext";
 import {
   Plus,
   RefreshCw,
@@ -79,9 +80,10 @@ interface SegmentRule {
   conditions: Condition[];
 }
 
-interface Segment {
+export interface Segment {
   id: string;
   name: string;
+  source?: "static" | "rules";
   description: string | null;
   ruleJson: SegmentRule;
   refreshIntervalMinutes: number;
@@ -373,7 +375,7 @@ function RuleBuilder({
 
 // ─── Segment Dialog ───────────────────────────────────────────────────────────
 
-function SegmentDialog({
+export function SegmentDialog({
   open,
   onClose,
   segment,
@@ -404,11 +406,15 @@ function SegmentDialog({
     let timer: ReturnType<typeof setTimeout>;
     return (r: SegmentRule) => {
       clearTimeout(timer);
+      const previewContext = getTabContextSnapshot();
       timer = setTimeout(async () => {
+        if (getTabContextSnapshot() !== previewContext) return;
         setIsPreviewLoading(true);
         try {
           const res = await apiRequest("POST", "/api/marketing-segments/preview", { ruleJson: r });
+          if (getTabContextSnapshot() !== previewContext) return;
           const data = await res.json();
+          if (getTabContextSnapshot() !== previewContext) return;
           setPreviewCount(data.count ?? 0);
         } catch { /* ignore */ }
         finally { setIsPreviewLoading(false); }
@@ -422,8 +428,10 @@ function SegmentDialog({
   };
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (context: string) => {
+      if (getTabContextSnapshot() !== context) throw new Error("Workspace context changed. Save cancelled.");
       const body = {
+        source: "rules",
         name,
         description: description || null,
         ruleJson: rule,
@@ -431,12 +439,17 @@ function SegmentDialog({
         hubspotListId: hubspotListId || null,
       };
       if (isEdit) {
-        return apiRequest("PATCH", `/api/marketing-segments/${segment!.id}`, body).then((r) => r.json());
+        const response = await apiRequest("PATCH", `/api/marketing-segments/${segment!.id}`, body);
+        if (getTabContextSnapshot() !== context) throw new Error("Workspace context changed. Save cancelled.");
+        return response.json();
       } else {
-        return apiRequest("POST", "/api/marketing-segments", body).then((r) => r.json());
+        const response = await apiRequest("POST", "/api/marketing-segments", body);
+        if (getTabContextSnapshot() !== context) throw new Error("Workspace context changed. Save cancelled.");
+        return response.json();
       }
     },
-    onSuccess: () => {
+    onSuccess: (_, context) => {
+      if (getTabContextSnapshot() !== context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments"] });
       toast({ title: isEdit ? "Segment updated" : "Segment created" });
       onClose();
@@ -527,7 +540,7 @@ function SegmentDialog({
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button
             disabled={!name.trim() || saveMutation.isPending}
-            onClick={() => saveMutation.mutate()}
+            onClick={() => saveMutation.mutate(getTabContextSnapshot())}
           >
             {saveMutation.isPending ? "Saving…" : isEdit ? "Save changes" : "Create segment"}
           </Button>
@@ -561,8 +574,13 @@ export default function SegmentsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
-  const { data: segments = [], isLoading } = useQuery<Segment[]>({
-    queryKey: ["/api/marketing-segments"],
+  const { data: segments = [], isLoading, isError, refetch } = useQuery<Segment[]>({
+    queryKey: ["/api/marketing-segments", getTabTenantId(), getTabMarketId()],
+    queryFn: async () => {
+      const response = await fetch("/api/marketing-segments", { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load audiences.");
+      return response.json();
+    },
   });
 
   const { data: membersData } = useQuery<{
@@ -571,7 +589,7 @@ export default function SegmentsPage() {
     page: number;
     limit: number;
   }>({
-    queryKey: ["/api/marketing-segments", selectedId, "members"],
+      queryKey: ["/api/marketing-segments", getTabTenantId(), getTabMarketId(), selectedId, "members"],
     queryFn: () =>
       fetch(`/api/marketing-segments/${selectedId}/members?limit=50`).then((r) => r.json()),
     enabled: !!selectedId,
@@ -595,7 +613,7 @@ export default function SegmentsPage() {
       const data = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments"] });
       if (selectedId === id) {
-        queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments", id, "members"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments", getTabTenantId(), getTabMarketId(), id, "members"] });
       }
       toast({ title: `Refreshed — ${data.memberCount.toLocaleString()} members` });
     } catch {
@@ -629,6 +647,11 @@ export default function SegmentsPage() {
                 {[1, 2, 3].map((i) => (
                   <div key={i} className="h-16 rounded-lg bg-muted animate-pulse" />
                 ))}
+              </div>
+            ) : isError ? (
+              <div className="p-6 text-center text-sm">
+                <p className="text-muted-foreground">Audiences could not be loaded.</p>
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => refetch()}>Retry</Button>
               </div>
             ) : segments.length === 0 ? (
               <div className="p-6 text-center text-sm text-muted-foreground">
@@ -709,25 +732,29 @@ export default function SegmentsPage() {
                   </div>
                 </div>
                 <div className="flex gap-2 flex-shrink-0">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => refreshSegment(selectedSegment.id)}
-                    disabled={refreshingId === selectedSegment.id}
-                  >
-                    <RefreshCw
-                      className={`h-4 w-4 mr-1.5 ${refreshingId === selectedSegment.id ? "animate-spin" : ""}`}
-                    />
-                    Refresh
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setEditSegment(selectedSegment)}
-                  >
-                    <Pencil className="h-4 w-4 mr-1.5" />
-                    Edit
-                  </Button>
+                  {selectedSegment.source !== "static" && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => refreshSegment(selectedSegment.id)}
+                        disabled={refreshingId === selectedSegment.id}
+                      >
+                        <RefreshCw
+                          className={`h-4 w-4 mr-1.5 ${refreshingId === selectedSegment.id ? "animate-spin" : ""}`}
+                        />
+                        Refresh
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEditSegment(selectedSegment)}
+                      >
+                        <Pencil className="h-4 w-4 mr-1.5" />
+                        Edit
+                      </Button>
+                    </>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"

@@ -144,6 +144,33 @@ beforeEach(() => {
   resolveSegmentContacts.mockReset();
 });
 
+describe("selected test copies honor local protections", () => {
+  it("does not send a test copy to an opted-out marketing contact", async () => {
+    // Tests skip the plan gate; the address query is followed by contact
+    // opt-outs and global suppressions, just as on the campaign delivery path.
+    state.selectQ.push([{ mailingAddress: "1 Main St", name: "Acme" }]);
+    state.selectQ.push([{ email: "optout@example.test" }], []);
+    const result = await deliverEmailSend({
+      ...baseOpts(), segmentId: null, testRecipient: "optout@example.test",
+      email: { ...email, abTestEnabled: false },
+    });
+    expect(result.sentCount).toBe(0);
+    expect(result.suppressed).toContainEqual({ email: "optout@example.test", reason: "email_opt_out" });
+    expect(sgMail.send).not.toHaveBeenCalled();
+  });
+  it("does not send a test copy to an imported contact on hold", async () => {
+    state.selectQ.push([{ mailingAddress: "1 Main St", name: "Acme" }], [], []);
+    importedDeliveryBlocks.mockResolvedValue(new Set(["held@example.test"]));
+    const result = await deliverEmailSend({
+      ...baseOpts(), segmentId: null, testRecipient: "held@example.test",
+      email: { ...email, abTestEnabled: false },
+    });
+    expect(result.sentCount).toBe(0);
+    expect(result.suppressed).toContainEqual({ email: "held@example.test", reason: "import_protection" });
+    expect(sgMail.send).not.toHaveBeenCalled();
+  });
+});
+
 describe("dispatchEmailSend — A/B test with a segment audience", () => {
   it("snapshots A/B/holdback cohorts from the segment resolver, honoring suppressions and opt-outs", async () => {
     // select queue: 1) tenant mailing address, 2) B variant, 3) suppressions, 4) opted-out contacts

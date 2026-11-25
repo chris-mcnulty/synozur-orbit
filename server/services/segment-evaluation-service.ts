@@ -37,7 +37,7 @@ import {
   marketingSegmentMembers,
   type MarketingSegment,
 } from "@shared/schema";
-import { eq, and, or, inArray, notInArray, ilike, isNull, isNotNull, sql } from "drizzle-orm";
+import { eq, and, or, inArray, notInArray, ilike, isNull, isNotNull, sql, count } from "drizzle-orm";
 
 // ─── Rule types ───────────────────────────────────────────────────────────────
 
@@ -247,6 +247,12 @@ async function resolveEventContactIds(
  * marketing_segment_members. Returns the new member count.
  */
 export async function refreshSegmentMembership(segment: MarketingSegment): Promise<number> {
+  if (segment.source === "static") {
+    const [total] = await db.select({ memberCount: count() }).from(marketingSegmentMembers)
+      .where(and(eq(marketingSegmentMembers.segmentId, segment.id),
+        eq(marketingSegmentMembers.tenantDomain, segment.tenantDomain)));
+    return Number(total.memberCount);
+  }
   // HubSpot-list-backed segments mirror membership FROM HubSpot — evaluating
   // their (empty) rule tree would wipe the imported membership. Delegate.
   if (segment.source === "hubspot_list") {
@@ -259,11 +265,24 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
   const contactIds = await evaluateSegmentRule(segment.tenantDomain, rule);
 
   // Replace the entire member set in a transaction
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    // A refresh may have started before conversion. Lock and re-read the mode
+    // before replacing membership, so a stale refresh cannot undo static edits.
+    const [current] = await tx.select().from(marketingSegments).where(and(
+      eq(marketingSegments.id, segment.id), eq(marketingSegments.tenantDomain, segment.tenantDomain),
+    )).for("update");
+    if (!current) return 0;
+    if (current.source !== "rules" || JSON.stringify(current.ruleJson) !== JSON.stringify(segment.ruleJson)) {
+      const [total] = await tx.select({ memberCount: count() }).from(marketingSegmentMembers)
+        .where(and(eq(marketingSegmentMembers.segmentId, segment.id),
+          eq(marketingSegmentMembers.tenantDomain, segment.tenantDomain)));
+      return Number(total.memberCount);
+    }
     // Delete current members
     await tx
       .delete(marketingSegmentMembers)
-      .where(eq(marketingSegmentMembers.segmentId, segment.id));
+      .where(and(eq(marketingSegmentMembers.segmentId, segment.id),
+        eq(marketingSegmentMembers.tenantDomain, segment.tenantDomain)));
 
     // Insert new members in batches
     const BATCH = 500;
@@ -286,9 +305,8 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
       .update(marketingSegments)
       .set({ lastRefreshedAt: new Date(), updatedAt: new Date() })
       .where(eq(marketingSegments.id, segment.id));
+    return contactIds.length;
   });
-
-  return contactIds.length;
 }
 
 /**
@@ -318,6 +336,7 @@ export async function refreshDueSegments(tenantDomain?: string): Promise<{
 
   for (const segment of segments) {
     checked++;
+    if (segment.source === "static") continue;
     // Skip if not due yet (based on refreshIntervalMinutes)
     const intervalMinutes = segment.refreshIntervalMinutes ?? 60;
     // refreshIntervalMinutes === 0 means "manual only" — never auto-refresh.

@@ -62,7 +62,6 @@ import {
   Crosshair,
   Network,
   Lock,
-  Filter,
 } from "lucide-react";
 export interface AreaNavItem {
   label: string;
@@ -198,13 +197,12 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
         { label: "Composer", icon: PencilLine, href: "/app/marketing/composer", enterprise: true, section: "Create", description: "Draft and refine individual social posts with AI assistance." },
         { label: "Email Newsletters", icon: Mail, href: "/app/marketing/email-newsletters", enterprise: true, section: "Create", description: "AI-generated newsletter content grounded in your intelligence." },
         { label: "Email Sends", icon: Send, href: "/app/marketing/sends", enterprise: true, section: "Create", indent: true, description: "Delivery tracking: recipient lists, send status, and suppressions." },
-        { label: "Segments", icon: Filter, href: "/app/marketing/segments", enterprise: true, section: "Create", indent: true, description: "Rule-based contact segments that recompute automatically from contact properties and activity." },
         { label: "Event Promotion", icon: TicketIcon, href: "/app/marketing/conferences", enterprise: true, section: "Create", description: "Coordinated social promotion for an event: anchor posts plus a post and graphic per session." },
         { label: "Themes Hub", icon: Target, href: "/app/marketing/planning-hub", enterprise: true, section: "Create", description: "Plan every piece of marketing for a solution-area theme or campaign in one view." },
         { label: "Digital/Web Assets", icon: Library, href: "/app/marketing/content-library", enterprise: true, section: "Libraries", description: "Central repository for URLs, articles, and web-based content." },
         { label: "Visual/Brand Assets", icon: Image, href: "/app/marketing/brand-library", enterprise: true, section: "Libraries", description: "Manage approved images, logos, and visual brand identity." },
         { label: "Performance", icon: LineChart, href: "/app/marketing/performance", enterprise: true, section: "Measure", description: "Track link clicks and content performance across channels." },
-        { label: "Contacts", icon: Users, href: "/app/marketing/contacts", enterprise: true, section: "Contacts", description: "First-party contact database with lifecycle stages and activity timeline." },
+        { label: "Contacts & Audiences", icon: Users, href: "/app/marketing/contacts", enterprise: true, section: "Contacts", description: "First-party contacts, rule-based audiences, and saved static recipient groups." },
         { label: "Lead Scoring", icon: Target, href: "/app/marketing/lead-scoring", enterprise: true, section: "Contacts", indent: true, description: "Rule-based lead scoring with AI-suggested rules and lifecycle stage transitions." },
         { label: "Workflows", icon: GitBranch, href: "/app/marketing/workflows", enterprise: true, section: "Contacts", indent: true, description: "Automated contact workflows triggered by events, segments, or lead scores." },
       ],
