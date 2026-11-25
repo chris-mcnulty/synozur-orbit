@@ -15,6 +15,12 @@ Authorization for a manual imported-hold review workflow does not authorize auto
 
 **How to apply:** Require separate, explicit authorization before adding either capability; keep provider category permission independent of local review decisions.
 
+The user reports that Wix can assign “never subscribed” when new contacts are added manually by accident; this is not the same as a recipient unsubscribe.
+
+**Why:** Source administrative status may be incorrect. Preserve genuine unsubscribes, but distinguish a documented source-data correction from a new recipient opt-in.
+
+**How to apply:** Do not assume all “never subscribed” records have consent or treat them as explicit opt-outs. Any correction workflow must require supporting permission evidence and preserve independent delivery protections.
+
 Import regression tests must exercise the same request-body limits as production, not install a more permissive parser only in the test harness.
 
 **Why:** Repeating CSV column names in per-row JSON makes a modest original export substantially larger in transit. Tests with a higher parser limit passed while the production server rejected the untouched protected source before preview.
