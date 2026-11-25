@@ -49,7 +49,7 @@ import { contactImportRequest } from "@shared/contact-import";
 import { previewContactImport, persistContactImport, verifyImportPreview, contactImportEvidence, reviewImportedHold } from "../services/contact-import-protection-service";
 import { canReviewImportHolds } from "@shared/contact-import-review";
 import { contactProtectionFilterSchema } from "@shared/contact-protection-filters";
-import { contactProtectionConditions } from "../services/contact-protection-filters";
+import { contactProtectionConditions, contactProtectionProjection } from "../services/contact-protection-filters";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -507,6 +507,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         emailOptOut: marketingContacts.emailOptOut,
         emailOptOutAt: marketingContacts.emailOptOutAt,
         emailOptOutSource: marketingContacts.emailOptOutSource,
+        protectionSummary: contactProtectionProjection(),
         createdAt: marketingContacts.createdAt,
         updatedAt: marketingContacts.updatedAt,
       })
