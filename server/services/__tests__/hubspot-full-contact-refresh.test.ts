@@ -210,6 +210,10 @@ integrationDescribe("full HubSpot contact refresh recovery (integration)", () =>
         email: "resumed-updated@example.com",
         hubspotContactId: existingUpdatedId,
         source: "manual",
+        firstName: "Orbit owned",
+        emailOptOut: true,
+        emailOptOutSource: "recovery_hold",
+        metadata: { orbitOwned: "preserve" },
       },
       {
         tenantDomain: INTEGRATION_TENANT,
@@ -252,6 +256,8 @@ integrationDescribe("full HubSpot contact refresh recovery (integration)", () =>
                     properties: {
                       email: "resumed-updated@example.com",
                       firstname: "Updated",
+                      hs_marketable_status: "false",
+                      hs_email_last_click_date: "2025-01-01T00:00:00Z",
                     },
                   },
                   {
@@ -315,6 +321,19 @@ integrationDescribe("full HubSpot contact refresh recovery (integration)", () =>
       },
       { pages: 5, processed: 13, created: 7, updated: 3, skipped: 2, failed: 1 },
     );
+    assert.equal((recovered.result as any).reconciliation.balanced, true);
+    assert.equal((recovered.result as any).conflicts, 2);
+    const [preserved] = await db.select().from(marketingContacts)
+      .where(eq(marketingContacts.hubspotContactId, existingUpdatedId));
+    assert.equal(preserved.emailOptOut, true);
+    assert.equal(preserved.emailOptOutSource, "recovery_hold");
+    assert.equal(preserved.firstName, "Orbit owned");
+    assert.equal((preserved.metadata as any).orbitOwned, "preserve");
+    assert.equal((preserved.metadata as any).hubspotSourceSnapshot.marketingStatus, "false");
+    assert.equal((preserved.metadata as any).hubspotSourceSnapshot.source, "hubspot");
+    assert.ok((preserved.metadata as any).hubspotSourceSnapshot.observedAt);
+    // Mock client exposes read-only API only; a remote status change would fail.
+    assert.equal(Object.keys(client.crm.contacts.basicApi).join(","), "getPage");
 
     const contacts = await db
       .select({ email: marketingContacts.email })

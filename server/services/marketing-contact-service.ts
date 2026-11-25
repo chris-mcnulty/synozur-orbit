@@ -269,7 +269,8 @@ export async function ingestEvent(
       .set({
         emailOptOut: true,
         emailOptOutAt: occurredAt,
-        emailOptOutSource: payload.source || "ingest_event",
+        emailOptOutSource: sql`CASE WHEN ${marketingContacts.emailOptOutSource} = 'recovery_hold'
+          THEN ${marketingContacts.emailOptOutSource} ELSE ${payload.source || "ingest_event"} END`,
         updatedAt: new Date(),
       })
       .where(eq(marketingContacts.id, contact.id));
@@ -520,7 +521,8 @@ export async function backfillContactOptOuts(tenantDomain: string): Promise<{
       .set({
         emailOptOut: true,
         emailOptOutAt: row.createdAt ?? now,
-        emailOptOutSource: row.source ?? "sendgrid_event",
+        emailOptOutSource: sql`CASE WHEN ${marketingContacts.emailOptOutSource} = 'recovery_hold'
+          THEN ${marketingContacts.emailOptOutSource} ELSE ${row.source ?? "sendgrid_event"} END`,
         updatedAt: now,
       })
       .where(
@@ -571,7 +573,8 @@ export async function backfillContactOptOuts(tenantDomain: string): Promise<{
           .set({
             emailOptOut: true,
             emailOptOutAt: now,
-            emailOptOutSource: "hubspot",
+            emailOptOutSource: sql`CASE WHEN ${marketingContacts.emailOptOutSource} = 'recovery_hold'
+              THEN ${marketingContacts.emailOptOutSource} ELSE ${"hubspot"} END`,
             updatedAt: now,
           })
           .where(

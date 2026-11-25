@@ -669,6 +669,10 @@ const FULL_REFRESH_CONTACT_PROPS = [
   "company",
   "hs_linkedin_url",
   "lifecyclestage",
+  "hs_marketable_status",
+  "hs_email_last_click_date",
+  "hs_email_last_send_date",
+  "hs_email_delivered",
 ];
 const FULL_REFRESH_PAGE_SIZE = 100;
 const FULL_REFRESH_PAGE_PAUSE_MS = 250;
@@ -818,6 +822,16 @@ async function mergeFullHubSpotContact(
   const lastName = props.lastname?.trim() || null;
   const company = props.company?.trim() || null;
   const jobTitle = props.jobtitle?.trim() || null;
+  // Source facts only. Neither billing designation nor historical activity
+  // constitutes consent, and no marketing-contact designation is ever written.
+  const sourceSnapshot = {
+    source: "hubspot",
+    observedAt: new Date().toISOString(),
+    marketingStatus: props.hs_marketable_status ?? "unknown",
+    lastClickAt: props.hs_email_last_click_date ?? null,
+    lastSendAt: props.hs_email_last_send_date ?? null,
+    delivered: props.hs_email_delivered ?? null,
+  };
 
   if (existing) {
     // An email or LinkedIn URL may be recycled or stale. Never relink an
@@ -835,6 +849,7 @@ async function mergeFullHubSpotContact(
     const update: Record<string, unknown> = {
       hubspotContactId: hubspotContact.id,
       updatedAt: new Date(),
+      metadata: sql`coalesce(${marketingContacts.metadata}, '{}'::jsonb) || ${JSON.stringify({ hubspotSourceSnapshot: sourceSnapshot })}::jsonb`,
     };
     if (!existing.firstName && firstName) update.firstName = firstName;
     if (!existing.lastName && lastName) update.lastName = lastName;
@@ -863,6 +878,7 @@ async function mergeFullHubSpotContact(
     lifecycleStage: fullRefreshLifecycleStage(props.lifecyclestage),
     hubspotContactId: hubspotContact.id,
     source: "hubspot",
+    metadata: { hubspotSourceSnapshot: sourceSnapshot },
     lastEventAt: new Date(),
   });
   return "created";
@@ -900,6 +916,13 @@ function fullRefreshResult(
 ) {
   return {
     scope: "all contacts in the connected HubSpot portal",
+    conflicts: counts.skipped,
+    reconciliation: {
+      processed: counts.processed,
+      accountedFor: counts.created + counts.updated + counts.skipped + counts.failed,
+      balanced: counts.processed === counts.created + counts.updated + counts.skipped + counts.failed,
+      skippedMeaning: "Identity conflicts left unchanged; review before launch",
+    },
     lastProgressAt: new Date().toISOString(),
     cursor,
     ...(workerId ? { workerId } : {}),

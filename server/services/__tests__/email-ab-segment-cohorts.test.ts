@@ -96,7 +96,10 @@ vi.mock("../hubspot-contact-resolver", () => ({ resolveSendRecipientContacts: vi
 vi.mock("../hubspot-timeline", () => ({ pushSentEventsForSend: vi.fn() }));
 
 const pullSubscriptionStatus = vi.hoisted(() => vi.fn());
-vi.mock("../hubspot-email-sync", () => ({ pullSubscriptionStatus }));
+vi.mock("../hubspot-email-sync", () => ({
+  pullSubscriptionStatus,
+  requireHubspotConsent: async (...args: unknown[]) => (await pullSubscriptionStatus(...args)).optedOut,
+}));
 
 const resolveMarketingSegmentContacts = vi.hoisted(() => vi.fn());
 vi.mock("../hubspot-list-segment-service", () => ({ resolveMarketingSegmentContacts }));
@@ -199,6 +202,26 @@ describe("dispatchEmailSend — A/B test with a segment audience", () => {
 });
 
 describe("resolveDeliveryRecipients — delivery-time recipient assembly", () => {
+  it.each(["B", "holdback"])("blocks a delayed %s cohort when fresh HubSpot consent becomes unavailable", async variant => {
+    state.selectQ.push([{plan:"enterprise"}],[{mailingAddress:"1 Main St"}],
+      [{email:"late-change@example.com",name:null}],[],[]);
+    pullSubscriptionStatus.mockRejectedValue(new Error("HubSpot consent check incomplete"));
+    await expect(deliverEmailSend({
+      ...baseOpts(),abVariantLabel:variant==="B"?"B":null,isAbHoldback:variant==="holdback",
+    },"queued-cohort")).rejects.toThrow("consent check incomplete");
+    expect(state.insertedRecipients.flat()).toHaveLength(0);
+  });
+
+  it("excludes a new HubSpot opt-out at A/B delivery rather than trusting dispatch", async () => {
+    state.selectQ.push([{plan:"enterprise"}],[{mailingAddress:"1 Main St"}],
+      [{email:"late-change@example.com",name:null}],[],[]);
+    pullSubscriptionStatus.mockResolvedValue({optedOut:new Set(["late-change@example.com"])});
+    const result=await deliverEmailSend({...baseOpts(),abVariantLabel:"B"},"queued-cohort");
+    expect(result.sentCount).toBe(0);
+    expect(result.suppressed).toContainEqual({email:"late-change@example.com",reason:"hubspot_optout"});
+    expect(state.insertedRecipients.flat()).toHaveLength(0);
+  });
+
   it("delivers ONLY the pre-assigned cohort and never re-resolves the segment", async () => {
     // select queue: pre_assigned rows for this send
     state.selectQ.push([

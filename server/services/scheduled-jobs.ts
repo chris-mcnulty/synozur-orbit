@@ -20,6 +20,7 @@ import {
 } from "./planner-graph-client";
 import { tickMarketingPublishWorker, sweepMissedPosts, preflightImageCheck, tickLinkedInAdminHealthCheck } from "./marketing-publish-worker";
 import { tickEmailSendWorker } from "./email-campaign-sender";
+import { processConsentOutbox } from "./hubspot-consent-outbox";
 import { tickAbTestEvaluationWorker } from "./email-ab-test";
 import { tickHubspotEmailSyncBackfill } from "./hubspot-email-backfill";
 import { tickWorkflowEngine, sweepAllTenantWorkflowTriggers, evaluateSegmentTriggers } from "./marketing-workflow-service";
@@ -2771,6 +2772,7 @@ export function startScheduledJobs(): void {
   setTimeout(() => {
     const runEmailTick = () => {
       const baseUrl = process.env.PUBLIC_APP_URL || `http://localhost:${process.env.PORT || 5000}`;
+      processConsentOutbox().catch(err => console.error("[HubSpot consent retry]", err?.message));
       tickEmailSendWorker({ baseUrl }).catch(err => {
         console.error("[Email Send Worker] Tick error:", err?.message || err);
       });

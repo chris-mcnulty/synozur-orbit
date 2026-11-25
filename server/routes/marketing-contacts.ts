@@ -44,6 +44,7 @@ import {
   type SegmentRule,
 } from "../services/marketing-contact-service";
 import { fireContactEvent } from "../services/marketing-workflow-service";
+import { registerHubspotOutboundReadiness } from "./hubspot-outbound-readiness";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -349,6 +350,7 @@ async function importContactIntoMarketing(
 // ---------------------------------------------------------------------------
 
 export function registerMarketingContactsRoutes(app: Express) {
+  registerHubspotOutboundReadiness(app);
   // ──────────────────────────────────────────────────────────
   // PUBLIC INGEST WEBHOOK (called by synozur-webbase)
   //

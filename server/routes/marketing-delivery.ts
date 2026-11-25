@@ -70,39 +70,14 @@ import { LinkedInPublisher } from "../services/social-publishers/linkedin";
 import { decryptSecret } from "../utils/encryption";
 import { pushEmailTimelineEvent } from "../services/hubspot-timeline";
 import { timelineEventId, type TimelineEventKey } from "../services/hubspot-email-sync-core";
-import { pushUnsubscribe, pushSubscribe } from "../services/hubspot-email-sync";
+import { enqueueConsentOptOut } from "../services/hubspot-consent-outbox";
+import { isHubspotGoverned } from "../services/hubspot-email-sync";
 import { buildExternalSendRow, mergeSendHistory } from "../services/email-sends-history-core";
 import {
   alignOAuthResultToExistingIdentity,
   consolidateDuplicateConnectionsFromOAuth,
   recoverPreviousConnectionManually,
 } from "../services/social-connection-recovery";
-
-/**
- * Resolve the Orbit email subscription type name for a given send so the
- * per-category HubSpot subscription mapping can be applied when mirroring
- * unsubscribes / resubscribes. Returns the first non-transactional type name,
- * or undefined when the send has no subscription type tags.
- */
-async function resolveEmailCategoryForSend(
-  tenantDomain: string,
-  sendId: string,
-): Promise<string | undefined> {
-  const [send] = await db.select({ subscriptionTypeIds: emailSends.subscriptionTypeIds })
-    .from(emailSends)
-    .where(and(eq(emailSends.id, sendId), eq(emailSends.tenantDomain, tenantDomain)));
-  const typeIds = (send?.subscriptionTypeIds ?? []) as string[];
-  if (!typeIds.length) return undefined;
-  const [type] = await db.select({ name: emailSubscriptionTypes.name })
-    .from(emailSubscriptionTypes)
-    .where(and(
-      eq(emailSubscriptionTypes.tenantDomain, tenantDomain),
-      inArray(emailSubscriptionTypes.id, typeIds),
-      eq(emailSubscriptionTypes.isTransactional, false),
-    ))
-    .limit(1);
-  return type?.name;
-}
 
 /** Build the per-subscription-type preference center page. */
 function preferenceCenterHtml(
@@ -111,6 +86,7 @@ function preferenceCenterHtml(
   types: Array<{ id: string; name: string; description: string | null; isTransactional: boolean; optedOut: boolean }>,
   justSaved = false,
   globallyUnsubscribed = false,
+  allowGlobalResubscribe = false,
 ): string {
   const saved = justSaved
     ? `<p style="color:#16a34a;font-size:14px;margin-bottom:16px;">✓ Your preferences have been saved.</p>`
@@ -134,12 +110,7 @@ function preferenceCenterHtml(
         <strong style="color:#dc2626;">You are unsubscribed from all emails.</strong>
         <p style="margin:6px 0 0;font-size:13px;color:#555;">You will not receive any marketing emails from us. Transactional emails (receipts, security notices) may still be sent.</p>
       </div>
-      <form method="POST" action="/p/${enc}">
-        <input type="hidden" name="action" value="resubscribe_all" />
-        <button type="submit" style="background:#7c3aed;color:#fff;border:0;padding:12px 24px;border-radius:8px;font-size:15px;cursor:pointer;">
-          Resubscribe and manage preferences
-        </button>
-      </form>
+      ${allowGlobalResubscribe ? `<form method="POST" action="/p/${enc}"><input type="hidden" name="action" value="resubscribe_all" /><button type="submit">Resubscribe and manage preferences</button></form>` : `<p>To opt back in, contact the sender for a category-specific consent review. This page never clears recovery holds or resubscribes all categories.</p>`}
     </body></html>`;
   }
 
@@ -271,7 +242,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
     }
     res.status(200).send(`<!doctype html><html><head><title>Unsubscribe</title></head><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:24px;text-align:center;">
       <h2>Unsubscribe ${escapeHtml(decoded.email)}</h2>
-      <p>Click the button below to stop receiving emails from this campaign.</p>
+      <p>Confirm to stop all marketing emails from this sender.</p>
       <form method="POST" action="/u/${encodeURIComponent(req.params.token)}">
         <button style="background:#7c3aed;color:#fff;border:0;padding:12px 24px;border-radius:8px;font-size:15px;cursor:pointer;" type="submit">Confirm unsubscribe</button>
       </form>
@@ -291,10 +262,14 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         res.status(404).send("Unsubscribe record not found");
         return;
       }
+      // Commit suppression and remote work BEFORE any acknowledgement/telemetry.
+      // Replayed requests must repair suppression even if a previous attempt
+      // stamped the recipient before failing.
+      await writeGlobalOptOut(recipientRow.tenantDomain, recipientRow.email);
       // Idempotent: only stamp + increment the first time. Re-clicking the
       // unsubscribe button or replaying the POST must not double-count.
       if (recipientRow.status !== "unsubscribed" && !recipientRow.unsubscribedAt) {
-        await db.update(emailSendRecipients).set({
+        const changed = await db.update(emailSendRecipients).set({
           status: "unsubscribed",
           unsubscribedAt: new Date(),
         }).where(and(
@@ -302,12 +277,11 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
           // Re-check transition state inside the WHERE so two concurrent
           // requests cannot both succeed at the increment step.
           ne(emailSendRecipients.status, "unsubscribed"),
-        ));
+        )).returning({ id: emailSendRecipients.id });
 
         // writeGlobalOptOut creates the email_suppressions row AND upserts
         // opt-outs for every enabled non-transactional type so per-type
         // suppression stays in sync with the global choice.
-        await writeGlobalOptOut(recipientRow.tenantDomain, recipientRow.email);
 
         await db.update(emailRecipients).set({ status: "unsubscribed" })
           .where(and(
@@ -315,7 +289,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
             eq(emailRecipients.email, recipientRow.email),
           ));
 
-        await db.update(emailSends).set({
+        if (changed.length) await db.update(emailSends).set({
           unsubscribeCount: sql`${emailSends.unsubscribeCount} + 1`,
         }).where(eq(emailSends.id, recipientRow.sendId));
 
@@ -331,14 +305,12 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         await pushRecipientTimeline(recipientRow, "email_unsubscribed", {}, new Date());
         // Mirror the opt-out to HubSpot using the send's subscription category so
         // the correct per-category subscription mapping is applied.
-        resolveEmailCategoryForSend(recipientRow.tenantDomain, recipientRow.sendId)
-          .then(cat => pushUnsubscribe(recipientRow.tenantDomain, recipientRow.email, undefined, cat))
-          .catch(() => {});
       }
     } catch (err: any) {
       console.error("[Unsubscribe] Failed:", err.message);
+      return res.status(503).send("We could not confirm your unsubscribe. Please retry. No success has been recorded.");
     }
-    res.status(200).send(`<!doctype html><html><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:24px;text-align:center;"><h2>You're unsubscribed</h2><p>You won't receive any more emails from this campaign.</p></body></html>`);
+    res.status(200).send(`<!doctype html><html><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:24px;text-align:center;"><h2>You're unsubscribed</h2><p>All marketing emails from this sender are stopped in Orbit. HubSpot synchronization is queued separately; it does not affect your local opt-out.</p></body></html>`);
   });
 
   // Preference center (Phase 3) — a richer hosted page than the one-click
@@ -391,7 +363,8 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         ));
       const globallyUnsubscribed = !!sup;
       const types = await loadPreferenceState(row.tenantDomain, row.email);
-      res.status(200).send(preferenceCenterHtml(req.params.token, row.email, types, false, globallyUnsubscribed));
+      res.status(200).send(preferenceCenterHtml(req.params.token, row.email, types, false, globallyUnsubscribed,
+        !await isHubspotGoverned(row.tenantDomain)));
     } catch (err: any) {
       console.error("[Preferences] Load failed:", err?.message);
       res.status(500).send("Could not load your preferences");
@@ -411,37 +384,27 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       const action = String(body.action ?? "").toLowerCase();
       const now = new Date();
 
-      // ── Resubscribe from global opt-out ──────────────────────────────────
-      // The globally-unsubscribed page has a single "Resubscribe" button that
-      // posts action=resubscribe_all.  Clear the global suppression and all
-      // per-type opt-outs so the per-type form is shown next.
+      // A global opt-out never authorizes resubscription of other categories.
       if (action === "resubscribe_all") {
-        await db.delete(emailSuppressions).where(and(
-          eq(emailSuppressions.tenantDomain, row.tenantDomain),
-          eq(emailSuppressions.email, email),
-          eq(emailSuppressions.reason, "unsubscribe"),
-        ));
-        await db.update(emailSubscriptionPreferences).set({ optedOutAt: null, updatedAt: now })
-          .where(and(
-            eq(emailSubscriptionPreferences.tenantDomain, row.tenantDomain),
-            eq(emailSubscriptionPreferences.email, email),
+        if (await isHubspotGoverned(row.tenantDomain)) {
+          return res.status(409).send("Global resubscription requires a category-specific consent review. Your opt-out and any recovery holds remain in place.");
+        }
+        await db.transaction(async tx => {
+          const held = await tx.select({ id: marketingContacts.id }).from(marketingContacts).where(and(
+            eq(marketingContacts.tenantDomain,row.tenantDomain),eq(marketingContacts.email,email),
+            eq(marketingContacts.emailOptOutSource,"recovery_hold"),
           ));
-        await db.update(emailRecipients).set({ status: "active" })
-          .where(and(
-            eq(emailRecipients.tenantDomain, row.tenantDomain),
-            eq(emailRecipients.email, email),
-          ));
-        // Clear the first-party opt-out flag so the contact is eligible for
-        // future list sends again. Must be atomic with the suppression delete.
-        await db.update(marketingContacts)
-          .set({ emailOptOut: false, emailOptOutAt: null, emailOptOutSource: null, updatedAt: now })
-          .where(and(
-            eq(marketingContacts.tenantDomain, row.tenantDomain),
-            eq(marketingContacts.email, email),
-          ));
-        pushSubscribe(row.tenantDomain, email).catch(() => {});
-        const types = await loadPreferenceState(row.tenantDomain, email);
-        return res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, false));
+          if (held.length) throw Object.assign(new Error("Recovery hold requires review"), {status:409});
+          await tx.delete(emailSuppressions).where(and(eq(emailSuppressions.tenantDomain,row.tenantDomain),
+            eq(emailSuppressions.email,email),eq(emailSuppressions.reason,"unsubscribe")));
+          await tx.update(emailSubscriptionPreferences).set({optedOutAt:null,updatedAt:now}).where(and(
+            eq(emailSubscriptionPreferences.tenantDomain,row.tenantDomain),eq(emailSubscriptionPreferences.email,email)));
+          await tx.update(marketingContacts).set({emailOptOut:false,emailOptOutAt:null,emailOptOutSource:null,updatedAt:now}).where(and(
+            eq(marketingContacts.tenantDomain,row.tenantDomain),eq(marketingContacts.email,email)));
+          await tx.update(emailRecipients).set({status:"active"}).where(and(
+            eq(emailRecipients.tenantDomain,row.tenantDomain),eq(emailRecipients.email,email)));
+        });
+        return res.status(200).send(preferenceCenterHtml(req.params.token,email,await loadPreferenceState(row.tenantDomain,email),true));
       }
 
       // ── Global unsubscribe (from preference-center "Unsubscribe all" path) ─
@@ -450,13 +413,12 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         await db.update(emailRecipients).set({ status: "unsubscribed" })
           .where(and(eq(emailRecipients.tenantDomain, row.tenantDomain), eq(emailRecipients.email, email)));
         if (row.status !== "unsubscribed" && !row.unsubscribedAt) {
-          await db.update(emailSendRecipients).set({ status: "unsubscribed", unsubscribedAt: now })
-            .where(and(eq(emailSendRecipients.id, row.id), ne(emailSendRecipients.status, "unsubscribed")));
-          await db.update(emailSends).set({ unsubscribeCount: sql`${emailSends.unsubscribeCount} + 1` })
+          const changed = await db.update(emailSendRecipients).set({ status: "unsubscribed", unsubscribedAt: now })
+            .where(and(eq(emailSendRecipients.id, row.id), ne(emailSendRecipients.status, "unsubscribed"))).returning({id:emailSendRecipients.id});
+          if (changed.length) await db.update(emailSends).set({ unsubscribeCount: sql`${emailSends.unsubscribeCount} + 1` })
             .where(eq(emailSends.id, row.sendId));
         }
         await pushRecipientTimeline(row, "email_unsubscribed", {}, now);
-        pushUnsubscribe(row.tenantDomain, email).catch(() => {});
         const types = await loadPreferenceState(row.tenantDomain, email);
         return res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, true));
       }
@@ -492,7 +454,18 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         const isOptedIn = !!body[`optedin_${type.id}`];
         const optedOutAt = isOptedIn ? null : now;
 
-        await db.insert(emailSubscriptionPreferences).values({
+        const [previous] = await db.select().from(emailSubscriptionPreferences).where(and(
+          eq(emailSubscriptionPreferences.tenantDomain, row.tenantDomain),
+          eq(emailSubscriptionPreferences.email, email),
+          eq(emailSubscriptionPreferences.subscriptionTypeId, type.id),
+        ));
+        // Only explicit opt-outs are synchronized here. Opting back in requires
+        // a reviewed category-specific process; a checkbox cannot erase a hold.
+        if (isOptedIn && previous?.optedOutAt && await isHubspotGoverned(row.tenantDomain)) {
+          return res.status(409).send("Opting back in requires a category-specific consent review. Existing opt-outs remain in place.");
+        }
+        await db.transaction(async tx => {
+        await tx.insert(emailSubscriptionPreferences).values({
           tenantDomain: row.tenantDomain,
           email,
           subscriptionTypeId: type.id,
@@ -505,16 +478,15 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
           ],
           set: { optedOutAt, updatedAt: now },
         });
+        if (!isOptedIn && await isHubspotGoverned(row.tenantDomain)) {
+          await enqueueConsentOptOut(tx, row.tenantDomain, email, type.name);
+        }
+        });
 
         // Mirror to HubSpot using the category-mapped subscription ID. Pass
         // undefined for the subscriptionIdOverride so the resolver looks up
         // hubspot_subscription_mappings by type name (4th arg), falling back
         // to the tenant's global default subscription ID.
-        if (!isOptedIn) {
-          pushUnsubscribe(row.tenantDomain, email, undefined, type.name).catch(() => {});
-        } else {
-          pushSubscribe(row.tenantDomain, email, undefined, type.name).catch(() => {});
-        }
       }
 
       // Audit log
@@ -532,7 +504,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, false));
     } catch (err: any) {
       console.error("[Preferences] Update failed:", err?.message);
-      res.status(500).send("Could not update your preferences");
+      res.status(err?.status === 409 ? 409 : 500).send(err?.status === 409 ? err.message : "Could not update your preferences");
     }
   });
 
@@ -554,13 +526,16 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       return res.status(403).json({ error: "Invalid signature", reason: verifyResult.reason });
     }
     const events = Array.isArray(req.body) ? req.body : [];
+    let failed = false;
     for (const ev of events) {
       try {
         await handleSendGridEvent(ev);
       } catch (err: any) {
+        failed = true;
         console.error("[SendGrid Webhook] Event handling error:", err.message);
       }
     }
+    if (failed) return res.status(503).json({error:"Some events could not be persisted; retry the batch"});
     res.status(200).json({ received: events.length });
   });
 }
@@ -574,6 +549,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
 async function writeGlobalOptOut(tenantDomain: string, email: string): Promise<void> {
   const normalEmail = email.toLowerCase();
   const now = new Date();
+  const governed = await isHubspotGoverned(tenantDomain);
 
   // Fetch the non-transactional types outside the transaction so we keep the
   // transaction as short as possible (reads-only before the write boundary).
@@ -588,6 +564,7 @@ async function writeGlobalOptOut(tenantDomain: string, email: string): Promise<v
   // Wrap suppression insert + all preference upserts in a single transaction
   // so a failure cannot leave global and per-type suppression out of sync.
   await db.transaction(async (tx) => {
+    if (governed) await enqueueConsentOptOut(tx, tenantDomain, normalEmail);
     await tx.insert(emailSuppressions).values({
       tenantDomain,
       email: normalEmail,
@@ -618,8 +595,10 @@ async function writeGlobalOptOut(tenantDomain: string, email: string): Promise<v
     await tx.update(marketingContacts)
       .set({
         emailOptOut: true,
-        emailOptOutAt: now,
-        emailOptOutSource: "public_unsub",
+        emailOptOutAt: sql`CASE WHEN ${marketingContacts.emailOptOutSource} = 'recovery_hold'
+          THEN ${marketingContacts.emailOptOutAt} ELSE ${now} END`,
+        emailOptOutSource: sql`CASE WHEN ${marketingContacts.emailOptOutSource} = 'recovery_hold'
+          THEN ${marketingContacts.emailOptOutSource} ELSE ${"public_unsub"} END`,
         updatedAt: now,
       })
       .where(and(
@@ -733,7 +712,8 @@ async function handleSendGridEvent(ev: any) {
           .set({
             emailOptOut: true,
             emailOptOutAt: now,
-            emailOptOutSource: "sendgrid_event",
+            emailOptOutSource: sql`CASE WHEN ${marketingContacts.emailOptOutSource} = 'recovery_hold'
+              THEN ${marketingContacts.emailOptOutSource} ELSE ${"sendgrid_event"} END`,
             updatedAt: now,
           })
           .where(and(
@@ -801,6 +781,7 @@ async function handleSendGridEvent(ev: any) {
     }
     case "unsubscribe":
     case "group_unsubscribe": {
+      await writeGlobalOptOut(recipient.tenantDomain, recipient.email);
       const updated = await db.update(emailSendRecipients).set({
         status: "unsubscribed",
         unsubscribedAt: now,
@@ -815,12 +796,8 @@ async function handleSendGridEvent(ev: any) {
       // writeGlobalOptOut creates the email_suppressions row AND upserts
       // opt-outs for every non-transactional type so per-type suppression
       // stays in sync with this global choice.
-      await writeGlobalOptOut(recipient.tenantDomain, recipient.email);
       await pushRecipientTimeline(recipient, "email_unsubscribed", {}, now);
       // Mirror the opt-out to HubSpot using the send's subscription category.
-      resolveEmailCategoryForSend(recipient.tenantDomain, recipient.sendId)
-        .then(cat => pushUnsubscribe(recipient.tenantDomain, recipient.email, undefined, cat))
-        .catch(() => {});
       break;
     }
   }
