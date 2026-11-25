@@ -14,3 +14,9 @@ Authorization for a manual imported-hold review workflow does not authorize auto
 **Why:** The user explicitly excluded both from the hold-review scope. Evidence review is not permission to change remote subscription state or run automatic remediation.
 
 **How to apply:** Require separate, explicit authorization before adding either capability; keep provider category permission independent of local review decisions.
+
+Import regression tests must exercise the same request-body limits as production, not install a more permissive parser only in the test harness.
+
+**Why:** Repeating CSV column names in per-row JSON makes a modest original export substantially larger in transit. Tests with a higher parser limit passed while the production server rejected the untouched protected source before preview.
+
+**How to apply:** Test a representative full-width export through the shared production parsing boundary, retain protection columns, and verify oversized failures are understandable and occur before any writes.

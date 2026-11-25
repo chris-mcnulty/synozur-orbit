@@ -19,11 +19,12 @@ vi.mock("../../services/marketing-workflow-service",()=>({fireContactEvent:vi.fn
 vi.mock("../hubspot-outbound-readiness",()=>({registerHubspotOutboundReadiness:vi.fn()}));
 import { registerMarketingContactsRoutes } from "../marketing-contacts";
 import { initialContactImportMapping } from "@shared/contact-import";
+import { createJsonBodyParser } from "../../json-body-parser";
 
 const rows=[{"Email 1":"person@example.test","Email subscriber status":"Unsubscribed"}];
 const input=()=>({rows,mapping:initialContactImportMapping(Object.keys(rows[0]))});
 function app(authenticated=true) {
-  const server=express();server.use(express.json({limit:"2mb"}));
+  const server=express();server.use(createJsonBodyParser());
   server.use((req,_res,next)=>{(req as any).session=authenticated?{userId:m.user}:{};next();});
   registerMarketingContactsRoutes(server);return server;
 }
