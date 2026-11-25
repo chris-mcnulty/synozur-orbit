@@ -75,6 +75,8 @@ import HubspotRolloutReadiness from "@/components/marketing/HubspotRolloutReadin
 import { CONTACT_IMPORT_FIELDS, initialContactImportMapping, type ContactImportMapping, type ImportDecision, type summarizeContactImport } from "@shared/contact-import";
 import { getTabContextSnapshot, getTabContextHeaders, subscribeTabContext } from "@/lib/tabContext";
 import ContactImportEvidence from "@/components/marketing/ContactImportEvidence";
+import ContactProtectionSummary from "@/components/marketing/ContactProtectionSummary";
+import type { ContactProtectionSummary as ProtectionSummary } from "@shared/contact-protection-filters";
 import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
 import type { ContactProtectionFilters as ProtectionFilterValues } from "@shared/contact-protection-filters";
 
@@ -92,6 +94,7 @@ interface CampaignMembership {
 }
 
 interface MarketingContact {
+  protectionSummary?: ProtectionSummary;
   id: string;
   tenantDomain: string;
   email: string;
@@ -1215,7 +1218,7 @@ export default function ContactsPage() {
                              LinkedIn
                            </th>
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">
-                            Stage
+                            Lifecycle stage
                           </th>
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground hidden lg:table-cell">
                             Origin
@@ -1239,6 +1242,7 @@ export default function ContactsPage() {
                                   <Mail className="h-3 w-3" />
                                   {contact.email}
                                 </span>
+                                <ContactProtectionSummary summary={contact.protectionSummary} />
                               </div>
                             </td>
                             <td className="px-4 py-3 hidden sm:table-cell text-muted-foreground">

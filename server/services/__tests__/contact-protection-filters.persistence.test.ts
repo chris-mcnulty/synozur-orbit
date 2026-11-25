@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { and, sql } from "drizzle-orm";
-import { contactProtectionConditions } from "../contact-protection-filters";
+import { contactProtectionConditions, contactProtectionProjection } from "../contact-protection-filters";
 import { contactProtectionFilterSchema } from "@shared/contact-protection-filters";
 
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
@@ -50,6 +50,64 @@ describe.skipIf(!process.env.DATABASE_URL)("contact protection filters against P
       (tenant_domain,protection_id,contact_id,reviewed_email,hold,decision) VALUES($1,$2,$3,$4,$5,$6)`,
     [tenant,`p-${id}`,id,email,hold,decision]);
   }
+  async function summaries(limit = 50, offset = 0) {
+    const result = await database.execute(sql`SELECT id,${contactProtectionProjection()} AS summary
+      FROM marketing_contacts WHERE tenant_domain='a.test' ORDER BY id LIMIT ${limit} OFFSET ${offset}`);
+    return result.rows as { id: string; summary: import("@shared/contact-protection-filters").ContactProtectionSummary }[];
+  }
+  it("projects historical evidence, active and reviewed holds without implying consent or duplicating rows", async () => {
+    await seed("mixed","never_subscribed",["no_affirmative_permission","catch-all","historical_bounce"]);
+    await review("mixed","no_affirmative_permission");
+    await review("mixed","catch-all","retain");
+    await client.query(`INSERT INTO pg_temp.contact_import_protections
+      SELECT id||'-duplicate',tenant_domain,contact_id,email,'subscribed','[]',false FROM pg_temp.contact_import_protections`);
+    const rows = await summaries();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].summary).toEqual({
+      globallyUnsubscribed: false, recoveryHold: false,
+      sourceSubscriptions: ["never_subscribed","subscribed"],
+      activeHolds: ["catch-all","historical_bounce"],
+      releasedHolds: ["no_affirmative_permission"], retainedHolds: ["catch-all"],
+    });
+  });
+  it("projects genuine global unsubscribes separately from recovery-only holds and absent evidence", async () => {
+    await seed("contact",null);
+    await seed("import","unsubscribed",[],"a.test",true);
+    await seed("suppression",null);
+    await seed("recovery",null);
+    await seed("empty",null);
+    await client.query(`UPDATE pg_temp.marketing_contacts SET email_opt_out=true WHERE id IN ('contact','recovery');
+      UPDATE pg_temp.marketing_contacts SET email_opt_out_source='recovery_hold' WHERE id='recovery';
+      INSERT INTO pg_temp.email_suppressions VALUES('a.test','suppression@example.test','unsubscribe');`);
+    const rows = await summaries();
+    expect(rows.filter(r => r.summary.globallyUnsubscribed).map(r => r.id)).toEqual(["contact","import","suppression"]);
+    expect(rows.find(r => r.id === "recovery")?.summary).toMatchObject({ recoveryHold: true, globallyUnsubscribed: false });
+    expect(rows.find(r => r.id === "empty")?.summary).toMatchObject({ sourceSubscriptions: [], activeHolds: [] });
+  });
+  it("ignores foreign evidence and reviews and invalidates releases after address changes", async () => {
+    await seed("local","subscribed",["catch-all"]);
+    await seed("foreign","never_subscribed",["invalid"],"b.test",true);
+    await client.query("UPDATE pg_temp.contact_import_protections SET email='local@example.test' WHERE contact_id='foreign'");
+    await review("local","catch-all","release","local@example.test","b.test");
+    expect((await summaries())[0].summary).toMatchObject({
+      globallyUnsubscribed: false, sourceSubscriptions: ["subscribed"], activeHolds: ["catch-all"], releasedHolds: [],
+    });
+    await review("local","catch-all");
+    expect((await summaries())[0].summary.activeHolds).toEqual([]);
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='changed@example.test' WHERE id='local'");
+    expect((await summaries())[0].summary).toMatchObject({ activeHolds: ["catch-all"], releasedHolds: [] });
+    await seed("same-email",null);
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='local@example.test' WHERE id='same-email'");
+    expect((await summaries()).find(r => r.id === "same-email")?.summary).toMatchObject({ activeHolds: ["catch-all"], releasedHolds: [] });
+  });
+  it("preserves page boundaries with several imports per contact", async () => {
+    for (let i=0;i<12;i++) await seed(`c-${String(i).padStart(2,"0")}`,"subscribed",["catch-all"]);
+    await client.query(`INSERT INTO pg_temp.contact_import_protections
+      SELECT id||'-duplicate',tenant_domain,contact_id,email,subscription,holds,unsubscribed FROM pg_temp.contact_import_protections`);
+    const page = await summaries(5,5);
+    expect(page.map(r=>r.id)).toEqual(["c-05","c-06","c-07","c-08","c-09"]);
+    expect(page.every(r=>r.summary.activeHolds.join() === "catch-all")).toBe(true);
+  });
   it("separates imported subscription evidence and includes unimported contacts in no evidence", async () => {
     for (const status of ["subscribed","never_subscribed","unknown","not_provided"]) await seed(status,status);
     await seed("manual",null);

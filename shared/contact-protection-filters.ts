@@ -47,3 +47,13 @@ export const contactProtectionFilterSchema = z.object({
   contactView: z.enum(["", "wix_correction_needed"]).default(""),
 });
 export type ContactProtectionFilters = z.infer<typeof contactProtectionFilterSchema>;
+
+/** Historical evidence and local protection only; never a send-eligibility result. */
+export interface ContactProtectionSummary {
+  globallyUnsubscribed: boolean;
+  recoveryHold: boolean;
+  sourceSubscriptions: string[];
+  activeHolds: string[];
+  releasedHolds: string[];
+  retainedHolds: string[];
+}
