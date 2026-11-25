@@ -16,6 +16,7 @@ import { crawlDb } from "./db";
 import { scheduledJobRuns } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import pg from "pg";
+import { createJsonBodyParser } from "./json-body-parser";
 
 const app = express();
 const httpServer = createServer(app);
@@ -55,18 +56,7 @@ declare module "express-session" {
   }
 }
 
-// Stripe webhook needs raw body for signature verification.
-// Skip JSON parsing for those paths; the routes use express.raw().
-app.use((req, res, next) => {
-  if (req.path === "/api/stripe/webhook" || req.path === "/api/webhooks/stripe") {
-    return next();
-  }
-  return express.json({
-    verify: (req2, _res, buf) => {
-      (req2 as any).rawBody = buf;
-    },
-  })(req, res, next);
-});
+app.use(createJsonBodyParser());
 
 app.use(express.urlencoded({ extended: false }));
 

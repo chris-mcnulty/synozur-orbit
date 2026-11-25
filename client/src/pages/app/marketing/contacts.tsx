@@ -1412,7 +1412,7 @@ export function CsvContactImportDialog({
         body: JSON.stringify(action.payload),
       });
       const result = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error((result.error || "CSV import failed") +
+      if (!res.ok) throw new Error((result.error || result.message || "CSV import failed") +
         (result.rolledBack ? ` Added: 0; updated: 0; skipped: 0; failed: ${result.failed}. No rows were committed.` : ""));
       return result;
     },
