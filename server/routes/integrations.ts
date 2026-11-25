@@ -428,6 +428,10 @@ export function registerIntegrationRoutes(app: Express) {
     try {
       const ctx = await loadHubspotContext(req, res);
       if (!ctx) return;
+      // Preserve outbound governance before deleting the connection. Otherwise
+      // a manually-entered audience without CRM-linked rows could fail open.
+      const { isHubspotGoverned } = await import("../services/hubspot-email-sync");
+      await isHubspotGoverned(ctx.tenantDomain);
       await hubspot.disconnectTenant(ctx.tenantDomain);
       console.log(`[HubSpot] Tenant ${ctx.tenantDomain} disconnected by user=${ctx.userId}`);
       res.json({ success: true });

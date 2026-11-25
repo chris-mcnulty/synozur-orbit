@@ -7,9 +7,9 @@
  * to contact timelines and pushing unsubscribes back to HubSpot are later
  * phases.
  *
- * Standalone-safe: every entry point no-ops (returns an empty result) when the
- * tenant has no HubSpot connection or the connection predates the marketing-
- * email scopes. Sync failures never block or fail a send.
+ * Legacy opt-out/backfill callers can inspect skipped results. Commercial
+ * delivery MUST use requireHubspotConsent: connected or previously linked
+ * tenants fail closed on disabled features, missing scopes or incomplete checks.
  *
  * The 2026-03 communication-preferences endpoints are not modeled by the
  * pinned @hubspot/api-client, so we call them over REST with the tenant's
@@ -42,17 +42,22 @@ export async function isHubspotEmailSyncEnabled(tenantDomain: string): Promise<b
 }
 
 // Cap how many per-contact status lookups we perform inline per send. The
-// bulk status endpoint (Marketing Hub Enterprise) is a later optimization;
-// until then, very large lists skip the pull and rely on local suppression +
-// the unsubscribe webhook. Tunable via env.
-const CONSENT_PULL_MAX = Number(process.env.MARKETING_HS_CONSENT_PULL_MAX || 1000);
-const CONSENT_PULL_CONCURRENCY = Number(process.env.MARKETING_HS_CONSENT_CONCURRENCY || 5);
+// bulk status endpoint (Marketing Hub Enterprise) is a later optimization.
+// Lists above this cap return an explicit skipped result; governed delivery
+// rejects that result rather than falling back to local suppression.
+function boundedInteger(raw: string | undefined, fallback: number, max: number) {
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 1 && value <= max ? value : fallback;
+}
+const CONSENT_PULL_MAX = boundedInteger(process.env.MARKETING_HS_CONSENT_PULL_MAX, 1000, 5000);
+const CONSENT_PULL_CONCURRENCY = boundedInteger(process.env.MARKETING_HS_CONSENT_CONCURRENCY, 5, 10);
 
 export interface ConsentPullResult {
   /** Normalized emails that HubSpot reports as opted out of marketing email. */
   optedOut: Set<string>;
   /** True when the pull actually ran (connected + scoped + within cap). */
   ran: boolean;
+  unknown?: Set<string>;
   /** Reason the pull was skipped, for diagnostics/audit. */
   skippedReason?: "disabled" | "not_connected" | "missing_scopes" | "too_large" | "error";
 }
@@ -83,9 +88,9 @@ export async function pullSubscriptionStatus(
   const candidates = dedupeEmails(emails);
   if (candidates.length === 0) return { optedOut: new Set(), ran: true };
 
-  if (!(await isHubspotEmailSyncEnabled(tenantDomain))) return EMPTY_SKIPPED("disabled");
   const conn = await storage.getHubspotConnection(tenantDomain);
   if (!conn) return EMPTY_SKIPPED("not_connected");
+  if (!(await isHubspotEmailSyncEnabled(tenantDomain))) return EMPTY_SKIPPED("disabled");
   if (!hasHubspotEmailScopes(conn)) return EMPTY_SKIPPED("missing_scopes");
   if (candidates.length > CONSENT_PULL_MAX) return EMPTY_SKIPPED("too_large");
 
@@ -104,6 +109,7 @@ export async function pullSubscriptionStatus(
     : resolveSubscriptionId(conn);
 
   const optedOut = new Set<string>();
+  const unknown = new Set<string>();
   let hadError = false;
 
   // Bounded-concurrency worker over the candidate list.
@@ -112,10 +118,12 @@ export async function pullSubscriptionStatus(
     while (cursor < candidates.length) {
       const email = candidates[cursor++];
       try {
-        const optOut = await fetchOptedOut(accessToken, email, subscriptionId);
-        if (optOut) optedOut.add(email);
+        const state = await fetchConsentState(accessToken, email, subscriptionId);
+        if (state === "unsubscribed") optedOut.add(email);
+        if (state === "unknown") unknown.add(email);
       } catch {
-        hadError = true; // best-effort: skip this address, keep going
+        hadError = true;
+        unknown.add(email);
       }
     }
   }
@@ -123,7 +131,60 @@ export async function pullSubscriptionStatus(
     Array.from({ length: Math.min(CONSENT_PULL_CONCURRENCY, candidates.length) }, worker),
   );
 
-  return { optedOut, ran: true, skippedReason: hadError ? "error" : undefined };
+  return { optedOut, unknown, ran: true, skippedReason: hadError ? "error" : undefined };
+}
+
+/** A connected portal governs delivery even when its feature/scopes are disabled.
+ * Linked contacts remain governed after disconnect. No missing result is permission.
+ */
+export async function isHubspotGoverned(tenantDomain: string): Promise<boolean> {
+  const conn = await storage.getHubspotConnection(tenantDomain);
+  const { db } = await import("../db");
+  const { and, eq, isNotNull, sql } = await import("drizzle-orm");
+  if (conn) {
+    // Disconnecting a portal must not silently turn commercial delivery into
+    // standalone mode, including manually-entered lists with no CRM-linked rows.
+    await db.execute(sql`INSERT INTO hubspot_rollout_checks(tenant_domain,key)
+      VALUES (${tenantDomain},'hubspot_governed') ON CONFLICT DO NOTHING`);
+    return true;
+  }
+    const { marketingContacts } = await import("@shared/schema");
+    const linked = await db.select({ id: marketingContacts.id }).from(marketingContacts)
+      .where(and(eq(marketingContacts.tenantDomain, tenantDomain), isNotNull(marketingContacts.hubspotContactId))).limit(1);
+  if (linked.length) return true;
+  const marker = await db.execute(sql`SELECT key FROM hubspot_rollout_checks
+    WHERE tenant_domain=${tenantDomain} AND key='hubspot_governed' LIMIT 1`);
+  return marker.rows.length > 0;
+}
+
+export async function requireHubspotConsent(
+  tenantDomain: string, emails: string[], category?: string | null,
+): Promise<Set<string> & { unknown?: Set<string> }> {
+  if (!await isHubspotGoverned(tenantDomain)) return new Set();
+  const conn = await storage.getHubspotConnection(tenantDomain);
+  if (!conn) throw new Error("HubSpot-governed delivery blocked: reconnect HubSpot and verify consent.");
+  if (!category || !await storage.getHubspotSubscriptionId(tenantDomain, category)) {
+    throw new Error("HubSpot-governed delivery requires one explicit marketing category with a category-specific HubSpot mapping.");
+  }
+  const result = await pullSubscriptionStatus(tenantDomain, emails, category);
+  if (!result.ran || result.skippedReason) {
+    throw new Error(`HubSpot consent check incomplete; delivery blocked (${result.skippedReason || "unavailable"}).`);
+  }
+  // Diagnostic evidence only. Delivery always checks the provider again.
+  const { db } = await import("../db");
+  const { sql } = await import("drizzle-orm");
+  const subscriptionId = await storage.getHubspotSubscriptionId(tenantDomain, category);
+  for (const email of dedupeEmails(emails)) {
+    const state = result.optedOut.has(email) ? "unsubscribed"
+      : result.unknown?.has(email) ? "unknown" : "subscribed";
+    await db.execute(sql`INSERT INTO hubspot_consent_evidence(tenant_domain,email,category,subscription_id,state)
+      VALUES (${tenantDomain},${email},${category},${subscriptionId!},${state})
+      ON CONFLICT(tenant_domain,email,category) DO UPDATE
+      SET state=excluded.state,subscription_id=excluded.subscription_id,checked_at=now()`);
+  }
+  return Object.defineProperty(new Set([...result.optedOut, ...(result.unknown ?? [])]), "unknown", {
+    value: result.unknown,
+  });
 }
 
 export type ConsentWriteResult = "ok" | "skipped" | "blocked" | "error";
@@ -161,9 +222,8 @@ async function resolveSubscriptionIdForCategory(
  * - "skipped": not connected / missing scopes / no subscription id configured
  *   (local suppression already blocks the send; the pre-send consent pull
  *   keeps HubSpot authoritative once a subscription id is set).
- * - "blocked": HubSpot refused (e.g. the contact already opted out via an
- *   email link and can't be programmatically changed) — treated as success
- *   for our purposes (they're already opted out).
+ * - "blocked": HubSpot refused and an independent read did not establish
+ *   suppression. This is NOT synchronization success.
  */
 export async function pushUnsubscribe(
   tenantDomain: string,
@@ -186,11 +246,13 @@ export async function pushUnsubscribe(
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ emailAddress: normalizeEmail(email), subscriptionId }),
+      signal: AbortSignal.timeout(30_000),
     });
     if (res.ok) return "ok";
-    // 400/409 commonly mean "already unsubscribed / can't be changed" — the
-    // contact is opted out either way, so this is not a real failure.
-    if (res.status === 400 || res.status === 409) return "blocked";
+    // A client error is not proof of an opt-out. Independently verify state.
+    if (res.status === 400 || res.status === 409) {
+      return await fetchConsentState(accessToken, normalizeEmail(email), subscriptionId) === "unsubscribed" ? "ok" : "blocked";
+    }
     return "error";
   } catch {
     return "error";
@@ -248,20 +310,28 @@ export async function pushSubscribe(
  * aggregate logic (isOptedOutFromStatusPayload) applies — opted out only when
  * all subscriptions show UNSUBSCRIBED with no SUBSCRIBED remaining.
  */
-async function fetchOptedOut(
+export async function fetchConsentState(
   accessToken: string,
   email: string,
   subscriptionId?: string,
-): Promise<boolean> {
+): Promise<"subscribed" | "unsubscribed" | "unknown"> {
   const url = `${HUBSPOT_REST_HOST}/communication-preferences/v3/status/email/${encodeURIComponent(email)}`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(30_000),
   });
-  if (res.status === 404) return false;
+  if (res.status === 404) return "unknown";
   if (!res.ok) {
     throw new Error(`HubSpot subscription status ${res.status}`);
   }
   const payload = await res.json().catch(() => null);
-  if (subscriptionId) return isOptedOutForSubscription(payload, subscriptionId);
-  return isOptedOutFromStatusPayload(payload);
+  if (subscriptionId) {
+    const entries = payload?.subscriptionStatuses;
+    if (!Array.isArray(entries)) return "unknown";
+    const entry = entries.find((s: any) => String(s.id) === subscriptionId);
+    if (entry?.status === "UNSUBSCRIBED") return "unsubscribed";
+    if (entry?.status === "SUBSCRIBED") return "subscribed";
+    return "unknown";
+  }
+  return isOptedOutFromStatusPayload(payload) ? "unsubscribed" : "unknown";
 }

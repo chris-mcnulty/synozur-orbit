@@ -4769,6 +4769,43 @@ export type InsertEmailSendRecipient = z.infer<typeof insertEmailSendRecipientSc
 
 // Marketing-delivery audit log — append-only record of who did what and when.
 // Visible to admins; also useful for incident response and abuse triage.
+export const hubspotConsentOutbox = pgTable("hubspot_consent_outbox", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  email: text("email").notNull(),
+  scope: text("scope").notNull(),
+  category: text("category").notNull().default(""),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  nextAttemptAt: timestamp("next_attempt_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, table => ({
+  identity: uniqueIndex("hubspot_consent_outbox_identity").on(table.tenantDomain, table.email, table.scope, table.category),
+}));
+
+export const hubspotRolloutChecks = pgTable("hubspot_rollout_checks", {
+  tenantDomain: text("tenant_domain").notNull(),
+  key: text("key").notNull(),
+  verified: boolean("verified").notNull().default(false),
+  evidence: text("evidence"),
+  verifiedAt: timestamp("verified_at"),
+  verifiedBy: text("verified_by"),
+}, table => ({
+  identity: primaryKey({ columns: [table.tenantDomain, table.key] }),
+}));
+
+export const hubspotConsentEvidence = pgTable("hubspot_consent_evidence", {
+  tenantDomain: text("tenant_domain").notNull(),
+  email: text("email").notNull(),
+  category: text("category").notNull(),
+  subscriptionId: text("subscription_id").notNull(),
+  state: text("state").notNull(),
+  checkedAt: timestamp("checked_at").notNull().defaultNow(),
+}, table => ({
+  identity: primaryKey({ columns: [table.tenantDomain, table.email, table.category] }),
+}));
+
 export const marketingAuditLog = pgTable("marketing_audit_log", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantDomain: text("tenant_domain").notNull(),

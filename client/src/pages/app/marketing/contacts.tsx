@@ -71,6 +71,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { parseCSV } from "@/lib/csv-export";
 import { useUser } from "@/lib/userContext";
+import HubspotRolloutReadiness from "@/components/marketing/HubspotRolloutReadiness";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1093,6 +1094,9 @@ export default function ContactsPage() {
 
           {/* ── Contacts tab ── */}
           <TabsContent value="contacts">
+            <HubspotRolloutReadiness
+              isAdmin={user?.role === "Domain Admin" || user?.role === "Global Admin" || user?.role === "Consultant"}
+            />
             {/* Filters */}
             <div className="flex gap-3 flex-wrap mb-4">
               <div className="relative flex-1 min-w-[200px]">
@@ -1754,9 +1758,13 @@ function FullHubSpotRefreshDialog({
               <span className="text-muted-foreground">Contacts processed</span><span className="text-right">{counts.processed ?? 0}</span>
               <span className="text-muted-foreground">Created</span><span className="text-right">{counts.created ?? 0}</span>
               <span className="text-muted-foreground">Updated</span><span className="text-right">{counts.updated ?? 0}</span>
-              <span className="text-muted-foreground">Skipped</span><span className="text-right">{counts.skipped ?? 0}</span>
+              <span className="text-muted-foreground">Identity conflicts (unchanged)</span><span className="text-right">{counts.skipped ?? 0}</span>
               <span className="text-muted-foreground">Failed records</span><span className="text-right">{counts.failed ?? 0}</span>
             </div>
+            <p className="text-xs text-muted-foreground">
+              Reconciliation: {counts.processed ?? 0} processed = {(counts.created ?? 0) + (counts.updated ?? 0) + (counts.skipped ?? 0) + (counts.failed ?? 0)} accounted for.
+              {" "}Created + updated + conflicts + failures must equal processed. Resolve conflicts and failures before launch; import completion never grants permission to send.
+            </p>
             {(counts.rateLimited ?? 0) > 0 && (
               <p className="text-xs text-amber-700 dark:text-amber-400">
                 HubSpot rate limits interrupted this refresh after its retry window ({counts.rateLimited}).

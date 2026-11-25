@@ -22,7 +22,7 @@ import { createHmac, createVerify, randomBytes } from "crypto";
 import sgMail from "@sendgrid/mail";
 import { constrainEmailImages } from "./email-image-layout";
 import { db } from "../db";
-import { and, eq, inArray, lte, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, or, eq, inArray, lte, isNotNull, notInArray, sql } from "drizzle-orm";
 import {
   generatedEmails,
   emailCampaignVariants,
@@ -45,7 +45,7 @@ import { appendSectionsToBody, reRenderSectionsHtml, stripDuplicateAboutSection 
 import { wrapOutboundLinksInText } from "./marketing-links-helpers";
 import { checkFeatureAccessAsync } from "./plan-policy";
 import { tenants } from "@shared/schema";
-import { pullSubscriptionStatus } from "./hubspot-email-sync";
+import { requireHubspotConsent } from "./hubspot-email-sync";
 import { reconcileSuppression } from "./hubspot-email-sync-core";
 import { resolveSendRecipientContacts } from "./hubspot-contact-resolver";
 import { pushSentEventsForSend } from "./hubspot-timeline";
@@ -67,13 +67,14 @@ async function getTenantPlan(tenantDomain: string): Promise<string> {
  * Returns undefined when the list is empty or all types are transactional.
  */
 async function resolveFirstSubTypeName(tenantDomain: string, typeIds: string[]): Promise<string | undefined> {
-  if (!typeIds.length) return undefined;
+  if (typeIds.length !== 1) return undefined;
   const [row] = await db.select({ name: emailSubscriptionTypes.name })
     .from(emailSubscriptionTypes)
     .where(and(
       eq(emailSubscriptionTypes.tenantDomain, tenantDomain),
       inArray(emailSubscriptionTypes.id, typeIds),
       eq(emailSubscriptionTypes.isTransactional, false),
+      eq(emailSubscriptionTypes.isEnabled, true),
     ))
     .limit(1);
   return row?.name;
@@ -1016,17 +1017,14 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
             .where(and(
               eq(marketingContacts.tenantDomain, tenantDomain),
               inArray(marketingContacts.email, deliverable.map(r => r.email)),
-              eq(marketingContacts.emailOptOut, true),
+              or(eq(marketingContacts.emailOptOut, true), eq(marketingContacts.emailOptOutSource, "recovery_hold")),
             ));
           for (const r of optedOutRows) {
             if (r.email) localSuppressed.set(r.email.toLowerCase(), r.email);
           }
           let hubspotOptedOut = new Set<string>();
-          try {
-            const emailCategory = await resolveFirstSubTypeName(tenantDomain, optsWithQueue.subscriptionTypeIds ?? []);
-            const consent = await pullSubscriptionStatus(tenantDomain, deliverable.map(r => r.email), emailCategory);
-            hubspotOptedOut = consent.optedOut;
-          } catch { /* best-effort */ }
+          const emailCategory = await resolveFirstSubTypeName(tenantDomain, optsWithQueue.subscriptionTypeIds ?? []);
+          hubspotOptedOut = await requireHubspotConsent(tenantDomain, deliverable.map(r => r.email), emailCategory);
           const supMap = reconcileSuppression({
             candidateEmails: deliverable.map(r => r.email),
             locallySuppressed: localSuppressed,
@@ -1294,7 +1292,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
           and(
             eq(marketingContacts.tenantDomain, tenantDomain),
             inArray(marketingContacts.email, recipients.map(r => r.email)),
-            eq(marketingContacts.emailOptOut, true),
+            or(eq(marketingContacts.emailOptOut, true), eq(marketingContacts.emailOptOutSource, "recovery_hold")),
           ),
         );
       const optedOutEmails = new Set(
@@ -1321,15 +1319,12 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
 
     // Pull HubSpot opt-out state and reconcile. Best-effort: failure falls
     // back to local suppression only.
-    let hubspotOptedOut = new Set<string>();
+    let hubspotOptedOut: Awaited<ReturnType<typeof requireHubspotConsent>> = new Set<string>();
     if (!testRecipient) {
       // Skip the HubSpot round-trip for single-address test sends to keep
       // preview latency low; local suppression is sufficient for tests.
-      try {
-        const emailCategory = await resolveFirstSubTypeName(tenantDomain, opts.subscriptionTypeIds ?? []);
-        const consent = await pullSubscriptionStatus(tenantDomain, recipients.map(r => r.email), emailCategory);
-        hubspotOptedOut = consent.optedOut;
-      } catch { /* best-effort */ }
+      const emailCategory = await resolveFirstSubTypeName(tenantDomain, opts.subscriptionTypeIds ?? []);
+      hubspotOptedOut = await requireHubspotConsent(tenantDomain, recipients.map(r => r.email), emailCategory);
     }
 
     const supMap = reconcileSuppression({
@@ -1338,7 +1333,10 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       hubspotOptedOut,
     });
     for (let i = recipients.length - 1; i >= 0; i--) {
-      const reason = supMap.get(recipients[i].email);
+      let reason = supMap.get(recipients[i].email);
+      if (reason === "hubspot_optout" && hubspotOptedOut.unknown?.has(recipients[i].email)) {
+        reason = "hubspot_permission_unknown";
+      }
       if (reason) {
         suppressedFromSend.push({ email: recipients[i].email, reason });
         recipients.splice(i, 1);

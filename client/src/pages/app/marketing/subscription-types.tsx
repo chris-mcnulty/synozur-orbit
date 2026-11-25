@@ -169,7 +169,7 @@ export default function SubscriptionTypesPage() {
           <div>
             <h1 className="text-2xl font-bold">Subscription Types</h1>
             <p className="text-muted-foreground text-sm mt-1">
-              Define categories for email preferences — recipients can opt in or out per type in the preference center.
+              Define preference categories for commercial email. For the initial rollout, choose one explicit marketing category per campaign.
             </p>
           </div>
           {isDomainAdmin && (
@@ -187,8 +187,8 @@ export default function SubscriptionTypesPage() {
               Email subscription types
             </CardTitle>
             <CardDescription>
-              Tag each email campaign with one or more types. Contacts who opt out of a type are excluded at send time.
-              Transactional types (receipts, security) are never suppressed.
+              During rollout, each campaign should use one explicit marketing category. A contact’s preference must be known for that category before commercial email; importing or linking a contact is not permission. Transactional types (receipts, security) are separate.
+              HubSpot mapping readiness is verified in Settings → HubSpot mappings. The legacy HubSpot type ID shown below does not establish mapping readiness.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -294,7 +294,7 @@ export default function SubscriptionTypesPage() {
                   className="font-mono text-sm"
                 />
                 <p className="text-xs text-muted-foreground mt-1">
-                  Find this in HubSpot → Settings → Email → Subscription Types.
+                  Legacy compatibility value only. Rollout mapping readiness comes from Settings → HubSpot mappings, not this field.
                 </p>
               </div>
               <div className="flex items-center gap-3">
