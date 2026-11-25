@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
-const m=vi.hoisted(()=>({tenant:"workspace-a.test",user:"operator",role:"Standard User",allowed:true,fail:false,writes:0}));
+import { PgDialect } from "drizzle-orm/pg-core";
+const m=vi.hoisted(()=>({tenant:"workspace-a.test",user:"operator",role:"Standard User",allowed:true,fail:false,writes:0,listConditions:[] as any[]}));
 vi.mock("../../db",()=>({db:{
   execute:async()=>({rows:[]}),
+  select:(fields:any)=>({from:()=>({where:(condition:any)=>{
+    m.listConditions.push(condition);
+    if (fields.total) return Promise.resolve([{total:0}]);
+    return {orderBy:()=>({limit:()=>({offset:async()=>[]})})};
+  }})}),
   transaction:async(fn:any)=>fn({execute:async()=>{
     if(m.fail)throw new Error("persistence failure");
     m.writes++;return {rows:[]};
@@ -28,7 +34,7 @@ function app(authenticated=true) {
   server.use((req,_res,next)=>{(req as any).session=authenticated?{userId:m.user}:{};next();});
   registerMarketingContactsRoutes(server);return server;
 }
-beforeEach(()=>{m.tenant="workspace-a.test";m.user="operator";m.role="Standard User";m.allowed=true;m.fail=false;m.writes=0;});
+beforeEach(()=>{m.tenant="workspace-a.test";m.user="operator";m.role="Standard User";m.allowed=true;m.fail=false;m.writes=0;m.listConditions=[];});
 describe("separate import hold review permissions",()=>{
   const url="/api/marketing-contacts/contact/import-protections/protection/reviews";
   it("requires authentication and admin access independently of import access",async()=>{
@@ -51,6 +57,28 @@ describe("separate import hold review permissions",()=>{
   });
 });
 describe("workspace-bound protected import routes",()=>{
+  it("uses identical tenant-scoped protection and search predicates for list rows and pagination totals", async () => {
+    const response = await request(app()).get("/api/marketing-contacts")
+      .query({subscription:"never_subscribed",importHold:"catch-all",contactView:"wix_correction_needed",
+        lifecycle:"subscriber",source:"import",q:"Person",page:2});
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([]);
+    expect(response.body.pagination.total).toBe(0);
+    const dialect = new PgDialect();
+    const queries = m.listConditions.map(condition=>dialect.sqlToQuery(condition));
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toEqual(queries[1]);
+    expect(queries[0].params).toEqual(expect.arrayContaining(["workspace-a.test","never_subscribed","catch-all","subscriber","import","%Person%"]));
+    expect(queries[0].sql).toContain("contact_import_hold_reviews");
+  });
+  it.each([
+    "subscription=unsupported", "importHold=unsupported", "contactView=unsupported",
+    "subscription=subscribed&subscription=unsubscribed",
+  ])("rejects invalid list filters before querying: %s", async query => {
+    const response = await request(app()).get(`/api/marketing-contacts?${query}`);
+    expect(response.status).toBe(400);
+    expect(response.body.error).toMatch(/valid subscription/);
+  });
   it("requires authentication and a reviewed preview; legacy identity-only requests cannot bypass protections",async()=>{
     expect((await request(app(false)).post("/api/marketing-contacts/import-csv/preview").send(input())).status).toBe(401);
     expect((await request(app()).post("/api/marketing-contacts/import-csv").send({contacts:[{email:"a@example.test"}]})).status).toBe(400);

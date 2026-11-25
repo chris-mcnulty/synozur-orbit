@@ -48,6 +48,8 @@ import { registerHubspotOutboundReadiness } from "./hubspot-outbound-readiness";
 import { contactImportRequest } from "@shared/contact-import";
 import { previewContactImport, persistContactImport, verifyImportPreview, contactImportEvidence, reviewImportedHold } from "../services/contact-import-protection-service";
 import { canReviewImportHolds } from "@shared/contact-import-review";
+import { contactProtectionFilterSchema } from "@shared/contact-protection-filters";
+import { contactProtectionConditions } from "../services/contact-protection-filters";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -455,8 +457,17 @@ export function registerMarketingContactsRoutes(app: Express) {
     const lifecycle = typeof req.query.lifecycle === "string" ? req.query.lifecycle : undefined;
     const origin = typeof req.query.source === "string" ? req.query.source : undefined;
     const q = typeof req.query.q === "string" ? req.query.q.trim() : undefined;
+    const protectionFilters = contactProtectionFilterSchema.safeParse({
+      subscription: req.query.subscription, importHold: req.query.importHold, contactView: req.query.contactView,
+    });
+    if (!protectionFilters.success) {
+      return res.status(400).json({ error: "Choose a valid subscription, import hold or contact view filter." });
+    }
 
-    const conditions: any[] = [eq(marketingContacts.tenantDomain, ctx.tenantDomain)];
+    const conditions: any[] = [
+      eq(marketingContacts.tenantDomain, ctx.tenantDomain),
+      ...contactProtectionConditions(protectionFilters.data),
+    ];
     if (lifecycle) conditions.push(eq(marketingContacts.lifecycleStage, lifecycle));
     if (origin) conditions.push(eq(marketingContacts.source, origin));
     if (q) {
