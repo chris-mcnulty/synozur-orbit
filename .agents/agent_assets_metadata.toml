@@ -203,3 +203,17 @@ mtime_ms = 1795572098642
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:4bc92ae4-16a8-4580-8f70-f19fac0c101f/17275ead-0b25-45aa-89b8-b3118ce7b83d/87358561-5014-4bbc-aad9-e849b70fbf54"
 storage_version_token = "1795572228102772"
 content_type = "text/html"
+
+[[outputs]]
+id = "edhZHYm6hw0_6_Ii4QzHy"
+uri = "file://attached_assets/contacts_1793477821933.csv"
+type = "table"
+title = "Cascadia — original Wix contact export"
+description = "Import this original 346-contact export using the updated protected CSV importer. It retains unsubscribe and validation evidence; importing does not authorize sending."
+logical_id = "fbf02212-0e5c-4253-b0a7-4f89dc7d100e"
+content_hash = "sha256:88d2ef93c1da4d32ac90032a7717546b1780e531d25c4fd98ec62cfa3de5e92d"
+size = 66571
+mtime_ms = 1793477821722
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:4bc92ae4-16a8-4580-8f70-f19fac0c101f/fbf02212-0e5c-4253-b0a7-4f89dc7d100e/84106819-bb29-416d-8d15-ab40131549a2"
+storage_version_token = "1795572400469852"
+content_type = "text/csv"
