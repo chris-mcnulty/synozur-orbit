@@ -5703,6 +5703,21 @@ export const marketingContacts = pgTable(
   }),
 );
 
+export const contactImportProtections = pgTable("contact_import_protections", {
+  id: text("id").primaryKey(),
+  tenantDomain: text("tenant_domain").notNull(),
+  email: text("email").notNull(),
+  contactId: varchar("contact_id").notNull(),
+  subscription: text("subscription").notNull(),
+  evidence: jsonb("evidence").notNull(),
+  holds: jsonb("holds").notNull().default(sql`'[]'::jsonb`),
+  unsubscribed: boolean("unsubscribed").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, table => ({
+  tenantEmailIdx: index("contact_import_protections_tenant_email").on(table.tenantDomain, table.email),
+  contactIdx: index("contact_import_protections_contact").on(table.tenantDomain, table.contactId),
+}));
+
 export const insertMarketingContactSchema = createInsertSchema(marketingContacts).omit({
   createdAt: true,
   updatedAt: true,

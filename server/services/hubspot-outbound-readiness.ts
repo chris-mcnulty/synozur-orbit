@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { storage } from "../storage";
 import { hasHubspotEmailScopes } from "./hubspot-integration";
 import { isHubspotEmailSyncEnabled } from "./hubspot-email-sync";
+import { importedDeliveryBlocks } from "./contact-import-protection-service";
 
 export const ROLLOUT_CHECKS = [
   ["tenant_scope", "Confirm Synozur tenant and connected portal; import all, send eligible only"],
@@ -33,9 +34,10 @@ export function classifyEngagement(
 
 export function classifyEligibility(input: {
   email: string | null; held: boolean; optedOut: boolean;
-  mappingReady: boolean; state?: string; fresh: boolean;
+  mappingReady: boolean; state?: string; fresh: boolean; importHeld?: boolean;
 }): string {
   if (!input.email?.trim()) return "missing_email";
+  if (input.importHeld) return "import_protection";
   if (input.held) return "recovery_hold";
   if (input.optedOut || (input.fresh && input.state === "unsubscribed")) return "opted_out";
   if (!input.mappingReady || !input.fresh || input.state !== "subscribed") return "unknown_permission";
@@ -75,7 +77,8 @@ export async function getOutboundReadiness(tenant: string, category: string | nu
       ON e.tenant_domain=c.tenant_domain AND e.email=lower(c.email) AND e.category=${category}
     WHERE c.tenant_domain=${tenant} ORDER BY c.email NULLS LAST
   `);
-  const counts = { total: rows.rows.length, linked: 0, missingEmail: 0, recoveryHeld: 0,
+  const importBlocked = await importedDeliveryBlocks(tenant, (rows.rows as any[]).map(r => r.email).filter(Boolean));
+  const counts = { total: rows.rows.length, linked: 0, missingEmail: 0, recoveryHeld: 0, importHeld: 0,
     optedOut: 0, unknownPermission: 0, eligible: 0, engaged: 0, unengaged: 0, unknownHistory: 0 };
   let consentCheckedAt: string | null = null;
   const contacts = (rows.rows as any[]).map(row => {
@@ -83,9 +86,9 @@ export async function getOutboundReadiness(tenant: string, category: string | nu
     const held = row.email_opt_out_source === "recovery_hold";
     const fresh = !!row.checked_at && Date.now() - +new Date(row.checked_at) < 15 * 60000
       && row.subscription_id === subscriptionId;
-    const eligibility = classifyEligibility({email:row.email,held,optedOut:row.email_opt_out || row.suppressed,
+    const eligibility = classifyEligibility({email:row.email,held,importHeld:importBlocked.has(row.email?.toLowerCase()),optedOut:row.email_opt_out || row.suppressed,
       mappingReady,state:row.state,fresh});
-    const countKey = { missing_email: "missingEmail", recovery_hold: "recoveryHeld", opted_out: "optedOut",
+    const countKey = { missing_email: "missingEmail", recovery_hold: "recoveryHeld", import_protection: "importHeld", opted_out: "optedOut",
       unknown_permission: "unknownPermission", eligible: "eligible" }[eligibility] as keyof typeof counts;
     counts[countKey]++;
     const engagement = classifyEngagement({lastStrongAt:row.last_strong_at,firstDeliveredAt:row.first_delivered_at,

@@ -49,6 +49,7 @@ import { requireHubspotConsent } from "./hubspot-email-sync";
 import { reconcileSuppression } from "./hubspot-email-sync-core";
 import { resolveSendRecipientContacts } from "./hubspot-contact-resolver";
 import { pushSentEventsForSend } from "./hubspot-timeline";
+import { importedDeliveryBlocks } from "./contact-import-protection-service";
 
 async function getTenantPlan(tenantDomain: string): Promise<string> {
   try {
@@ -1022,6 +1023,9 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
           for (const r of optedOutRows) {
             if (r.email) localSuppressed.set(r.email.toLowerCase(), r.email);
           }
+          for (const email of await importedDeliveryBlocks(tenantDomain, deliverable.map(r => r.email))) {
+            localSuppressed.set(email, "import_protection");
+          }
           let hubspotOptedOut = new Set<string>();
           const emailCategory = await resolveFirstSubTypeName(tenantDomain, optsWithQueue.subscriptionTypeIds ?? []);
           hubspotOptedOut = await requireHubspotConsent(tenantDomain, deliverable.map(r => r.email), emailCategory);
@@ -1281,6 +1285,13 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   // recipient who unsubscribes between dispatch and a delayed B/holdback
   // delivery must still be excluded here.
   if (recipients.length > 0) {
+    const importBlocked = await importedDeliveryBlocks(tenantDomain, recipients.map(r => r.email));
+    for (let i = recipients.length - 1; i >= 0; i--) {
+      if (importBlocked.has(recipients[i].email.toLowerCase())) {
+        suppressedFromSend.push({ email: recipients[i].email, reason: "import_protection" });
+        recipients.splice(i, 1);
+      }
+    }
     // Cross-channel opt-out check (marketing_contacts.emailOptOut) — first-party
     // source of truth for contacts who unsubscribed via any channel.
     // Applied to list/segment sends only — test sends are always to the sender.
@@ -1707,6 +1718,14 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       ? injectTextFooter(personalizedText, unsubUrl, prefsUrl, tenantMailingAddress, tenantCompanyName)
       : `${tenantMailingAddress ? `${tenantCompanyName ? tenantCompanyName + " · " : ""}${tenantMailingAddress.replace(/\n/g, ", ")}\n` : ""}Unsubscribe: ${unsubUrl}\nManage preferences: ${prefsUrl}`;
     try {
+      // Recheck immediately before each provider call: an import can finish
+      // after the audience was prepared, including delayed A/B and workflow sends.
+      if ((await importedDeliveryBlocks(tenantDomain, [r.email])).has(r.email.toLowerCase())) {
+        suppressedFromSend.push({ email: r.email, reason: "import_protection" });
+        await db.update(emailSendRecipients).set({ status: "suppressed", suppressionReason: "import_protection" })
+          .where(and(eq(emailSendRecipients.sendId, send.id), eq(emailSendRecipients.email, r.email)));
+        continue;
+      }
       const [resp] = await sgMail.send({
         to: r.email,
         from: fromField,
@@ -1864,6 +1883,7 @@ export async function previewListDeliverability(opts: {
       inArray(emailSuppressions.email, normalized),
     ));
   const supMap = new Map(sup.map(s => [s.email.toLowerCase(), s.reason]));
+  for (const email of await importedDeliveryBlocks(tenantDomain, normalized)) supMap.set(email, "import_protection");
   const suppressedOut: SuppressedRecipient[] = [];
   let deliverable = 0;
   for (const e of normalized) {

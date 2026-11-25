@@ -45,6 +45,8 @@ import {
 } from "../services/marketing-contact-service";
 import { fireContactEvent } from "../services/marketing-workflow-service";
 import { registerHubspotOutboundReadiness } from "./hubspot-outbound-readiness";
+import { contactImportRequest } from "@shared/contact-import";
+import { previewContactImport, persistContactImport, verifyImportPreview, contactImportEvidence } from "../services/contact-import-protection-service";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -536,30 +538,38 @@ export function registerMarketingContactsRoutes(app: Express) {
     }
   });
 
+  app.post("/api/marketing-contacts/import-csv/preview", async (req: Request, res: Response) => {
+    if (!await guardContacts(req, res)) return;
+    const parsed = contactImportRequest.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Provide 1–1000 source rows and their column mapping; no rows are truncated." });
+    try {
+      const ctx = await getRequestContext(req);
+      res.json(await previewContactImport(parsed.data, ctx.tenantDomain, req.session.userId!));
+    } catch {
+      res.status(500).json({ error: "Could not load protection preview. Nothing was imported." });
+    }
+  });
+
   app.post("/api/marketing-contacts/import-csv", async (req: Request, res: Response) => {
     if (!await guardContacts(req, res)) return;
     try {
       const ctx = await getRequestContext(req);
-      const contacts = Array.isArray(req.body?.contacts) ? req.body.contacts.slice(0, 1000) : null;
-      if (!contacts?.length) return res.status(400).json({ error: "Upload a CSV containing at least one contact." });
-
-      let created = 0;
-      let updated = 0;
-      let skipped = 0;
-      for (const row of contacts) {
-        const result = await importContactIntoMarketing(
-          ctx.tenantDomain,
-          contactInputFromBody((row && typeof row === "object" ? row : {}) as Record<string, unknown>),
-          "import",
-        );
-        if (result.skipped) skipped++;
-        else if (result.created) created++;
-        else updated++;
+      const parsed = contactImportRequest.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: "Source rows and mapping are required. Preview the original CSV first." });
+      if (!verifyImportPreview(parsed.data, ctx.tenantDomain, req.session.userId!)) {
+        return res.status(409).json({ error: "Preview expired, changed, or belongs to another workspace. Review a fresh protection preview." });
       }
-      res.json({ ok: true, created, updated, skipped, processed: contacts.length });
+      res.json(await persistContactImport(parsed.data, ctx.tenantDomain));
     } catch (err: any) {
-      res.status(err?.statusCode ?? 500).json({ error: err.message || "CSV import failed" });
+      res.status(err?.statusCode ?? 500).json({ error: err.message || "Import incomplete; nothing was committed.",
+        created: 0, updated: 0, skipped: 0, failed: req.body?.rows?.length ?? 0, processed: 0, rolledBack: true, row: err.row });
     }
+  });
+
+  app.get("/api/marketing-contacts/:id/import-protections", async (req, res) => {
+    if (!await guardContacts(req, res)) return;
+    const ctx = await getRequestContext(req);
+    res.json(await contactImportEvidence(ctx.tenantDomain, req.params.id));
   });
 
   // Specific path must be registered before the generic /:id contact route.
