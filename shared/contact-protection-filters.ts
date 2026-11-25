@@ -57,3 +57,47 @@ export interface ContactProtectionSummary {
   releasedHolds: string[];
   retainedHolds: string[];
 }
+
+// URL input is untrusted. Recover each field independently so one stale value
+// does not discard the rest of a bookmarked review queue.
+export const contactReviewFilterSchema = contactProtectionFilterSchema.extend({
+  search: z.string().max(500).catch("").default(""),
+  stage: z.enum(["", "subscriber", "lead", "mql", "sql", "opportunity", "customer", "evangelist"]).catch("").default(""),
+  origin: z.enum(["", "manual", "hubspot", "webbase", "import", "apollo", "linkedin",
+    "outreach", "sales_manual", "sales_import", "sales_discovery", "sales_hubspot", "salesnav"]).catch("").default(""),
+  subscription: contactProtectionFilterSchema.shape.subscription.catch(""),
+  importHold: contactProtectionFilterSchema.shape.importHold.catch(""),
+  contactView: contactProtectionFilterSchema.shape.contactView.catch(""),
+});
+export type ContactReviewFilters = z.infer<typeof contactReviewFilterSchema>;
+export const CONTACT_REVIEW_FILTER_KEYS = [
+  "search", "stage", "origin", "subscription", "importHold", "contactView",
+] as const;
+
+export function readContactReviewLocation(search: string) {
+  const params = new URLSearchParams(search);
+  const filters = contactReviewFilterSchema.parse(Object.fromEntries(
+    CONTACT_REVIEW_FILTER_KEYS.map(key => [key, params.getAll(key).length === 1 ? params.get(key) : undefined]),
+  ));
+  const rawPage = params.get("page") ?? "";
+  const page = params.getAll("page").length === 1 && /^[1-9]\d*$/.test(rawPage) &&
+    Number.isSafeInteger(Number(rawPage)) ? Number(rawPage) : 1;
+  return { ...filters, page };
+}
+
+export function writeContactReviewLocation(
+  search: string, patch: Partial<ContactReviewFilters> & { page?: number },
+) {
+  const current = readContactReviewLocation(search);
+  const filters = contactReviewFilterSchema.parse({ ...current, ...patch });
+  const filtersChanged = CONTACT_REVIEW_FILTER_KEYS.some(key => filters[key] !== current[key]);
+  const page = filtersChanged ? 1 : patch.page ?? current.page;
+  const params = new URLSearchParams(search);
+  for (const key of CONTACT_REVIEW_FILTER_KEYS) {
+    params.delete(key);
+    if (filters[key]) params.set(key, filters[key]);
+  }
+  params.delete("page");
+  if (Number.isSafeInteger(page) && page > 1) params.set("page", String(page));
+  return params.toString();
+}
