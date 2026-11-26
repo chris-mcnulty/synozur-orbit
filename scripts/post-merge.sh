@@ -2,5 +2,7 @@
 set -e
 
 # Dependencies are managed by Replit's package manager — no npm install needed.
-# Migrations are applied automatically at server boot via server/db-migrate.ts.
+# Apply the additive newsletter development schema here, not at application
+# startup. Production receives schema changes only through Publish.
+npx tsx script/development/apply-newsletter-schema.ts
 echo "Post-merge setup complete."

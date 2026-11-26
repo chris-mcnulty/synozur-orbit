@@ -50,6 +50,7 @@ import { reconcileSuppression } from "./hubspot-email-sync-core";
 import { resolveSendRecipientContacts } from "./hubspot-contact-resolver";
 import { pushSentEventsForSend } from "./hubspot-timeline";
 import { importedDeliveryBlocks } from "./contact-import-protection-service";
+import { resolveSendAudienceReference, type SendAudienceReference, type SendSegmentSource } from "./email-send-audience";
 
 async function getTenantPlan(tenantDomain: string): Promise<string> {
   try {
@@ -100,14 +101,18 @@ const tenantSendCounters = new Map<string, { day: string; count: number }>();
 async function resolveSendSegmentContacts(
   segmentId: string,
   tenantDomain: string,
+  source?: SendSegmentSource,
 ): Promise<Array<{ email: string; firstName: string | null; lastName: string | null }>> {
   const { resolveMarketingSegmentContacts } = await import("./hubspot-list-segment-service");
   // Contact emails are nullable on the single contact table — only emailable
   // contacts can receive a send.
   const emailable = <T extends { email: string | null }>(rows: T[]) =>
     rows.filter((r): r is T & { email: string } => !!r.email);
-  const materialised = await resolveMarketingSegmentContacts(segmentId, tenantDomain, MAX_RECIPIENTS_PER_SEND);
-  if (materialised) return emailable(materialised);
+  if (source !== "legacy") {
+    const materialised = await resolveMarketingSegmentContacts(segmentId, tenantDomain, MAX_RECIPIENTS_PER_SEND);
+    if (materialised) return emailable(materialised);
+    if (source === "marketing") throw new Error("The saved campaign audience is no longer available.");
+  }
   const { resolveSegmentContacts } = await import("./marketing-contact-service");
   const { contacts } = await resolveSegmentContacts(segmentId, tenantDomain, MAX_RECIPIENTS_PER_SEND);
   return emailable(contacts);
@@ -783,6 +788,8 @@ export interface DispatchSendOptions {
    */
 
   segmentId?: string | null;
+  /** Internal namespace captured on the send row, never accepted from HTTP. */
+  segmentSource?: SendSegmentSource;
 
   testRecipient?: string | null;
 
@@ -853,13 +860,13 @@ export interface DispatchSendResult {
 }
 
 /** Shared values used when inserting a new email_sends row. */
-function baseSendValues(opts: DispatchSendOptions & { listId: string | null | undefined; queueAt: Date }) {
+function baseSendValues(opts: DispatchSendOptions & { listId: string | null | undefined; queueAt: Date }, audience: SendAudienceReference) {
   return {
     tenantDomain: opts.tenantDomain,
     marketId: opts.marketId,
     generatedEmailId: opts.email.id,
     listId: opts.listId ?? null,
-    segmentId: opts.segmentId ?? null,
+    ...audience,
     testRecipient: null as null,
     status: "queued" as const,
     scheduledAt: opts.queueAt,
@@ -926,6 +933,8 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
   const queueAt = scheduledAt && scheduledAt.getTime() > Date.now() + 1000
     ? scheduledAt
     : new Date(); // immediate: worker picks it up on next tick
+  const audience = await resolveSendAudienceReference(segmentId, tenantDomain, opts.segmentSource);
+  const segmentSource: SendSegmentSource | undefined = audience.marketingSegmentId ? "marketing" : audience.segmentId ? "legacy" : undefined;
 
   // ── A/B test dispatch ─────────────────────────────────────────────────────
   if (email.abTestEnabled) {
@@ -951,21 +960,21 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
 
       // A variant send
       const [sendA] = await db.insert(emailSends).values({
-        ...baseSendValues(optsWithQueue),
+        ...baseSendValues(optsWithQueue, audience),
         abVariantLabel: "A",
         isAbHoldback: false,
         abTestRunId,
       }).returning();
       // B variant send
       const [sendB] = await db.insert(emailSends).values({
-        ...baseSendValues(optsWithQueue),
+        ...baseSendValues(optsWithQueue, audience),
         abVariantLabel: "B",
         isAbHoldback: false,
         abTestRunId,
       }).returning();
       // Holdback — status "ab_holdback" prevents the worker from picking it up
       const [sendHoldback] = await db.insert(emailSends).values({
-        ...baseSendValues(optsWithQueue),
+        ...baseSendValues(optsWithQueue, audience),
         status: "ab_holdback" as any,
         scheduledAt: null,
         abVariantLabel: null,
@@ -995,7 +1004,7 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
           // refreshed from HubSpot inside the resolver) must be snapshotted at
           // dispatch too, or the A/B delivery branch finds no pre-assigned
           // cohorts and sends to zero recipients.
-          const contacts = await resolveSendSegmentContacts(segmentId, tenantDomain);
+          const contacts = await resolveSendSegmentContacts(segmentId, tenantDomain, segmentSource);
           deliverable = contacts.map(c => ({
             email: c.email.trim().toLowerCase(),
             name: [c.firstName, c.lastName].filter(Boolean).join(" ") || null,
@@ -1097,7 +1106,7 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
     marketId,
     generatedEmailId: email.id,
     listId: listId ?? null,
-    segmentId: segmentId ?? null,
+    ...audience,
     testRecipient: null,
     status: "queued",
     scheduledAt: queueAt,
@@ -1203,7 +1212,7 @@ export async function resolveDeliveryRecipients(
         recipients.push({ email: r.email.trim().toLowerCase(), name: r.name ?? null });
       }
     } else if (opts.segmentId) {
-      const contacts = await resolveSendSegmentContacts(opts.segmentId, tenantDomain);
+      const contacts = await resolveSendSegmentContacts(opts.segmentId, tenantDomain, opts.segmentSource);
       for (const c of contacts) {
         const name = [c.firstName, c.lastName].filter(Boolean).join(" ") || null;
         recipients.push({ email: c.email.trim().toLowerCase(), name });
@@ -1482,7 +1491,8 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       marketId,
       generatedEmailId: email.id,
       listId: testRecipient ? null : (listId ?? null),
-      segmentId: testRecipient ? null : (opts.segmentId ?? null),
+      ...(testRecipient ? { segmentId: null, marketingSegmentId: null }
+        : await resolveSendAudienceReference(opts.segmentId, tenantDomain, opts.segmentSource)),
       testRecipient: testRecipient ?? null,
       status: "sending",
       trackOpens,
@@ -1926,7 +1936,8 @@ export async function tickEmailSendWorker(opts: { baseUrl: string }): Promise<{ 
           email: row.email,
           listId: row.send.listId ?? null,
           // Preserve segment targeting captured at schedule time.
-          segmentId: (row.send as any).segmentId ?? null,
+          segmentId: row.send.marketingSegmentId ?? row.send.segmentId ?? null,
+          segmentSource: row.send.marketingSegmentId ? "marketing" : "legacy",
           testRecipient: null,
           createdBy: row.send.createdBy,
           baseUrl: opts.baseUrl,

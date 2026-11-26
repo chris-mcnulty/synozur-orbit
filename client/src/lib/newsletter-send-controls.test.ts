@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
+import { isCurrentDeliveryConfirmation } from "../pages/app/marketing/email-newsletters-core";
 
 // Execute the actual button expressions without mounting the entire newsletter
 // workspace and its unrelated network queries.
@@ -43,8 +44,15 @@ function setup(status = "approved") {
     pickedRecipientIds: ["contact-1", "contact-2"],
     selectedContactIdsSchema, testRecipientsSchema,
     getTabContextSnapshot: () => "tenant-context",
+    captureActionContext: () => "tenant-context",
+    isActionContextCurrent: (context: string) => context === "tenant-context",
+    getBulkSendFingerprint: () => "selection-fingerprint",
+    isCurrentDeliveryConfirmation,
+    bulkSendApprovedRef: { current: {
+      emailId: "email-1", context: "tenant-context", mode: "contacts", fingerprint: "selection-fingerprint",
+    } as null | { emailId: string; context: string; mode: string; fingerprint: string } },
+    setBulkSendConfirmation: vi.fn(),
     toast: vi.fn(),
-    window: { confirm: vi.fn(() => true) },
     sendScheduleAt: "",
     fetchJsonForContext: vi.fn(async (url: string) => url === "/api/marketing-segments" ? { id: "audience-1" } : { added: 2 }),
     queryClient: { invalidateQueries: vi.fn() },
@@ -66,6 +74,26 @@ function setup(status = "approved") {
 }
 
 describe("newsletter campaign send controls", () => {
+  it("requires the shared confirmation before any audience preparation or delivery", async () => {
+    const context = setup();
+    context.bulkSendApprovedRef.current = null;
+    await evaluate("onClick", context)();
+    expect(context.setBulkSendConfirmation).toHaveBeenCalledWith({
+      emailId: "email-1", context: "tenant-context", mode: "contacts", fingerprint: "selection-fingerprint",
+    });
+    expect(context.fetchJsonForContext).not.toHaveBeenCalled();
+    expect(context.sendEmailMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation again if the selected audience changed", async () => {
+    const context = setup();
+    context.bulkSendApprovedRef.current!.fingerprint = "previous-audience";
+    await evaluate("onClick", context)();
+    expect(context.setBulkSendConfirmation).toHaveBeenCalledOnce();
+    expect(context.fetchJsonForContext).not.toHaveBeenCalled();
+    expect(context.sendEmailMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
   it("parses the entire newsletter page without syntax errors", () => {
     const result = ts.transpileModule(source, {
       fileName: "email-newsletters.tsx",

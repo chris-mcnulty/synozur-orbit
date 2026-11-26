@@ -93,6 +93,7 @@
 - [External-list send audiences](hubspot-list-segments.md) — mirrored lists are inbound-only; A/B cohorts immutable but eligibility rechecked at delivery; never accept truncated external audiences.
 - [Audience segment requirements](audience-segment-product-contract.md) — dynamic rule-based segments must convert to static snapshots with removable members, without deleting contacts.
 - [Newsletter workspace boundaries](newsletter-workspace-boundaries.md) — approval is independent of sending; creation and long-term management need separate views using Orbit dialogs.
+- [Newsletter audience history](newsletter-audience-history.md) — retain historical audience namespaces; a foreign-key mismatch never authorizes reinterpreting old send targets.
 - [Unified Executive Summary (Briefing Room)](unified-exec-summary.md) — new cross-area briefing uses unified_exec_summaries (legacy executive_summaries is a different research feature); atomic claim + deepClip rules.
 - [Marketing task approval gate + dedup](marketing-task-approval-gate.md) — AI task suggestions never sync to Planner until accepted; dismissed tasks are dedup history, never delete them.
 - [support_tickets tenant scope + runner rules](support-tickets-drift.md) — tenant_domain text, no tenants(id) FK; never edit applied migrations; backfill stamps alter-only files unless marked always-apply; DROP DEFAULT keeps sequence ownership.
