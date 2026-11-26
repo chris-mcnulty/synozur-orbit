@@ -12,6 +12,7 @@ vi.mock("@sendgrid/mail", () => ({ default: { setApiKey: vi.fn(), send: vi.fn() 
 vi.mock("../hubspot-list-segment-service", () => ({ resolveMarketingSegmentContacts: vi.fn().mockResolvedValue([]) }));
 import { dispatchEmailSend } from "../email-campaign-sender";
 import { resolveSendAudienceReference } from "../email-send-audience";
+import { resolveEmailSenderIdentity } from "../email-sender-identity";
 import sgMail from "@sendgrid/mail";
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -64,6 +65,25 @@ describe.skipIf(!process.env.DATABASE_URL)("newsletter send references against t
     const result = await queue(legacyId);
     expect(result.send.segmentId).toBe(legacyId);
     expect(result.send.marketingSegmentId).toBeNull();
+  });
+  it("persists the workspace default and retains its identity after a default change", async () => {
+    const initial = randomUUID(), replacement = randomUUID();
+    await client.query(`INSERT INTO email_sender_identities(id,tenant_domain,name,email,is_default) VALUES
+      ($1,$3,'Initial','initial@example.test',true),($2,$3,'Replacement','replacement@example.test',false)`,
+    [initial, replacement, tenant]);
+    const result = await queue(staticId);
+    expect(result.send.senderIdentityId).toBe(initial);
+    await client.query("UPDATE email_sender_identities SET is_default=(id=$1) WHERE tenant_domain=$2", [replacement, tenant]);
+    const [persisted] = await state.db.select().from(emailSends).where(eq(emailSends.id, result.send.id));
+    expect((await resolveEmailSenderIdentity(tenant, persisted.senderIdentityId))?.email).toBe("initial@example.test");
+    expect((await resolveEmailSenderIdentity(tenant))?.id).toBe(replacement);
+  });
+  it("does not resolve a default or explicit identity from another workspace", async () => {
+    const foreignSender = randomUUID();
+    await client.query("INSERT INTO email_sender_identities(id,tenant_domain,name,email,is_default) VALUES($1,'foreign.example.test','Foreign','foreign@example.test',true)",
+      [foreignSender]);
+    expect(await resolveEmailSenderIdentity(tenant)).toBeUndefined();
+    await expect(resolveEmailSenderIdentity(tenant, foreignSender)).rejects.toMatchObject({ status: 422 });
   });
   it("rejects a foreign-tenant segment before persisting a send", async () => {
     await expect(queue(foreignId)).rejects.toMatchObject({ status: 404 });

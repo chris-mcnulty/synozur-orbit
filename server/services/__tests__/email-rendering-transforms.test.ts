@@ -437,6 +437,12 @@ describe("injectFooter", () => {
     assert.ok(out.includes(PREFS), `Preferences URL must appear; got: ${out}`);
   });
 
+  it("keeps consent links direct instead of SendGrid tracking redirects", () => {
+    const out = injectFooter("<p>Body</p>", UNSUB, PREFS, null);
+    assert.ok(out.includes(`<a clicktracking=off href="${UNSUB}"`));
+    assert.ok(out.includes(`<a clicktracking=off href="${PREFS}"`));
+  });
+
   it("injects footer before </body> when present", () => {
     const html = "<html><body><p>Hello</p></body></html>";
     const out = injectFooter(html, UNSUB, PREFS, "456 Oak Ave");

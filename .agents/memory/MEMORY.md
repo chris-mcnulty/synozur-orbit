@@ -37,6 +37,7 @@
 - [Repurpose → Content Briefs model](repurpose-content-briefs.md) — long-form repurpose (blog_post/newsletter/whitepaper/podcast_outline/video_script) creates a content_brief (status=drafted) when calendarId is passed; Content Library is curated live assets only.
 - [Content repurposer image outputs](repurpose-image-outputs.md) — social repurpose auto-renders 1 graphic/variant; carousel renders 1 image/slide via extractCarouselSlides; no new schema (reuse overrideImageUrl, leadImageUrl + markdown body); per-image regen must keep body markdown + leadImageUrl in sync.
 - [Email HTML rendering rules](email-html-rendering-rules.md) — never /r/-wrap img srcs; publish+absolutize images at send (tenant-owned, image-only); no dark-mode inherit CSS; AI body must not add About/footer.
+- [Recipient email trust](recipient-email-trust.md) — preference pages represent the sender’s brand; consent links must not depend on engagement-tracking redirects.
 - [Responsive email + sections](email-responsive-sections.md) — 16px font floor enforced (never regenerate copy); sections rendered server-side deterministic fluid-hybrid + MSO tables; insert before </body> with marker dedup.
 - [Copywriter voice enforcement](copywriter-voice-rules.md) — Synozur voice rules live in copywriter-service VOICE_NON_NEGOTIABLES; FORMAT_GUIDANCE must never re-add hashtags/soft CTA.
 - [Marketing AI feature inventory](marketing-ai-inventory.md) — distribution-planner & performance-analyst already exist as product features; grep service+route+page before declaring a marketing capability missing.

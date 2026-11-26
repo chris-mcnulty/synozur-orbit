@@ -1,4 +1,4 @@
-import {beforeEach,describe,it,expect,vi} from "vitest";
+import {afterEach,beforeEach,describe,it,expect,vi} from "vitest";
 import express from "express";
 import request from "supertest";
 const m=vi.hoisted(()=>({
@@ -53,7 +53,9 @@ vi.mock("../../db",async()=> {
     },
   }};
 });
-vi.mock("../../storage",()=>({storage:{}}));
+vi.mock("../../storage",()=>({storage:{getTenantByDomain:async()=>({
+  name:"Example Sender",primaryColor:"#174A2E",secondaryColor:"#717478",logoUrl:null,
+})}}));
 vi.mock("../../context",()=>({getRequestContext:vi.fn()}));
 vi.mock("../../services/hubspot-email-sync",()=>({isHubspotGoverned:async()=>m.governed}));
 vi.mock("../../services/contact-import-protection-service",()=>({
@@ -77,19 +79,55 @@ beforeEach(()=>{
   m.fail=false;m.outboxFail=false;m.selects=0;m.committed=[];m.staged=[];m.recipient.status="sent";
   m.governed=true;m.importHeld=false;m.contactSource="manual";m.stagedSource="manual";
 });
+afterEach(()=>vi.unstubAllEnvs());
+describe("public recipient pages",()=>{
+  it("loads sender branding and a useful empty state without exposing setup language",async()=>{
+    const response=await request(app()).get("/p/token");
+    expect(response.status).toBe(200);
+    expect(response.text).toContain("Example Sender");
+    expect(response.text).toContain("--brand-primary: #174a2e");
+    expect(response.text).not.toContain("No subscription categories");
+    expect(response.text).toContain('href="/u/token"');
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["referrer-policy"]).toBe("no-referrer");
+  });
+  it("brands unsubscribe confirmation without performing an opt-out on GET",async()=>{
+    const response=await request(app()).get("/u/token");
+    expect(response.status).toBe(200);
+    expect(response.text).toContain("Example Sender");
+    expect(response.text).toContain('action="/u/token"');
+    expect(m.committed).toEqual([]);
+  });
+  it.each(["get","post"] as const)("upgrades production HTTP %s without touching preferences",async method=>{
+    vi.stubEnv("NODE_ENV","production");
+    vi.stubEnv("PUBLIC_APP_URL","https://sender.example");
+    const server=request(app());
+    const response=await server[method]("/p/token").set("X-Forwarded-Proto","http");
+    expect(response.status).toBe(307);
+    expect(response.headers.location).toBe("https://sender.example/p/token");
+    expect(m.selects).toBe(0);
+    expect(m.committed).toEqual([]);
+  });
+  it("does not redirect an HTTPS request behind the production proxy",async()=>{
+    vi.stubEnv("NODE_ENV","production");
+    const response=await request(app()).get("/p/token").set("X-Forwarded-Proto","https");
+    expect(response.status).toBe(200);
+    expect(response.text).toContain("Example Sender");
+  });
+});
 describe("unsubscribe confirmation depends on atomic local persistence",()=>{
   it("commits contact suppression and outbox before showing success",async()=>{
     const response=await request(app()).post("/u/token");
     expect(response.status).toBe(200);
     expect(m.committed).toEqual(expect.arrayContaining(["suppression","contact_optout","outbox"]));
-    expect(response.text).toContain("You're unsubscribed");
+    expect(response.text).toMatch(/You(?:'|&#39;)re unsubscribed/);
     expect(m.contactSource).toBe("public_unsub");
   });
   it.each(["local","outbox"])("does not confirm after %s persistence fails",async failure=>{
     m.fail=failure==="local";m.outboxFail=failure==="outbox";
     const response=await request(app()).post("/u/token");
     expect(response.status).toBe(503);
-    expect(response.text).not.toContain("You're unsubscribed");
+    expect(response.text).not.toMatch(/You(?:'|&#39;)re unsubscribed/);
     expect(m.committed).toEqual([]);
   });
   it("repairs suppression even for a recipient previously stamped unsubscribed",async()=>{
