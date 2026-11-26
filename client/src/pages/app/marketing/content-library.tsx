@@ -42,6 +42,7 @@ import { WebsitePublishDialog } from "@/components/marketing/WebsitePublishDialo
 import WebsiteMcpImportDialog from "@/components/marketing/WebsiteMcpImportDialog";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import { CatalogBatchImportDialog } from "@/components/marketing/CatalogBatchImportDialog";
+import { RegenerateSelectedSummaries } from "@/components/marketing/RegenerateSelectedSummaries";
 import { selectionForContext, toggleSelectedId } from "@/components/marketing/catalog-selection";
 
 interface ContentAsset {
@@ -1882,6 +1883,7 @@ export default function ContentLibraryPage() {
           </div>
         </div>
         {selectedAssetIds.length > 0 && <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
+          <RegenerateSelectedSummaries assetIds={selectedAssetIds} selectionContext={selectionContextRef.current} />
           <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">{selectedAssetIds.length} selected across pages</p>
             <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => navigate(`/app/marketing/campaigns?assets=${encodeURIComponent(selectedAssetIds.join(","))}`)}><Megaphone className="h-4 w-4 mr-1.5" />Create campaign with selection</Button><Button size="sm" variant="ghost" onClick={() => setSelectedAssetIds([])}>Clear selection</Button></div></div>
           <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">

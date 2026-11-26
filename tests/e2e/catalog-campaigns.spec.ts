@@ -74,6 +74,25 @@ test("reviewed catalog → exact cross-page collection → saved rotation → dr
     await expect(page.getByText("Showing 26-27 of 27", { exact: true })).toBeVisible();
     await page.getByRole("checkbox", { name: /^Select Gas station / }).first().check();
     await expect(page.getByText("2 selected across pages", { exact: true })).toBeVisible();
+    // Exercise cross-page summary regeneration without running AI or replacing
+    // any fixture's saved summary. Cancellation must not issue a request.
+    const summaryRequests: string[][] = [];
+    await page.route("**/api/content-assets/generate-summaries", async route => {
+      summaryRequests.push(route.request().postDataJSON().assetIds);
+      await route.fulfill({ json: { queued: 2 } });
+    });
+    await page.getByTestId("button-regenerate-selected-summaries").click();
+    await expect(page.getByRole("alertdialog")).toContainText("2 selected assets");
+    await page.screenshot({ path: "test-results/selected-summary-confirmation.png" });
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(summaryRequests).toEqual([]);
+    await page.getByTestId("button-regenerate-selected-summaries").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Regenerate summaries", exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+    expect(summaryRequests).toHaveLength(1);
+    expect(new Set(summaryRequests[0]).size).toBe(2);
+    const importedAsset = (await pool.query("SELECT id FROM content_assets WHERE tenant_domain=$1 AND title='Gas station reviewed'", [domain])).rows[0];
+    expect(summaryRequests[0]).toContain(importedAsset.id);
     await page.getByRole("button", { name: "Create campaign with selection" }).click();
     await page.getByTestId("input-campaign-name").fill("Gas stations selected collection");
     await page.getByTestId("button-next-to-assets").click();
