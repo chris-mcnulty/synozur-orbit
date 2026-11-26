@@ -19,7 +19,13 @@ The user reports that Wix can assign “never subscribed” when new contacts ar
 
 **Why:** Source administrative status may be incorrect. Preserve genuine unsubscribes, but distinguish a documented source-data correction from a new recipient opt-in.
 
-**How to apply:** Do not assume all “never subscribed” records have consent or treat them as explicit opt-outs. Corrections require documented existing permission for the original address and an explicit admin confirmation. Permission evidence may predate the import and be older than 30 days: this reviews an existing permission record, not a fresh recipient opt-in. Preserve original source evidence and every independent delivery protection.
+**How to apply:** Do not assume all “never subscribed” records have consent or treat them as explicit opt-outs. Preserve original source evidence and every independent delivery protection. Historical document-based corrections remain valid, but they are not the required everyday correction flow described below.
+
+An administrator's explicit confirmation of existing permission is sufficient to correct a Wix “never subscribed” data-entry error for the original address. The normal correction has one confirmation checkbox, an optional note, and one clear action; do not require a document reference or exact historical permission date.
+
+**Why:** On 2026-11-26 the user explicitly approved accepting administrator confirmation instead of documentary evidence and an exact timestamp, after rejecting the old form as overly complex and unable to submit.
+
+**How to apply:** Audit who attested and when using server identity/time; label this as an administrator attestation, never fabricated historical consent evidence. This only releases the selected imported permission flag, not real unsubscribes, complaints, bounces, recovery protection or category/provider permission. Show remaining restrictions in plain language, keep detailed history secondary, and never send automatically.
 
 Import regression tests must exercise the same request-body limits as production, not install a more permissive parser only in the test harness.
 
