@@ -3594,6 +3594,7 @@ export const generatedEmails = pgTable("generated_emails", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => ({
   tenantCampaignIdx: index("generated_emails_tenant_campaign_idx").on(table.tenantDomain, table.campaignId, table.marketId),
+  managementIdx: index("generated_emails_management_idx").on(table.tenantDomain, table.marketId, table.createdAt, table.id),
 }));
 
 export const generatedEmailsRelations = relations(generatedEmails, ({ one }) => ({
@@ -4725,9 +4726,10 @@ export const emailSends = pgTable("email_sends", {
   marketId: varchar("market_id").references(() => markets.id, { onDelete: "set null" }),
   generatedEmailId: varchar("generated_email_id").notNull().references(() => generatedEmails.id, { onDelete: "cascade" }),
   listId: varchar("list_id").references(() => emailRecipientLists.id, { onDelete: "set null" }),
-  // When set, recipients are resolved from a marketing segment (marketing_segments)
-  // instead of a static list. Task #588's marketing_contact_segments use a separate FK path.
-  segmentId: varchar("segment_id").references((): AnyPgColumn => marketingSegments.id, { onDelete: "set null" }),
+  // Keep the deployed legacy reference intact; IDs in the two audience tables
+  // are not interchangeable. New materialised/static audiences use their own FK.
+  segmentId: varchar("segment_id").references((): AnyPgColumn => marketingContactSegments.id, { onDelete: "set null" }),
+  marketingSegmentId: varchar("marketing_segment_id").references((): AnyPgColumn => marketingSegments.id, { onDelete: "set null" }),
   testRecipient: text("test_recipient"), // when set, this was a "send to me" test send
   status: text("status").notNull().default("pending"), // pending | queued | sending | sent | failed | partial
   scheduledAt: timestamp("scheduled_at"), // when set, dispatch is deferred to the email-send worker

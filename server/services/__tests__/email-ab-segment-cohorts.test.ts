@@ -173,8 +173,9 @@ describe("selected test copies honor local protections", () => {
 
 describe("dispatchEmailSend — A/B test with a segment audience", () => {
   it("snapshots A/B/holdback cohorts from the segment resolver, honoring suppressions and opt-outs", async () => {
-    // select queue: 1) tenant mailing address, 2) B variant, 3) suppressions, 4) opted-out contacts
+    // Tenant address, audience namespace, B variant, suppressions, opt-outs.
     state.selectQ.push([{ mailingAddress: "1 Main St" }]);
+    state.selectQ.push([{ id: "seg-1" }]);
     state.selectQ.push([{ id: "var-b", variantLabel: "B" }]);
     state.selectQ.push([{ email: "suppressed@example.com" }]);
     state.selectQ.push([{ email: "optout@example.com" }]);
@@ -200,7 +201,7 @@ describe("dispatchEmailSend — A/B test with a segment audience", () => {
     // the queued-send worker can reconstruct delivery options after a restart.
     expect(state.insertedSends).toHaveLength(3);
     expect(state.insertedSends.map(s => s.abVariantLabel)).toEqual(["A", "B", null]);
-    expect(state.insertedSends.every(s => s.segmentId === "seg-1")).toBe(true);
+    expect(state.insertedSends.every(s => s.marketingSegmentId === "seg-1" && s.segmentId === null)).toBe(true);
 
     // Cohorts cover every deliverable member exactly once; suppressed and
     // opted-out contacts never appear.
@@ -217,6 +218,7 @@ describe("dispatchEmailSend — A/B test with a segment audience", () => {
 
   it("falls back to the legacy rules-segment resolver when the segment isn't materialized", async () => {
     state.selectQ.push([{ mailingAddress: "1 Main St" }]);
+    state.selectQ.push([], [{ id: "seg-1" }]); // No modern audience; legacy namespace.
     state.selectQ.push([{ id: "var-b", variantLabel: "B" }]);
     state.selectQ.push([]); // suppressions
     state.selectQ.push([]); // opt-outs
@@ -370,7 +372,7 @@ describe("resolveDeliveryRecipients — delivery-time recipient assembly", () =>
     const sendRow = (id: string, segId: string | null) => ({
       send: {
         id, tenantDomain: "acme.example.com", marketId: null, listId: null,
-        segmentId: segId, createdBy: "u", trackOpens: true, trackClicks: true,
+        segmentId: null, marketingSegmentId: segId, createdBy: "u", trackOpens: true, trackClicks: true,
         excludeActiveProspects: false, senderIdentityId: null,
         subscriptionTypeIds: [], abVariantLabel: null, isAbHoldback: false,
       },

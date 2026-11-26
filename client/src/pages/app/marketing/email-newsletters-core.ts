@@ -1,0 +1,64 @@
+export interface SavedNewsletterFilters {
+  page: number;
+  pageSize?: number;
+  q?: string;
+  status: string;
+  label: string;
+  campaignId: string;
+  from?: string;
+  to?: string;
+}
+
+export function buildSavedNewsletterSearchParams(filters: SavedNewsletterFilters): string {
+  const params = new URLSearchParams({
+    page: String(filters.page),
+    pageSize: String(filters.pageSize ?? 25),
+    status: filters.status,
+    label: filters.label,
+    campaignId: filters.campaignId,
+  });
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  return params.toString();
+}
+
+export interface DeliveryConfirmation {
+  emailId: string;
+  context: string;
+  mode: string;
+  fingerprint: string;
+}
+
+export function isCurrentDeliveryConfirmation(
+  confirmation: DeliveryConfirmation | null | undefined,
+  current: DeliveryConfirmation,
+): boolean {
+  return !!confirmation &&
+    confirmation.emailId === current.emailId &&
+    confirmation.context === current.context &&
+    confirmation.mode === current.mode &&
+    confirmation.fingerprint === current.fingerprint;
+}
+
+export async function fetchSavedNewsletterDetailForContext<T = unknown>(
+  emailId: string,
+  expectedContext: string,
+  getCurrentContext: () => string,
+  request: typeof fetch = fetch,
+): Promise<T> {
+  if (getCurrentContext() !== expectedContext) {
+    throw new Error("Workspace context changed. This action was cancelled.");
+  }
+  const response = await request(`/api/email/saved/${encodeURIComponent(emailId)}`, {
+    credentials: "include",
+  });
+  const result = await response.json().catch(() => ({}));
+  if (getCurrentContext() !== expectedContext) {
+    throw new Error("Workspace context changed. This action was cancelled.");
+  }
+  if (!response.ok) {
+    throw new Error((result as { error?: string }).error || "Could not load newsletter details.");
+  }
+  return result as T;
+}

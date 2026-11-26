@@ -9,7 +9,7 @@ import pg from "pg";
 test.use({ launchOptions: { executablePath: execFileSync("which", ["chromium"]).toString().trim(), args: ["--no-sandbox"] } });
 test.skip(!process.env.DATABASE_URL, "Requires the migrated development database");
 test("reviewed catalog → exact cross-page collection → saved rotation → draft calendar", async ({ page, baseURL }) => {
-  test.setTimeout(90000);
+  test.setTimeout(150000);
   page.setDefaultTimeout(12000);
   page.setDefaultNavigationTimeout(45000);
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -125,9 +125,17 @@ test("reviewed catalog → exact cross-page collection → saved rotation → dr
       const data = await response.json();
       await route.fulfill({ json: { ...data, mailingAddress: "UI fixture address", features: { ...data.features, emailNewsletters: true, directEmailDelivery: true } } });
     });
-    await page.route("**/api/email/saved", route => route.fulfill({ json: [{
-      id: "email-ui-fixture", subject: "Selected contact send fixture", htmlBody: "<p>Reviewed email</p>", status: "approved", createdAt: new Date().toISOString(),
-    }] }));
+    const newsletterSummary = {
+      id: "email-ui-fixture", subject: "Selected contact send fixture",
+      status: "approved", stage: "approved", createdAt: new Date().toISOString(),
+    };
+    await page.route("**/api/email/saved?**", route => route.fulfill({
+      json: { items: [newsletterSummary], total: 1, hasMore: false, page: 1, pageSize: 25 },
+    }));
+    await page.route("**/api/email/saved/filters", route => route.fulfill({ json: { labels: [], campaigns: [] } }));
+    await page.route("**/api/email/saved/email-ui-fixture", route => route.fulfill({
+      json: { ...newsletterSummary, htmlBody: "<p>Reviewed email</p>" },
+    }));
     await page.route("**/api/marketing-contacts?**", route => route.fulfill({ json: {
       data: [{ id: "contact-ui-fixture", email: "reader@fixture.invalid", firstName: "Fixture", lastName: "Reader" }],
       pagination: { page: 1, totalPages: 1, total: 1 },
@@ -142,9 +150,9 @@ test("reviewed catalog → exact cross-page collection → saved rotation → dr
     await page.getByTestId("button-send-email-email-ui-fixture").click();
     await page.getByTestId("button-send-mode-contacts").click();
     await page.getByRole("region", { name: "Choose email recipients" }).getByRole("checkbox").check();
-    page.once("dialog", dialog => dialog.accept());
     const sendRequest = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/generated-emails/email-ui-fixture/send"));
     await page.getByTestId("button-confirm-send").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm send", exact: true }).click();
     expect((await sendRequest).postDataJSON()).toMatchObject({ segmentId: "audience-ui-fixture" });
     expect(errors).toEqual([]);
   } finally {

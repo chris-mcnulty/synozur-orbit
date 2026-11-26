@@ -49,6 +49,13 @@ import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFla
 import { useSearch, useLocation } from "wouter";
 import ContactRecipientPicker, { type MarketingContact } from "@/components/marketing/ContactRecipientPicker";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
+import {
+  buildSavedNewsletterSearchParams,
+  fetchSavedNewsletterDetailForContext,
+  isCurrentDeliveryConfirmation,
+  type DeliveryConfirmation,
+} from "./email-newsletters-core";
+import { NewsletterApprovalDialog, BulkDeliveryConfirmationDialog } from "@/components/marketing/newsletter-action-dialogs";
 
 // ── HubSpot stats mini-panel ──────────────────────────────────────────────
 interface HubspotStats {
@@ -129,22 +136,33 @@ interface Category {
   name: string;
 }
 
-interface SavedEmail {
+interface SavedEmailSummary {
   id: string;
   subject: string;
-  htmlBody: string;
-  textBody?: string;
   platform?: string;
   tone?: string;
   label?: string;
   status: string;
-  subjectLineSuggestions?: string[];
-  coachingTips?: string[];
   sourceAssetIds?: string[] | null;
   scheduledAt?: string | null;
   sentAt?: string | null;
   hubspotEmailId?: string | null;
   hubspotEmailUrl?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  abTestEnabled?: boolean;
+  abWinnerVariantLabel?: string | null;
+  abWinnerDeclaredAt?: string | null;
+  fontFamily?: string | null;
+  campaignId?: string | null;
+  stage?: string;
+}
+
+interface SavedEmail extends SavedEmailSummary {
+  htmlBody: string;
+  textBody?: string;
+  subjectLineSuggestions?: string[];
+  coachingTips?: string[];
   sections?: {
     caseStudyAssetId?: string | null;
     eventIds?: string[];
@@ -163,16 +181,18 @@ interface SavedEmail {
     } | null;
   } | null;
   sectionsHtml?: string | null;
-  createdAt: string;
-  updatedAt?: string | null;
   // A/B test config
-  abTestEnabled?: boolean;
   abTestSplit?: number;
   abWinnerMetric?: string;
   abEvaluationHours?: number;
-  abWinnerVariantLabel?: string | null;
-  abWinnerDeclaredAt?: string | null;
-  fontFamily?: string | null;
+}
+
+interface SavedEmailPage {
+  items: SavedEmailSummary[];
+  total: number;
+  hasMore: boolean;
+  page: number;
+  pageSize: number;
 }
 
 interface AbTestResults {
@@ -200,11 +220,9 @@ interface PreviewEmail {
  * appended. Copy/Wix export must use this instead of the raw htmlBody, which
  * never contains sections. Returns null when the fetch fails.
  */
-async function fetchSavedEmailExport(id: string): Promise<{ html: string; fragment: string; hubspotFragment: string } | null> {
+async function fetchSavedEmailExport(id: string, expectedContext = getTabContextSnapshot()): Promise<{ html: string; fragment: string; hubspotFragment: string } | null> {
   try {
-    const r = await fetch(`/api/email/saved/${id}/export-html`, { credentials: "include" });
-    if (!r.ok) return null;
-    return await r.json();
+    return await fetchJsonForContext(`/api/email/saved/${id}/export-html`, { credentials: "include" }, expectedContext);
   } catch {
     return null;
   }
@@ -219,15 +237,17 @@ async function fetchJsonForContext(url: string, init: RequestInit, expectedConte
   return result;
 }
 
-async function preparePreviewHtml(htmlBody: string): Promise<string> {
-  const response = await fetch("/api/email/prepare-html-images", {
+async function fetchSavedEmailDetail(id: string, expectedContext = getTabContextSnapshot()): Promise<SavedEmail> {
+  return fetchSavedNewsletterDetailForContext<SavedEmail>(id, expectedContext, getTabContextSnapshot);
+}
+
+async function preparePreviewHtml(htmlBody: string, expectedContext = getTabContextSnapshot()): Promise<string> {
+  const exported = await fetchJsonForContext("/api/email/prepare-html-images", {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ htmlBody }),
-  });
-  const exported = await response.json();
-  if (!response.ok) throw new Error(exported.error || "Could not prepare images.");
+  }, expectedContext);
   return exported.fragment;
 }
 
@@ -238,7 +258,7 @@ async function preparePreviewHtml(htmlBody: string): Promise<string> {
  */
 function EmailPreviewFrame({ emailId, fallbackHtml }: { emailId: string; fallbackHtml: string }) {
   const { data } = useQuery<{ html: string } | null>({
-    queryKey: ["/api/email/saved", getTabMarketId(), emailId, "export-html"],
+    queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), emailId, "export-html"],
     queryFn: () => fetchSavedEmailExport(emailId),
   });
   const doc = data?.html || `<!doctype html><html><body style="margin:0;background:#ffffff;">${DOMPurify.sanitize(fallbackHtml)}</body></html>`;
@@ -343,7 +363,7 @@ function ProspectCheckBanner({ listId }: { listId: string }) {
   return (
     <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-1" data-testid="banner-prospect-warning">
       <div className="font-medium flex items-center gap-1.5">
-        <span>⚠</span>
+        <span>Notice:</span>
         <span>{data.count} recipient{data.count !== 1 ? "s are" : " is"} in an active sales cadence</span>
       </div>
       <p className="text-amber-700">These contacts are in mid-sequence. Use the checkbox below to exclude them from this send and avoid disrupting the sales conversation.</p>
@@ -394,7 +414,7 @@ function AbTestResultsPanel({ emailId, winnerLabel }: { emailId: string; winnerL
       <div key={label} className="space-y-0.5">
         <div className="flex items-center justify-between text-[10px]">
           <span className={`font-medium ${isWinner ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}`}>
-            Variant {label}{isWinner ? " 🏆" : ""}
+            Variant {label}{isWinner ? " · Winner" : ""}
           </span>
           <span className="text-muted-foreground">{fmtPct(rate)} {metric} · {v.recipientCount.toLocaleString()} rcpt</span>
         </div>
@@ -484,6 +504,7 @@ export default function EmailNewslettersPage() {
   const recommendationContext = params.get("recommendation");
   // Capture the ?emailId= deep-link param once at mount (stable across renders).
   const focusEmailId = params.get("emailId");
+  const initialTabContextRef = useRef(getTabContextSnapshot());
   // Prevent re-opening the viewer if savedEmails refreshes after the user closes it.
   const deepLinkHonoredRef = useRef(false);
 
@@ -538,8 +559,8 @@ export default function EmailNewslettersPage() {
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [uploadedImages, setUploadedImages] = useState<{ url: string; name: string }[]>([]);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [viewingEmail, setViewingEmail] = useState<SavedEmail | null>(null);
-  const [labelDialogEmail, setLabelDialogEmail] = useState<SavedEmail | null>(null);
+  const [viewingEmail, setViewingEmail] = useState<SavedEmailSummary | null>(null);
+  const [labelDialogEmail, setLabelDialogEmail] = useState<SavedEmailSummary | null>(null);
   const [labelInput, setLabelInput] = useState("");
   const [sendDialogEmail, setSendDialogEmail] = useState<SavedEmail | null>(null);
   const [sendListId, setSendListId] = useState<string>("");
@@ -569,22 +590,69 @@ export default function EmailNewslettersPage() {
   const [sendExcludeActiveProspects, setSendExcludeActiveProspects] = useState<boolean>(false);
   const [sendSenderIdentityId, setSendSenderIdentityId] = useState<string>("");
   const [sendSubscriptionTypeIds, setSendSubscriptionTypeIds] = useState<string[]>([]);
-  const [rescheduleEmail, setRescheduleEmail] = useState<SavedEmail | null>(null);
+  const getBulkSendFingerprint = () => JSON.stringify([
+    sendMode, sendListId, sendSegmentId, sendHubspotListId, pickedRecipientIds,
+    sendScheduleAt, sendSenderIdentityId, sendSubscriptionTypeIds,
+    sendExcludeActiveProspects, sendTrackOpens, sendTrackClicks,
+  ]);
+  const [rescheduleEmail, setRescheduleEmail] = useState<SavedEmailSummary | null>(null);
   const [rescheduleDateTime, setRescheduleDateTime] = useState<string>("");
-  const [markSentDialogEmail, setMarkSentDialogEmail] = useState<SavedEmail | null>(null);
+  const [markSentDialogEmail, setMarkSentDialogEmail] = useState<SavedEmailSummary | null>(null);
   const [markSentDate, setMarkSentDate] = useState<string>("");
   const [markSentHubspotUrl, setMarkSentHubspotUrl] = useState<string>("");
-  const [sendTabContext, setSendTabContext] = useState(getTabContextSnapshot());
+  const [workspaceView, setWorkspaceView] = useState<"manage" | "create">(() =>
+    preselectedAssetId || briefingAction || recommendationContext ? "create" : "manage"
+  );
+  const returnScrollPositionRef = useRef(0);
+  const workspaceRootRef = useRef<HTMLDivElement>(null);
+  const getWorkspaceScrollContainer = () => {
+    let parent = workspaceRootRef.current?.parentElement;
+    while (parent) {
+      if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent;
+      parent = parent.parentElement;
+    }
+    return document.scrollingElement as HTMLElement | null;
+  };
+  const enterCreation = () => {
+    returnScrollPositionRef.current = getWorkspaceScrollContainer()?.scrollTop ?? 0;
+    setWorkspaceView("create");
+    requestAnimationFrame(() => getWorkspaceScrollContainer()?.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior }));
+  };
+  const returnToManagement = () => {
+    setPreviewEmail(null);
+    setWorkspaceView("manage");
+    requestAnimationFrame(() => getWorkspaceScrollContainer()?.scrollTo({ top: returnScrollPositionRef.current, behavior: "instant" as ScrollBehavior }));
+  };
+  const [searchQuery, setSearchQuery] = useState("");
+  const [campaignFilter, setCampaignFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [listPage, setListPage] = useState(1);
+  const [approveTarget, setApproveTarget] = useState<{ email: SavedEmailSummary; context: string } | null>(null);
+  const [bulkSendConfirmation, setBulkSendConfirmation] = useState<DeliveryConfirmation | null>(null);
+  const bulkSendApprovedRef = useRef<DeliveryConfirmation | null>(null);
+  const actionContextRef = useRef(getTabContextSnapshot());
+  const isActionContextCurrent = (context: string) =>
+    actionContextRef.current === context && getTabContextSnapshot() === context;
+  const captureActionContext = () => {
+    const context = getTabContextSnapshot();
+    actionContextRef.current = context;
+    return context;
+  };
 
   useEffect(() => subscribeTabContext(() => {
     const next = getTabContextSnapshot();
-    if (next === sendTabContext) return;
-    setSendTabContext(next);
+    if (next === actionContextRef.current) return;
+    actionContextRef.current = next;
     setSendDialogEmail(null);
     setSendListId("");
     setSendSegmentId("");
     setSendHubspotListId("");
     setSendTestRecipient("");
+    setSendMode("test");
+    setSendTrackOpens(true);
+    setSendTrackClicks(true);
+    setSendExcludeActiveProspects(false);
     setSendResultRows([]);
     preparingSendGenerationRef.current += 1;
     preparingSendRef.current = false;
@@ -595,7 +663,55 @@ export default function EmailNewslettersPage() {
     setSendScheduleAt("");
     setSendSenderIdentityId("");
     setSendSubscriptionTypeIds([]);
-  }), [sendTabContext]);
+    setRescheduleDateTime("");
+    setMarkSentDate("");
+    setMarkSentHubspotUrl("");
+    setLabelInput("");
+    setWorkspaceView("manage");
+    returnScrollPositionRef.current = 0;
+    setPreviewEmail(null);
+    setGeneratingEmail(false);
+    setEmailPlatform("outlook");
+    setEmailTone("professional");
+    setEmailFontFamily("Arial");
+    setEmailCallToAction("");
+    setEmailRecipientContext("");
+    setWrapEmailLinks(false);
+    setSelectedAssetIds([]);
+    setSelectedPersonaIds([]);
+    setEmailInstructions("");
+    setAssetSearchQuery("");
+    setAssetCategoryFilter("all");
+    setAssetProductFilter("all");
+    setAssetDateSort("newest");
+    setEditSubject("");
+    setEditBody("");
+    setEditFontFamily("Arial");
+    setEditSourceAssetIds([]);
+    setEditAssetSearch("");
+    setEditMode("visual");
+    setBVariantSubject("");
+    setBVariantBody("");
+    setAbEnabled(false);
+    setAbSplit(20);
+    setAbMetric("open_rate");
+    setAbEvalHours(24);
+    setAbSaving(false);
+    setUploadedImages([]);
+    setIsUploadingImage(false);
+    setCoachingTipsOpen(false);
+    setEditingEmail(null);
+    setViewingEmail(null);
+    setLabelDialogEmail(null);
+    setSendDialogEmail(null);
+    setRescheduleEmail(null);
+    setMarkSentDialogEmail(null);
+    setApproveTarget(null);
+    setBulkSendConfirmation(null);
+    bulkSendApprovedRef.current = null;
+    setDeleteConfirmId(null);
+    setListPage(1);
+  }), []);
 
   const { data: tenantInfo } = useQuery<{ features?: Record<string, boolean>; mailingAddress?: string | null }>({
     queryKey: ["/api/tenant/info"],
@@ -616,7 +732,7 @@ export default function EmailNewslettersPage() {
     brandBodyFontLabel: string | null;
     brandBodyFontIsCustom: boolean;
   }>({
-    queryKey: ["/api/email/font-options"],
+    queryKey: ["/api/email/font-options", getTabTenantId()],
     queryFn: async () => {
       const r = await fetch("/api/email/font-options", { credentials: "include" });
       return r.ok ? r.json() : { fonts: [], brandBodyFont: null, brandBodyFontLabel: null, brandBodyFontIsCustom: false };
@@ -730,35 +846,37 @@ export default function EmailNewslettersPage() {
   });
 
   const importHubspotListMutation = useMutation({
-    mutationFn: async (listId: string) => {
-      const r = await fetch(`/api/marketing/hubspot-lists/${encodeURIComponent(listId)}/import`, {
+    mutationFn: async ({ listId, context }: { listId: string; context: string }) => {
+      return fetchJsonForContext(`/api/marketing/hubspot-lists/${encodeURIComponent(listId)}/import`, {
         method: "POST",
         credentials: "include",
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Import failed");
-      return r.json() as Promise<{ segment: { id: string } }>;
+      }, context) as Promise<{ segment: { id: string } }>;
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/marketing/hubspot-lists"] });
       queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments"] });
     },
-    onError: (err: Error) => toast({ title: "HubSpot import failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "HubSpot import failed", description: err.message, variant: "destructive" });
+    },
   });
 
   const resyncHubspotSegmentMutation = useMutation({
-    mutationFn: async (segmentId: string) => {
-      const r = await fetch(`/api/marketing-segments/${segmentId}/hubspot-sync`, {
+    mutationFn: async ({ segmentId, context }: { segmentId: string; context: string }) => {
+      return fetchJsonForContext(`/api/marketing-segments/${segmentId}/hubspot-sync`, {
         method: "POST",
         credentials: "include",
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Sync failed");
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/marketing/hubspot-lists"] });
       toast({ title: "Refresh started", description: "Membership is being re-synced from HubSpot." });
     },
-    onError: (err: Error) => toast({ title: "Refresh failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Refresh failed", description: err.message, variant: "destructive" });
+    },
   });
 
   const sendEmailMutation = useMutation({
@@ -782,7 +900,7 @@ export default function EmailNewslettersPage() {
       }, context);
     },
     onSuccess: (data, variables) => {
-      if (getTabContextSnapshot() !== variables.context) return;
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       queryClient.invalidateQueries({ queryKey: ["/api/email-sends"] });
       setSendListId("");
@@ -819,7 +937,7 @@ export default function EmailNewslettersPage() {
       });
     },
     onError: (err: Error, variables) => {
-      if (getTabContextSnapshot() === variables?.context) toast({ title: "Send failed", description: err.message, variant: "destructive" });
+      if (variables && isActionContextCurrent(variables.context)) toast({ title: "Send failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -830,14 +948,17 @@ export default function EmailNewslettersPage() {
         credentials: "include",
         body: JSON.stringify({ status: "approved" }),
       }, context),
-    onSuccess: (updated: SavedEmail, variables) => {
-      if (getTabContextSnapshot() !== variables.context) return;
-      queryClient.setQueryData<SavedEmail[]>(["/api/email/saved", getTabMarketId()], old => old?.map(email => email.id === updated.id ? { ...email, ...updated } : email));
+    onSuccess: (updated: SavedEmailSummary, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
+      queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setSendDialogEmail(current => current?.id === updated.id ? { ...current, ...updated, status: "approved" } : current);
+      setViewingEmail(current => current?.id === updated.id ? { ...current, ...updated, status: "approved" } : current);
+      setEditingEmail(current => current?.id === updated.id ? { ...current, ...updated, status: "approved" } : current);
+      setApproveTarget(null);
       toast({ title: "Email approved", description: "Campaign sending is now enabled." });
     },
     onError: (error: Error, variables) => {
-      if (getTabContextSnapshot() === variables?.context) toast({ title: "Approval failed", description: error.message, variant: "destructive" });
+      if (variables && isActionContextCurrent(variables.context)) toast({ title: "Approval failed", description: error.message, variant: "destructive" });
     },
   });
 
@@ -877,14 +998,40 @@ export default function EmailNewslettersPage() {
     enabled: isAllowed,
   });
 
-  const { data: savedEmails = [], isLoading: emailsLoading } = useQuery<SavedEmail[]>({
-    queryKey: ["/api/email/saved", getTabMarketId()],
+  const savedEmailParams = useMemo(() => {
+    return buildSavedNewsletterSearchParams({
+      page: listPage, pageSize: 25, q: searchQuery, status: statusFilter,
+      label: labelFilter, campaignId: campaignFilter, from: fromDate, to: toDate,
+    });
+  }, [listPage, statusFilter, labelFilter, campaignFilter, searchQuery, fromDate, toDate]);
+  const { data: savedPage, isLoading: emailsLoading, isError: emailsError, error: emailsErrorValue, refetch: refetchSavedEmails } = useQuery<SavedEmailPage>({
+    queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), savedEmailParams],
     queryFn: async () => {
-      const r = await fetch("/api/email/saved", { credentials: "include" });
-      return r.ok ? r.json() : [];
+      const r = await fetch(`/api/email/saved?${savedEmailParams}`, { credentials: "include" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Could not load saved newsletters.");
+      return r.json();
     },
     enabled: isAllowed,
   });
+  const savedEmails = savedPage?.items ?? [];
+  const { data: savedEmailFilters, isError: savedFiltersError, refetch: refetchSavedFilters } = useQuery<{ labels: string[]; campaigns: Array<{ id: string; name: string }> }>({
+    queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), "filters"],
+    queryFn: async () => {
+      const r = await fetch("/api/email/saved/filters", { credentials: "include" });
+      if (!r.ok) throw new Error("Could not load newsletter filters.");
+      return r.json();
+    },
+    enabled: isAllowed,
+  });
+  const { data: viewingEmailDetail, isLoading: viewingDetailLoading, isError: viewingDetailError, refetch: retryViewingDetail } = useQuery<SavedEmail>({
+    queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), "detail", viewingEmail?.id],
+    queryFn: () => fetchSavedEmailDetail(viewingEmail!.id),
+    enabled: !!viewingEmail?.id,
+  });
+  useEffect(() => {
+    if (!viewingEmail || !viewingEmailDetail || viewingEmail.id !== viewingEmailDetail.id) return;
+    setViewingEmail(current => current?.id === viewingEmailDetail.id ? { ...current, ...viewingEmailDetail } : current);
+  }, [viewingEmail?.id, viewingEmailDetail]);
 
   const { data: availablePersonas = [] } = useQuery<{ id: string; name: string; role: string | null; isIcp: boolean }[]>({
     queryKey: ["/api/personas", getTabMarketId()],
@@ -896,7 +1043,7 @@ export default function EmailNewslettersPage() {
   });
 
   useEffect(() => {
-    if (preselectedAssetId && contentAssets.length > 0) {
+    if (preselectedAssetId && contentAssets.length > 0 && getTabContextSnapshot() === initialTabContextRef.current) {
       const exists = contentAssets.some(a => a.id === preselectedAssetId);
       if (exists && !selectedAssetIds.includes(preselectedAssetId)) {
         setSelectedAssetIds(prev => [...prev, preselectedAssetId]);
@@ -910,19 +1057,26 @@ export default function EmailNewslettersPage() {
   // existing in the DOM. Uses a ref so a query refetch doesn't re-open the
   // viewer after the user has already closed it.
   useEffect(() => {
-    if (!focusEmailId || savedEmails.length === 0 || deepLinkHonoredRef.current) return;
-    const target = savedEmails.find(e => e.id === focusEmailId);
-    if (!target) return;
+    if (!focusEmailId || deepLinkHonoredRef.current) return;
     deepLinkHonoredRef.current = true;
     setStatusFilter("all");
     setLabelFilter("all");
-    setViewingEmail(target);
-  }, [focusEmailId, savedEmails]);
+    setSearchQuery("");
+    setCampaignFilter("all");
+    setFromDate("");
+    setToDate("");
+    const context = captureActionContext();
+    fetchSavedEmailDetail(focusEmailId, context).then(email => {
+      if (isActionContextCurrent(context)) setViewingEmail(email);
+    }).catch(error => {
+      if (isActionContextCurrent(context)) toast({ title: "Could not open newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
+    });
+  }, [focusEmailId]);
 
   // Scroll to and briefly highlight the target card once it's in the DOM
   // (filters cleared above). The hook reads ?emailId=, finds the card element,
   // scrolls it into view, and clears the ring after the timeout.
-  const [focusId] = useDeepLinkFocus<SavedEmail>({
+  const [focusId] = useDeepLinkFocus<SavedEmailSummary>({
     paramName: "emailId",
     items: savedEmails,
     testIdPrefix: "card-email",
@@ -987,44 +1141,47 @@ export default function EmailNewslettersPage() {
   }, [editingEmail?.id, editMode, editBody]);
 
   const updateEmailMutation = useMutation({
-    mutationFn: async ({ emailId, subject, body, isHtml, sourceAssetIds, fontFamily }: { emailId: string; subject: string; body: string; isHtml: boolean; sourceAssetIds: string[]; fontFamily?: string | null }) => {
+    mutationFn: async ({ emailId, subject, body, isHtml, sourceAssetIds, fontFamily, context }: { emailId: string; subject: string; body: string; isHtml: boolean; sourceAssetIds: string[]; fontFamily?: string | null; context: string }) => {
       const payload: Record<string, unknown> = { subject, sourceAssetIds, fontFamily: fontFamily || null };
       if (isHtml) {
         payload.htmlBody = body;
       } else {
         payload.textBody = body;
       }
-      const r = await fetch(`/api/email/saved/${emailId}`, {
+      return fetchJsonForContext(`/api/email/saved/${emailId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify(payload),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_updated, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setEditingEmail(null);
       toast({ title: "Email updated" });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
   const deleteEmailMutation = useMutation({
-    mutationFn: async (emailId: string) => {
-      const r = await fetch(`/api/email/saved/${emailId}`, {
+    mutationFn: async ({ emailId, context }: { emailId: string; context: string }) => {
+      await fetchJsonForContext(`/api/email/saved/${emailId}`, {
         method: "DELETE",
         credentials: "include",
-      });
-      if (!r.ok) throw new Error("Delete failed");
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setDeleteConfirmId(null);
       toast({ title: "Email deleted" });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
   const toggleAsset = (assetId: string) => {
@@ -1036,26 +1193,27 @@ export default function EmailNewslettersPage() {
   };
 
   const handleGenerateEmail = async () => {
+    const context = captureActionContext();
+    const generation = {
+      assetIds: [...selectedAssetIds],
+      instructions: emailInstructions,
+      platform: emailPlatform,
+      tone: emailTone,
+      callToAction: emailCallToAction || undefined,
+      recipientContext: emailRecipientContext || undefined,
+      personaIds: selectedPersonaIds.length > 0 ? [...selectedPersonaIds] : undefined,
+      wrapLinks: wrapEmailLinks,
+      fontFamily: emailFontFamily !== "Arial" ? emailFontFamily : undefined,
+    };
     setGeneratingEmail(true);
     try {
-      const r = await fetch("/api/email/generate", {
+      const data = await fetchJsonForContext("/api/email/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          assetIds: selectedAssetIds,
-          instructions: emailInstructions,
-          platform: emailPlatform,
-          tone: emailTone,
-          callToAction: emailCallToAction || undefined,
-          recipientContext: emailRecipientContext || undefined,
-          personaIds: selectedPersonaIds.length > 0 ? selectedPersonaIds : undefined,
-          wrapLinks: wrapEmailLinks,
-          fontFamily: emailFontFamily !== "Arial" ? emailFontFamily : undefined,
-        }),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      const data = await r.json();
+        body: JSON.stringify(generation),
+      }, context);
+      if (!isActionContextCurrent(context)) return;
       setPreviewEmail({
         subject: data.subject,
         htmlBody: data.htmlBody,
@@ -1066,39 +1224,47 @@ export default function EmailNewslettersPage() {
       });
       setCoachingTipsOpen(false);
     } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+      if (isActionContextCurrent(context)) toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
-      setGeneratingEmail(false);
+      if (isActionContextCurrent(context)) setGeneratingEmail(false);
     }
   };
 
   const saveEmailMutation = useMutation({
-    mutationFn: async () => {
-      if (!previewEmail) return;
-      const r = await fetch("/api/email/saved", {
+    mutationFn: async (variables: {
+      context: string;
+      preview: PreviewEmail;
+      platform: string;
+      tone: string;
+      callToAction?: string;
+      recipientContext?: string;
+      sourceAssetIds: string[];
+      fontFamily: string;
+    }) => {
+      return fetchJsonForContext("/api/email/saved", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          platform: emailPlatform,
-          tone: emailTone,
-          callToAction: emailCallToAction || undefined,
-          recipientContext: emailRecipientContext || undefined,
-          subject: previewEmail.subject,
-          htmlBody: previewEmail.htmlBody,
-          textBody: previewEmail.textBody,
-          subjectLineSuggestions: previewEmail.subjectLineSuggestions,
-          coachingTips: previewEmail.coachingTips,
-          sourceAssetIds: selectedAssetIds.length > 0 ? selectedAssetIds : undefined,
-          fontFamily: emailFontFamily || undefined,
+          platform: variables.platform,
+          tone: variables.tone,
+          callToAction: variables.callToAction,
+          recipientContext: variables.recipientContext,
+          subject: variables.preview.subject,
+          htmlBody: variables.preview.htmlBody,
+          textBody: variables.preview.textBody,
+          subjectLineSuggestions: variables.preview.subjectLineSuggestions,
+          coachingTips: variables.preview.coachingTips,
+          sourceAssetIds: variables.sourceAssetIds.length > 0 ? variables.sourceAssetIds : undefined,
+          fontFamily: variables.fontFamily || undefined,
         }),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return r.json() as Promise<SavedEmail>;
+      }, variables.context) as Promise<SavedEmail>;
     },
-    onSuccess: (saved) => {
+    onSuccess: (saved, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setPreviewEmail(null);
+      returnToManagement();
       // For HubSpot emails, open the edit dialog immediately so the user can
       // configure sections (case study, events, blog posts) right away.
       if (saved?.platform === "hubspot-marketing") {
@@ -1114,57 +1280,66 @@ export default function EmailNewslettersPage() {
         toast({ title: "Email saved" });
       }
     },
+    onError: (error: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) {
+        toast({ title: "Could not save newsletter", description: error.message, variant: "destructive" });
+      }
+    },
   });
 
   const setLabelMutation = useMutation({
-    mutationFn: async ({ id, label }: { id: string; label: string }) => {
-      const r = await fetch(`/api/email/saved/${id}`, {
+    mutationFn: async ({ id, label, context }: { id: string; label: string; context: string }) => {
+      return fetchJsonForContext(`/api/email/saved/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ label: label || null }),
-      });
-      if (!r.ok) throw new Error("Failed to update label");
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setLabelDialogEmail(null);
       toast({ title: "Label updated" });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
   const duplicateEmailMutation = useMutation({
-    mutationFn: async (email: SavedEmail) => {
-      const r = await fetch("/api/email/saved", {
+    mutationFn: async ({ email, context }: { email: SavedEmailSummary; context: string }) => {
+      const fullEmail = await fetchSavedEmailDetail(email.id, context);
+      if (!isActionContextCurrent(context)) throw new Error("Workspace context changed. This action was cancelled.");
+      return fetchJsonForContext("/api/email/saved", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          subject: `${email.subject} (copy)`,
-          htmlBody: email.htmlBody,
-          textBody: email.textBody,
-          platform: email.platform,
-          tone: email.tone,
-          subjectLineSuggestions: email.subjectLineSuggestions,
-          coachingTips: email.coachingTips,
-          sourceAssetIds: Array.isArray(email.sourceAssetIds) && email.sourceAssetIds.length > 0 ? email.sourceAssetIds : undefined,
+          subject: `${fullEmail.subject} (copy)`,
+          htmlBody: fullEmail.htmlBody,
+          textBody: fullEmail.textBody,
+          platform: fullEmail.platform,
+          tone: fullEmail.tone,
+          subjectLineSuggestions: fullEmail.subjectLineSuggestions,
+          coachingTips: fullEmail.coachingTips,
+          sourceAssetIds: Array.isArray(fullEmail.sourceAssetIds) && fullEmail.sourceAssetIds.length > 0 ? fullEmail.sourceAssetIds : undefined,
         }),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_saved, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       toast({ title: "Email duplicated", description: "A copy has been added to your saved emails." });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
   const rescheduleEmailMutation = useMutation({
-    mutationFn: async ({ email, scheduledAt }: { email: SavedEmail; scheduledAt: string }) => {
-      const r = await fetch("/api/email/saved", {
+    mutationFn: async ({ email, scheduledAt, context }: { email: SavedEmail; scheduledAt: string; context: string }) => {
+      return fetchJsonForContext("/api/email/saved", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -1180,69 +1355,66 @@ export default function EmailNewslettersPage() {
           sourceAssetIds: Array.isArray(email.sourceAssetIds) && email.sourceAssetIds.length > 0 ? email.sourceAssetIds : undefined,
           scheduledAt,
         }),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_saved, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setRescheduleEmail(null);
       setRescheduleDateTime("");
       toast({ title: "Email rescheduled", description: "A new draft has been created with the selected send date." });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
   const clearScheduledDateMutation = useMutation({
-    mutationFn: async (emailId: string) => {
-      const r = await fetch(`/api/email/saved/${emailId}`, {
+    mutationFn: async ({ emailId, context }: { emailId: string; context: string }) => {
+      return fetchJsonForContext(`/api/email/saved/${emailId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ scheduledAt: null }),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setRescheduleEmail(null);
       setRescheduleDateTime("");
       toast({ title: "Schedule cleared", description: "The email has been returned to a saved state." });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
   const markSentMutation = useMutation({
-    mutationFn: async ({ emailId, sentAt, hubspotEmailUrl }: { emailId: string; sentAt?: string; hubspotEmailUrl?: string }) => {
-      const r = await fetch(`/api/generated-emails/${emailId}/mark-sent`, {
+    mutationFn: async ({ emailId, sentAt, hubspotEmailUrl, context }: { emailId: string; sentAt?: string; hubspotEmailUrl?: string; context: string }) => {
+      return fetchJsonForContext(`/api/generated-emails/${emailId}/mark-sent`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ sentAt, hubspotEmailUrl }),
-      });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      }, context);
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
+      if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
       setMarkSentDialogEmail(null);
       setMarkSentDate("");
       setMarkSentHubspotUrl("");
       toast({ title: "Marked as sent", description: "This email is now in your sent history." });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error, variables) => {
+      if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
 
-  const uniqueLabels = [...new Set(savedEmails.map(e => e.label).filter(Boolean))] as string[];
-
-  const filteredEmails = savedEmails.filter(e => {
-    const matchesStatus =
-      statusFilter === "all" ||
-      (statusFilter === "scheduled" ? !!e.scheduledAt : e.status === statusFilter);
-    const matchesLabel = labelFilter === "all" || (labelFilter === "__unlabeled" ? !e.label : e.label === labelFilter);
-    return matchesStatus && matchesLabel;
-  });
+  const uniqueLabels = savedEmailFilters?.labels ?? [];
+  const filteredEmails = savedEmails;
+  useEffect(() => setListPage(1), [statusFilter, labelFilter, campaignFilter, searchQuery, fromDate, toDate]);
 
   const PLATFORM_LABELS: Record<string, string> = {
     "outlook": "Outlook",
@@ -1280,16 +1452,23 @@ export default function EmailNewslettersPage() {
 
   return (
     <AppLayout>
-      <div className="p-6 max-w-7xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Mail className="w-6 h-6" /> Email Newsletters
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Generate AI-drafted emails from your content assets and marketing grounding documents.
-          </p>
+      <div ref={workspaceRootRef} className="p-6 max-w-7xl mx-auto space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center gap-2">
+              <Mail className="w-6 h-6" /> Email Newsletters
+            </h1>
+            <p className="text-muted-foreground text-sm mt-1">
+              Review, approve and deliver your saved newsletter work.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant={workspaceView === "manage" ? "default" : "outline"} onClick={returnToManagement} data-testid="button-newsletter-management">Manage newsletters</Button>
+            <Button onClick={enterCreation} data-testid="button-new-newsletter"><Plus className="mr-2 h-4 w-4" />New newsletter</Button>
+          </div>
         </div>
 
+        {(workspaceView === "create" || !!previewEmail) && <>
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Generate Email</CardTitle>
@@ -1459,10 +1638,10 @@ export default function EmailNewslettersPage() {
                           <span className="ml-1.5 text-[10px] text-muted-foreground font-normal">Brand</span>
                         )}
                         {(f as any).isBrandCustom && (
-                          <span className="ml-1.5 text-[10px] text-primary font-normal">✓ Brand kit</span>
+                          <span className="ml-1.5 text-[10px] text-primary font-normal">Brand kit</span>
                         )}
                         {!(f as any).isBrandCustom && fontOptions?.brandBodyFont === f.value && (
-                          <span className="ml-1.5 text-[10px] text-primary font-normal">✓ Brand kit default</span>
+                          <span className="ml-1.5 text-[10px] text-primary font-normal">Brand kit default</span>
                         )}
                       </SelectItem>
                     ))}
@@ -1593,7 +1772,19 @@ export default function EmailNewslettersPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle className="text-base">Preview: {previewEmail.subject}</CardTitle>
-                <Button size="sm" onClick={() => saveEmailMutation.mutate()} disabled={saveEmailMutation.isPending} data-testid="button-save-email">
+                <Button size="sm" onClick={() => {
+                  if (!previewEmail) return;
+                  saveEmailMutation.mutate({
+                    context: captureActionContext(),
+                    preview: { ...previewEmail },
+                    platform: emailPlatform,
+                    tone: emailTone,
+                    callToAction: emailCallToAction || undefined,
+                    recipientContext: emailRecipientContext || undefined,
+                    sourceAssetIds: [...selectedAssetIds],
+                    fontFamily: emailFontFamily,
+                  });
+                }} disabled={saveEmailMutation.isPending} data-testid="button-save-email">
                   Save Email
                 </Button>
               </div>
@@ -1631,10 +1822,12 @@ export default function EmailNewslettersPage() {
                     size="sm"
                     className="h-8 gap-1.5 text-xs shadow-sm"
                     onClick={async () => {
+                      const context = captureActionContext();
                       try {
-                      const content = previewEmail.platform === "hubspot-marketing"
-                        ? await preparePreviewHtml(previewEmail.htmlBody)
-                        : (previewEmail.textBody || previewEmail.htmlBody);
+                        const content = previewEmail.platform === "hubspot-marketing"
+                          ? await preparePreviewHtml(previewEmail.htmlBody, context)
+                          : (previewEmail.textBody || previewEmail.htmlBody);
+                        if (!isActionContextCurrent(context)) return;
                       await navigator.clipboard.writeText(content);
                       toast({
                         title: "Copied",
@@ -1643,7 +1836,7 @@ export default function EmailNewslettersPage() {
                           : "Email body copied to clipboard",
                       });
                       } catch (error) {
-                        toast({ title: "Copy failed", description: error instanceof Error ? error.message : "Could not prepare images.", variant: "destructive" });
+                        if (isActionContextCurrent(context)) toast({ title: "Copy failed", description: error instanceof Error ? error.message : "Could not prepare images.", variant: "destructive" });
                       }
                     }}
                     data-testid="button-copy-email-body"
@@ -1657,14 +1850,16 @@ export default function EmailNewslettersPage() {
                       size="sm"
                       className="h-8 gap-1.5 text-xs shadow-sm"
                       onClick={async () => {
+                        const context = captureActionContext();
                         try {
-                        const body = await preparePreviewHtml(previewEmail.htmlBody);
+                        const body = await preparePreviewHtml(previewEmail.htmlBody, context);
+                        if (!isActionContextCurrent(context)) return;
                         const wixHtml = buildWixHtml(body, previewEmail.subject);
                         const filename = `${previewEmail.subject.replace(/[^a-zA-Z0-9]+/g, "-").replace(/-+$/, "").toLowerCase()}-wix.html`;
                         downloadHtmlFile(wixHtml, filename);
                         toast({ title: "Wix Export downloaded", description: "Paste the HTML into a Wix HTML embed widget" });
                         } catch (error) {
-                          toast({ title: "Export failed", description: error instanceof Error ? error.message : "Could not prepare images.", variant: "destructive" });
+                          if (isActionContextCurrent(context)) toast({ title: "Export failed", description: error instanceof Error ? error.message : "Could not prepare images.", variant: "destructive" });
                         }
                       }}
                       data-testid="button-wix-export-preview"
@@ -1709,66 +1904,62 @@ export default function EmailNewslettersPage() {
             </CardContent>
           </Card>
         )}
+        </>}
 
-        {savedEmails.length > 0 && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Saved Emails</h2>
-              <div className="flex items-center gap-2">
-                <Filter className="w-3.5 h-3.5 text-muted-foreground" />
+        {workspaceView === "manage" && <>
+        <section className="space-y-4" aria-label="Saved newsletters">
+          {savedFiltersError && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded border border-destructive/30 px-3 py-2 text-sm">
+              <span>Newsletter labels and campaigns could not be loaded.</span>
+              <Button size="sm" variant="outline" onClick={() => refetchSavedFilters()}>Retry filters</Button>
+            </div>
+          )}
+          <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold">Saved newsletters</h2>
+                <p className="text-xs text-muted-foreground">{savedPage?.total ?? 0} saved across your workspace</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Input aria-label="Search newsletters" placeholder="Search subject or label" className="w-56" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} data-testid="input-newsletter-search" />
                 <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="w-36" data-testid="select-email-status-filter">
-                    <SelectValue placeholder="Filter" />
-                  </SelectTrigger>
+                  <SelectTrigger className="w-36" data-testid="select-email-status-filter"><SelectValue placeholder="Status" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="all">All statuses</SelectItem>
                     <SelectItem value="draft">Draft</SelectItem>
+                    <SelectItem value="approved">Approved</SelectItem>
                     <SelectItem value="scheduled">Scheduled</SelectItem>
                     <SelectItem value="sent">Sent</SelectItem>
                   </SelectContent>
                 </Select>
+                <Select value={campaignFilter} onValueChange={setCampaignFilter}>
+                  <SelectTrigger className="w-44" aria-label="Filter by campaign"><SelectValue placeholder="All campaigns" /></SelectTrigger>
+                  <SelectContent><SelectItem value="all">All campaigns</SelectItem>{(savedEmailFilters?.campaigns ?? []).map(campaign => <SelectItem key={campaign.id} value={campaign.id}>{campaign.name}</SelectItem>)}</SelectContent>
+                </Select>
+                <Input type="date" aria-label="Created from" value={fromDate} onChange={event => setFromDate(event.target.value)} className="w-36" />
+                <Input type="date" aria-label="Created to" value={toDate} onChange={event => setToDate(event.target.value)} className="w-36" />
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-2" data-testid="label-pills-email">
+              <Button size="sm" variant={labelFilter === "all" ? "default" : "outline"} onClick={() => setLabelFilter("all")}>All labels</Button>
+              {uniqueLabels.map(label => <Button key={label} size="sm" variant={labelFilter === label ? "default" : "outline"} onClick={() => setLabelFilter(label)}>{label}</Button>)}
+              <Button size="sm" variant={labelFilter === "__unlabeled" ? "default" : "outline"} onClick={() => setLabelFilter("__unlabeled")}>Unlabeled</Button>
+            </div>
+          </div>
 
-            <div className="flex items-center gap-2 flex-wrap" data-testid="label-pills-email">
-              <button
-                onClick={() => setLabelFilter("all")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors ${labelFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
-                data-testid="pill-label-all"
-              >
-                All <span className="bg-white/20 rounded-full px-1.5 text-[10px]">{savedEmails.length}</span>
-              </button>
-              {uniqueLabels.map(label => {
-                const count = savedEmails.filter(e => e.label === label).length;
-                return (
-                  <button
-                    key={label}
-                    onClick={() => setLabelFilter(labelFilter === label ? "all" : label)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors ${labelFilter === label ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
-                    data-testid={`pill-label-${label.toLowerCase().replace(/\s+/g, "-")}`}
-                  >
-                    {label} <span className={`rounded-full px-1.5 text-[10px] ${labelFilter === label ? "bg-white/20" : "bg-primary/20 text-primary"}`}>{count}</span>
-                  </button>
-                );
-              })}
-              {savedEmails.some(e => !e.label) && uniqueLabels.length > 0 && (
-                <button
-                  onClick={() => setLabelFilter(labelFilter === "__unlabeled" ? "all" : "__unlabeled")}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors ${labelFilter === "__unlabeled" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
-                  data-testid="pill-label-unlabeled"
-                >
-                  Unlabeled <span className={`rounded-full px-1.5 text-[10px] ${labelFilter === "__unlabeled" ? "bg-white/20" : "bg-primary/20 text-primary"}`}>{savedEmails.filter(e => !e.label).length}</span>
-                </button>
-              )}
+        {savedEmails.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Page {savedPage?.page ?? listPage} · {savedEmails.length} shown</h2>
             </div>
 
             {filteredEmails.map(email => (
               <Card key={email.id} className={`cursor-pointer hover:bg-muted/30 transition-colors${focusId === email.id ? " ring-2 ring-primary ring-offset-2" : ""}`} onClick={() => setViewingEmail(email)} data-testid={`card-email-${email.id}`}>
                 <CardContent className="py-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
                     <div className="min-w-0 flex-1">
                       <p className="font-medium truncate">{email.subject}</p>
-                      <div className="flex items-center gap-2 mt-1">
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
                         {email.platform && (
                           <Badge variant="secondary" className="text-[10px]">
                             {PLATFORM_LABELS[email.platform] || email.platform}
@@ -1823,8 +2014,17 @@ export default function EmailNewslettersPage() {
                         <AbTestResultsPanel emailId={email.id} winnerLabel={email.abWinnerVariantLabel} />
                       )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge variant="outline" className="capitalize">{email.status}</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="capitalize">{email.stage ?? (email.sentAt || email.status === "sent" ? "sent" : email.scheduledAt || email.status === "scheduled" ? "scheduled" : email.status === "approved" ? "approved" : "draft")}</Badge>
+                      {email.status !== "approved" && email.status !== "sent" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={approveEmailMutation.isPending}
+                          onClick={event => { event.stopPropagation(); setApproveTarget({ email, context: captureActionContext() }); }}
+                          data-testid={`button-approve-email-${email.id}`}
+                        >Approve</Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1840,17 +2040,26 @@ export default function EmailNewslettersPage() {
                         title={email.platform === "hubspot-marketing" ? "Copy HTML" : "Copy email body"}
                         onClick={async e => {
                           e.stopPropagation();
-                          let content = email.platform === "hubspot-marketing"
-                            ? email.htmlBody
-                            : (email.textBody || email.htmlBody);
+                          const context = captureActionContext();
+                          let content = "";
+                          try {
+                            const full = await fetchSavedEmailDetail(email.id, context);
+                            if (!isActionContextCurrent(context)) return;
+                            content = email.platform === "hubspot-marketing" ? full.htmlBody : (full.textBody || full.htmlBody);
+                          } catch (error) {
+                            if (isActionContextCurrent(context)) toast({ title: "Could not load newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
+                            return;
+                          }
                           if (email.platform === "hubspot-marketing") {
-                            const exported = await fetchSavedEmailExport(email.id);
+                            const exported = await fetchSavedEmailExport(email.id, context);
+                            if (!isActionContextCurrent(context)) return;
                             if (!exported) {
                               toast({ title: "Export failed", description: "Could not build the HTML with sections — nothing was copied. Try again or reload the page.", variant: "destructive" });
                               return;
                             }
                             content = exported.hubspotFragment || exported.fragment;
                           }
+                          if (!isActionContextCurrent(context)) return;
                           navigator.clipboard.writeText(content);
                           toast({
                             title: "Copied",
@@ -1870,7 +2079,9 @@ export default function EmailNewslettersPage() {
                           title="Wix Export — download HTML for Wix embed"
                           onClick={async e => {
                             e.stopPropagation();
-                            const exported = await fetchSavedEmailExport(email.id);
+                            const context = captureActionContext();
+                            const exported = await fetchSavedEmailExport(email.id, context);
+                            if (!isActionContextCurrent(context)) return;
                             if (!exported) {
                               toast({ title: "Export failed", description: "Could not build the HTML with sections — no file was downloaded. Try again or reload the page.", variant: "destructive" });
                               return;
@@ -1893,17 +2104,24 @@ export default function EmailNewslettersPage() {
                           variant="ghost"
                           size="sm"
                           title="Send this email via SendGrid"
-                          onClick={e => {
+                          onClick={async e => {
                             e.stopPropagation();
+                          const context = captureActionContext();
+                            try {
+                              const full = await fetchSavedEmailDetail(email.id, context);
+                            if (!isActionContextCurrent(context)) return;
                             setPickedRecipientIds([]);
                             setPickedTestContacts([]);
                             setPickedTestAddresses([]);
                             setSendTestRecipient("");
                             setSendResultRows([]);
-                            setSendDialogEmail(email);
+                            setSendDialogEmail(full);
                             setSendMode("test");
                             setSendListId("");
                             setSendTestRecipient("");
+                            } catch (error) {
+                              if (isActionContextCurrent(context)) toast({ title: "Could not prepare newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
+                            }
                           }}
                           data-testid={`button-send-email-${email.id}`}
                         >
@@ -1929,7 +2147,7 @@ export default function EmailNewslettersPage() {
                         variant="ghost"
                         size="sm"
                         title="Reschedule email"
-                        onClick={e => {
+                        onClick={async e => {
                           e.stopPropagation();
                           setRescheduleEmail(email);
                           setRescheduleDateTime("");
@@ -1942,7 +2160,7 @@ export default function EmailNewslettersPage() {
                         variant="ghost"
                         size="sm"
                         title="Duplicate email"
-                        onClick={e => { e.stopPropagation(); duplicateEmailMutation.mutate(email); }}
+                        onClick={e => { e.stopPropagation(); duplicateEmailMutation.mutate({ email, context: captureActionContext() }); }}
                         disabled={duplicateEmailMutation.isPending}
                         data-testid={`button-duplicate-email-${email.id}`}
                       >
@@ -1954,28 +2172,32 @@ export default function EmailNewslettersPage() {
                         title="Edit email"
                         onClick={async e => {
                           e.stopPropagation();
-                          setEditMode("visual");
-                          setEditingEmail(email);
-                          setEditSubject(email.subject);
-                          setEditBody(email.platform === "hubspot-marketing" ? email.htmlBody : (email.textBody || email.htmlBody));
-                          setEditFontFamily(email.fontFamily || "Arial");
-                          setEditSourceAssetIds(Array.isArray(email.sourceAssetIds) ? email.sourceAssetIds : []);
-                          setEditAssetSearch("");
-                          // Load A/B test config
-                          setAbEnabled(email.abTestEnabled ?? false);
-                          setAbSplit(email.abTestSplit ?? 20);
-                          setAbMetric((email.abWinnerMetric ?? "open_rate") as "open_rate" | "click_rate");
-                          setAbEvalHours(email.abEvaluationHours ?? 24);
-                          // Load B variant if exists
+                          const context = captureActionContext();
                           try {
-                            const r = await fetch(`/api/generated-emails/${email.id}/variants`, { credentials: "include" });
-                            if (r.ok) {
-                              const variants: Array<{ variantLabel: string; subject: string; htmlBody: string }> = await r.json();
+                            const full = await fetchSavedEmailDetail(email.id, context);
+                            if (!isActionContextCurrent(context)) return;
+                            setWorkspaceView("manage");
+                            setEditMode("visual");
+                            setEditingEmail(full);
+                            setEditSubject(full.subject);
+                            setEditBody(full.platform === "hubspot-marketing" ? full.htmlBody : (full.textBody || full.htmlBody));
+                            setEditFontFamily(full.fontFamily || "Arial");
+                            setEditSourceAssetIds(Array.isArray(full.sourceAssetIds) ? full.sourceAssetIds : []);
+                            setEditAssetSearch("");
+                            setAbEnabled(full.abTestEnabled ?? false);
+                            setAbSplit(full.abTestSplit ?? 20);
+                            setAbMetric((full.abWinnerMetric ?? "open_rate") as "open_rate" | "click_rate");
+                            setAbEvalHours(full.abEvaluationHours ?? 24);
+                            const variants: Array<{ variantLabel: string; subject: string; htmlBody: string }> =
+                              await fetchJsonForContext(`/api/generated-emails/${email.id}/variants`, { credentials: "include" }, context);
+                            if (isActionContextCurrent(context)) {
                               const b = variants.find(v => v.variantLabel === "B");
                               setBVariantSubject(b?.subject ?? "");
                               setBVariantBody(b?.htmlBody ?? "");
                             }
-                          } catch { /* ignore */ }
+                          } catch (error) {
+                            if (isActionContextCurrent(context)) toast({ title: "Could not open newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
+                          }
                         }}
                         data-testid={`button-edit-email-${email.id}`}
                       >
@@ -2003,19 +2225,83 @@ export default function EmailNewslettersPage() {
           <EmailListSkeleton count={4} />
         )}
 
-        {!emailsLoading && savedEmails.length === 0 && !previewEmail && (
+        {emailsError && (
+          <Card role="alert" className="border-destructive/40">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-5">
+              <p className="text-sm text-destructive">{emailsErrorValue instanceof Error ? emailsErrorValue.message : "Saved newsletters could not be loaded."}</p>
+              <Button variant="outline" onClick={() => refetchSavedEmails()}>Retry</Button>
+            </CardContent>
+          </Card>
+        )}
+        {!emailsLoading && !emailsError && savedEmails.length === 0 && !previewEmail && (
           <Card>
             <CardContent className="py-12 text-center space-y-4">
               <Mail className="w-10 h-10 mx-auto text-muted-foreground" />
               <div>
-                <p className="font-medium">No saved emails yet</p>
+                <p className="font-medium">{searchQuery || statusFilter !== "all" || labelFilter !== "all" || campaignFilter !== "all" || fromDate || toDate ? "No newsletters match these filters" : "No saved newsletters yet"}</p>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Select content assets above, configure your settings, and generate an email to get started.
+                  {searchQuery || statusFilter !== "all" || labelFilter !== "all" || campaignFilter !== "all" || fromDate || toDate ? "Adjust or clear a filter to see more saved work." : "Start a focused creation flow when you are ready to draft a newsletter."}
                 </p>
+                {!searchQuery && statusFilter === "all" && labelFilter === "all" && campaignFilter === "all" && !fromDate && !toDate && <Button onClick={enterCreation}>Create newsletter</Button>}
               </div>
             </CardContent>
           </Card>
         )}
+        {savedPage && savedPage.total > savedPage.pageSize && (
+          <div className="flex items-center justify-between border-t pt-4">
+            <span className="text-xs text-muted-foreground">Showing {(savedPage.page - 1) * savedPage.pageSize + 1}–{Math.min(savedPage.page * savedPage.pageSize, savedPage.total)} of {savedPage.total}</span>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={listPage <= 1 || emailsLoading} onClick={() => setListPage(page => Math.max(1, page - 1))}>Previous</Button>
+              <Button variant="outline" size="sm" disabled={!savedPage.hasMore || emailsLoading} onClick={() => setListPage(page => page + 1)}>Next</Button>
+            </div>
+          </div>
+        )}
+        </section>
+        </>}
+
+        <NewsletterApprovalDialog
+          open={!!approveTarget}
+          subject={approveTarget?.email.subject ?? ""}
+          isPending={approveEmailMutation.isPending || updateEmailMutation.isPending}
+          onOpenChange={(open: boolean) => { if (!open) setApproveTarget(null); }}
+          onConfirm={async () => {
+            const target = approveTarget;
+            if (!target || approveEmailMutation.isPending || updateEmailMutation.isPending) return;
+            if (!isActionContextCurrent(target.context)) {
+              setApproveTarget(null);
+              toast({ title: "Approval cancelled", description: "Workspace context changed. Reopen the newsletter and try again.", variant: "destructive" });
+              return;
+            }
+            if (editingEmail?.id === target.email.id && !editSubject.trim()) {
+              toast({ title: "Subject required", description: "Add a subject before approving the newsletter.", variant: "destructive" });
+              return;
+            }
+            try {
+              if (editingEmail?.id === target.email.id) {
+                const body = editingEmail.platform === "hubspot-marketing" && editMode === "visual" && editableRef.current
+                  ? editableRef.current.innerHTML
+                  : editBody;
+                await fetchJsonForContext(`/api/email/saved/${editingEmail.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  credentials: "include",
+                  body: JSON.stringify({
+                    subject: editSubject,
+                    htmlBody: editingEmail.platform === "hubspot-marketing" ? body : undefined,
+                    textBody: editingEmail.platform === "hubspot-marketing" ? undefined : body,
+                    sourceAssetIds: editSourceAssetIds,
+                    fontFamily: editFontFamily || null,
+                  }),
+                }, target.context);
+              }
+              await approveEmailMutation.mutateAsync({ emailId: target.email.id, context: target.context });
+            } catch (error) {
+              if (isActionContextCurrent(target.context) && error instanceof Error) {
+                toast({ title: "Could not approve newsletter", description: error.message, variant: "destructive" });
+              }
+            }
+          }}
+        />
 
         <Dialog open={!!editingEmail} onOpenChange={v => { if (!v) { setEditingEmail(null); setEditMode("visual"); } }}>
           <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
@@ -2044,10 +2330,10 @@ export default function EmailNewslettersPage() {
                             <span className="ml-1.5 text-[10px] text-muted-foreground font-normal">Brand</span>
                           )}
                           {(f as any).isBrandCustom && (
-                            <span className="ml-1.5 text-[10px] text-primary font-normal">✓ Brand kit</span>
+                            <span className="ml-1.5 text-[10px] text-primary font-normal">Brand kit</span>
                           )}
                           {!(f as any).isBrandCustom && fontOptions?.brandBodyFont === f.value && (
-                            <span className="ml-1.5 text-[10px] text-primary font-normal">✓ Brand kit default</span>
+                            <span className="ml-1.5 text-[10px] text-primary font-normal">Brand kit default</span>
                           )}
                         </SelectItem>
                       ))}
@@ -2158,24 +2444,24 @@ export default function EmailNewslettersPage() {
                                 const file = e.target.files?.[0];
                                 if (!file) return;
                                 e.target.value = "";
+                                const context = captureActionContext();
                                 setIsUploadingImage(true);
                                 try {
                                   const formData = new FormData();
                                   formData.append("file", file);
-                                  const r = await fetch("/api/integrations/website/upload-media", {
+                                  const data = await fetchJsonForContext("/api/integrations/website/upload-media", {
                                     method: "POST",
                                     credentials: "include",
                                     body: formData,
-                                  });
-                                  const data = await r.json();
-                                  if (!r.ok) throw new Error(data.error || "Upload failed");
+                                  }, context);
+                                  if (!isActionContextCurrent(context)) return;
                                   const uploaded = { url: data.url as string, name: file.name };
                                   setUploadedImages(prev => [uploaded, ...prev]);
                                   insertImageTag(uploaded.url, file.name.replace(/\.[^.]+$/, ""));
                                 } catch (err) {
-                                  toast({ title: "Upload failed", description: err instanceof Error ? err.message : "Could not upload image.", variant: "destructive" });
+                                  if (isActionContextCurrent(context)) toast({ title: "Upload failed", description: err instanceof Error ? err.message : "Could not upload image.", variant: "destructive" });
                                 } finally {
-                                  setIsUploadingImage(false);
+                                  if (isActionContextCurrent(context)) setIsUploadingImage(false);
                                 }
                               }}
                             />
@@ -2274,7 +2560,7 @@ export default function EmailNewslettersPage() {
                             onClick={() => setEditSourceAssetIds(prev => prev.filter(x => x !== id))}
                             className="text-muted-foreground hover:text-destructive transition-colors ml-0.5"
                           >
-                            ✕
+                            <X className="h-3 w-3" />
                           </button>
                         </span>
                       );
@@ -2312,7 +2598,7 @@ export default function EmailNewslettersPage() {
                                 className={`w-full text-left text-xs px-2 py-1.5 rounded flex items-center gap-2 transition-colors ${linked ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted"}`}
                               >
                                 <span className={`w-3.5 h-3.5 flex-shrink-0 border rounded-sm flex items-center justify-center ${linked ? "bg-primary border-primary text-primary-foreground" : "border-input"}`}>
-                                  {linked && <span className="text-[9px] leading-none">✓</span>}
+                                  {linked && <Check className="h-2.5 w-2.5" />}
                                 </span>
                                 <span className="truncate">{asset.title}</span>
                               </button>
@@ -2343,6 +2629,7 @@ export default function EmailNewslettersPage() {
                       isHtml: editingEmail.platform === "hubspot-marketing",
                       sourceAssetIds: editSourceAssetIds,
                       fontFamily: editFontFamily || null,
+                      context: captureActionContext(),
                     });
                   }
                 }}
@@ -2350,10 +2637,20 @@ export default function EmailNewslettersPage() {
               >
                 {updateEmailMutation.isPending ? "Saving..." : "Save Changes"}
               </Button>
+              {editingEmail && editingEmail.status !== "approved" && editingEmail.status !== "sent" && (
+                <Button
+                  className="w-full"
+                  variant="outline"
+                  disabled={approveEmailMutation.isPending}
+                  onClick={() => setApproveTarget({ email: editingEmail, context: captureActionContext() })}
+                  data-testid="button-approve-from-editor"
+                >Approve for campaign sending</Button>
+              )}
 
               {editingEmail?.platform === "hubspot-marketing" && (
                 <EmailSectionsPanel
                   email={editingEmail}
+                  isContextCurrent={isActionContextCurrent}
                   onSaved={(updated) => {
                     setEditingEmail(updated);
                     queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
@@ -2452,28 +2749,31 @@ export default function EmailNewslettersPage() {
                       data-testid="button-save-ab-config"
                       onClick={async () => {
                         if (!editingEmail) return;
+                        const context = captureActionContext();
+                        const emailId = editingEmail.id;
+                        const variant = { subject: bVariantSubject, htmlBody: bVariantBody };
+                        const config = { abTestEnabled: true, abTestSplit: abSplit, abWinnerMetric: abMetric, abEvaluationHours: abEvalHours };
                         setAbSaving(true);
                         try {
-                          // Save B variant
-                          await fetch(`/api/generated-emails/${editingEmail.id}/variants/B`, {
+                          await fetchJsonForContext(`/api/generated-emails/${emailId}/variants/B`, {
                             method: "PUT",
                             headers: { "Content-Type": "application/json" },
                             credentials: "include",
-                            body: JSON.stringify({ subject: bVariantSubject, htmlBody: bVariantBody }),
-                          });
-                          // Save A/B config
-                          await fetch(`/api/generated-emails/${editingEmail.id}/ab-config`, {
+                            body: JSON.stringify(variant),
+                          }, context);
+                          await fetchJsonForContext(`/api/generated-emails/${emailId}/ab-config`, {
                             method: "PATCH",
                             headers: { "Content-Type": "application/json" },
                             credentials: "include",
-                            body: JSON.stringify({ abTestEnabled: true, abTestSplit: abSplit, abWinnerMetric: abMetric, abEvaluationHours: abEvalHours }),
-                          });
+                            body: JSON.stringify(config),
+                          }, context);
+                          if (!isActionContextCurrent(context)) return;
                           queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
                           toast({ title: "A/B test saved", description: "Variant B and test config saved." });
                         } catch (err: any) {
-                          toast({ title: "Error", description: err.message, variant: "destructive" });
+                          if (isActionContextCurrent(context)) toast({ title: "Error", description: err.message, variant: "destructive" });
                         } finally {
-                          setAbSaving(false);
+                          if (isActionContextCurrent(context)) setAbSaving(false);
                         }
                       }}
                     >
@@ -2538,6 +2838,7 @@ export default function EmailNewslettersPage() {
                       emailId: markSentDialogEmail.id,
                       sentAt: markSentDate ? new Date(markSentDate).toISOString() : undefined,
                       hubspotEmailUrl: markSentHubspotUrl.trim() || undefined,
+                      context: captureActionContext(),
                     });
                   }
                 }}
@@ -2585,7 +2886,7 @@ export default function EmailNewslettersPage() {
                   className="text-muted-foreground hover:text-destructive"
                   disabled={clearScheduledDateMutation.isPending}
                   onClick={() => {
-                    if (rescheduleEmail) clearScheduledDateMutation.mutate(rescheduleEmail.id);
+                    if (rescheduleEmail) clearScheduledDateMutation.mutate({ emailId: rescheduleEmail.id, context: captureActionContext() });
                   }}
                   data-testid="button-clear-scheduled-date"
                 >
@@ -2604,9 +2905,16 @@ export default function EmailNewslettersPage() {
                 </Button>
                 <Button
                   disabled={!rescheduleDateTime || rescheduleEmailMutation.isPending}
-                  onClick={() => {
+                  onClick={async () => {
                     if (rescheduleEmail && rescheduleDateTime) {
-                      rescheduleEmailMutation.mutate({ email: rescheduleEmail, scheduledAt: new Date(rescheduleDateTime).toISOString() });
+                      const context = captureActionContext();
+                      try {
+                        const email = await fetchSavedEmailDetail(rescheduleEmail.id, context);
+                        if (!isActionContextCurrent(context)) return;
+                        rescheduleEmailMutation.mutate({ email, scheduledAt: new Date(rescheduleDateTime).toISOString(), context });
+                      } catch (error) {
+                        if (isActionContextCurrent(context)) toast({ title: "Could not load newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
+                      }
                     }
                   }}
                   data-testid="button-confirm-reschedule-email"
@@ -2628,7 +2936,7 @@ export default function EmailNewslettersPage() {
               <Button variant="outline" onClick={() => setDeleteConfirmId(null)} data-testid="button-cancel-delete-email">Cancel</Button>
               <Button
                 variant="destructive"
-                onClick={() => { if (deleteConfirmId) deleteEmailMutation.mutate(deleteConfirmId); }}
+                onClick={() => { if (deleteConfirmId) deleteEmailMutation.mutate({ emailId: deleteConfirmId, context: captureActionContext() }); }}
                 disabled={deleteEmailMutation.isPending}
                 data-testid="button-confirm-delete-email"
               >
@@ -2769,7 +3077,7 @@ export default function EmailNewslettersPage() {
                           size="sm"
                           className="h-7 text-xs"
                           disabled={syncing || resyncHubspotSegmentMutation.isPending}
-                          onClick={() => resyncHubspotSegmentMutation.mutate(seg.id)}
+                          onClick={() => resyncHubspotSegmentMutation.mutate({ segmentId: seg.id, context: captureActionContext() })}
                           data-testid="button-resync-hubspot-list"
                         >
                           {syncing ? "Syncing…" : "Re-sync now"}
@@ -2935,7 +3243,7 @@ export default function EmailNewslettersPage() {
               {(sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && !hasMailingAddress && (
                 <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 space-y-1" data-testid="banner-missing-mailing-address">
                   <div className="font-semibold flex items-center gap-1.5">
-                    <span>⛔</span>
+                    <Lock className="h-3.5 w-3.5" />
                     <span>Mailing address required (CAN-SPAM)</span>
                   </div>
                   <p className="text-red-700">
@@ -2954,9 +3262,7 @@ export default function EmailNewslettersPage() {
               {sendDialogEmail && sendDialogEmail.status !== "approved" && sendDialogEmail.status !== "sent" && (sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (
                 <div className="rounded border border-amber-300 bg-amber-50 px-3 py-3 text-xs text-amber-900" data-testid="text-approval-warning">
                   <p>This email is in <strong>{sendDialogEmail.status}</strong> status. A campaign cannot be sent until it is approved. Test sends remain available.</p>
-                  <Button className="mt-2" size="sm" variant="outline" disabled={approveEmailMutation.isPending} onClick={() => {
-                    if (window.confirm(`Approve “${sendDialogEmail.subject}” for campaign sending? This marks the saved email as approved.`)) approveEmailMutation.mutate({ emailId: sendDialogEmail.id, context: getTabContextSnapshot() });
-                  }} data-testid="button-approve-email-for-send">{approveEmailMutation.isPending ? "Approving…" : "Approve email"}</Button>
+                  <Button className="mt-2" size="sm" variant="outline" disabled={approveEmailMutation.isPending} onClick={() => setApproveTarget({ email: sendDialogEmail, context: captureActionContext() })} data-testid="button-approve-email-for-send">{approveEmailMutation.isPending ? "Approving…" : "Approve email"}</Button>
                   {approveEmailMutation.isError && <p className="mt-1 text-destructive">{approveEmailMutation.error.message}</p>}
                 </div>
               )}
@@ -2982,7 +3288,7 @@ export default function EmailNewslettersPage() {
                 }
                 return (
                   <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700" data-testid="text-send-font-warning">
-                    ⚠ {reason}. Change the font in the email editor if needed.
+                    Warning: {reason}. Change the font in the email editor if needed.
                   </div>
                 );
               })()}
@@ -3013,10 +3319,19 @@ export default function EmailNewslettersPage() {
                       return;
                     }
                     if (!sendDialogEmail || preparingSendRef.current || sendEmailMutation.isPending) return;
+                    const isBulkAction = sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot";
+                    const currentConfirmation = { emailId: sendDialogEmail.id, context: captureActionContext(), mode: sendMode, fingerprint: getBulkSendFingerprint() };
+                    const approvedConfirmation = bulkSendApprovedRef.current;
+                    const isConfirmed = isCurrentDeliveryConfirmation(approvedConfirmation, currentConfirmation);
+                    if (isBulkAction && !isConfirmed) {
+                      setBulkSendConfirmation(currentConfirmation);
+                      return;
+                    }
+                    if (isConfirmed) bulkSendApprovedRef.current = null;
                     const preparationToken = ++preparingSendGenerationRef.current;
                     preparingSendRef.current = true;
                     setPreparingSend(true);
-                    const sendContextAtStart = getTabContextSnapshot();
+                    const sendContextAtStart = captureActionContext();
                     try {
                     const isBulk = sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot";
                     if (sendMode === "contacts" && !selectedContactIdsSchema.safeParse({ contactIds: pickedRecipientIds }).success) {
@@ -3030,7 +3345,6 @@ export default function EmailNewslettersPage() {
                         return;
                       }
                     }
-                    if (isBulk && !window.confirm(`Confirm campaign send to ${sendMode === "contacts" ? `${pickedRecipientIds.length} selected contacts (saved as a static audience)` : sendMode === "segment" ? "the selected rule-based audience" : sendMode === "list" ? "the selected recipient list" : "the selected HubSpot audience"}? Suppressions and unsubscribe preferences will be honored.`)) return;
                     const scheduledAt = isBulk && sendScheduleAt
                       ? new Date(sendScheduleAt).toISOString()
                       : undefined;
@@ -3060,7 +3374,7 @@ export default function EmailNewslettersPage() {
                         selectedContactsSegmentId = created.id;
                         queryClient.invalidateQueries({ queryKey: ["/api/marketing-segments"] });
                       } catch (error) {
-                        if (getTabContextSnapshot() === sendContextAtStart) toast({ title: "Audience save failed", description: error instanceof Error ? error.message : "Could not save contacts.", variant: "destructive" });
+                        if (isActionContextCurrent(sendContextAtStart)) toast({ title: "Audience save failed", description: error instanceof Error ? error.message : "Could not save contacts.", variant: "destructive" });
                         return;
                       }
                     }
@@ -3070,14 +3384,14 @@ export default function EmailNewslettersPage() {
                         hubspotSegmentId = sel.linkedSegment.id;
                       } else {
                         try {
-                          const imported = await importHubspotListMutation.mutateAsync(sendHubspotListId);
+                          const imported = await importHubspotListMutation.mutateAsync({ listId: sendHubspotListId, context: sendContextAtStart });
                           hubspotSegmentId = imported.segment.id;
                         } catch {
                           return; // toast already shown by the mutation
                         }
                       }
                     }
-                    if (getTabContextSnapshot() !== sendContextAtStart) {
+                    if (!isActionContextCurrent(sendContextAtStart)) {
                       toast({ title: "Send cancelled", description: "Workspace context changed before the send could be submitted.", variant: "destructive" });
                       return;
                     }
@@ -3115,6 +3429,30 @@ export default function EmailNewslettersPage() {
           </DialogContent>
         </Dialog>
 
+        <BulkDeliveryConfirmationDialog
+          open={!!bulkSendConfirmation}
+          description={bulkSendConfirmation && sendDialogEmail
+            ? `Send “${sendDialogEmail.subject}” to ${bulkSendConfirmation.mode === "contacts" ? `${pickedRecipientIds.length} selected contacts` : bulkSendConfirmation.mode === "segment" ? "the selected rule-based audience" : bulkSendConfirmation.mode === "list" ? "the selected recipient list" : "the selected HubSpot audience"}? Suppressions and unsubscribe preferences will be honored.`
+            : "Review the newsletter and audience before confirming delivery."}
+          onOpenChange={(open: boolean) => { if (!open) setBulkSendConfirmation(null); }}
+          onConfirm={() => {
+            const pending = bulkSendConfirmation;
+            if (!pending || !isActionContextCurrent(pending.context)) {
+              setBulkSendConfirmation(null);
+              toast({ title: "Send confirmation expired", description: "Workspace context changed. Review the audience again.", variant: "destructive" });
+              return;
+            }
+            if (!sendDialogEmail || pending.emailId !== sendDialogEmail.id || pending.mode !== sendMode || pending.fingerprint !== getBulkSendFingerprint()) {
+              setBulkSendConfirmation(null);
+              toast({ title: "Send confirmation expired", description: "The newsletter or audience changed. Confirm the updated send details.", variant: "destructive" });
+              return;
+            }
+            bulkSendApprovedRef.current = pending;
+            setBulkSendConfirmation(null);
+            requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="button-confirm-send"]')?.click());
+          }}
+        />
+
         <Dialog open={!!labelDialogEmail} onOpenChange={v => { if (!v) setLabelDialogEmail(null); }}>
           <DialogContent className="sm:max-w-[400px]">
             <DialogHeader>
@@ -3145,7 +3483,7 @@ export default function EmailNewslettersPage() {
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setLabelDialogEmail(null)}>Cancel</Button>
                 <Button
-                  onClick={() => { if (labelDialogEmail) setLabelMutation.mutate({ id: labelDialogEmail.id, label: labelInput.trim() }); }}
+                  onClick={() => { if (labelDialogEmail) setLabelMutation.mutate({ id: labelDialogEmail.id, label: labelInput.trim(), context: captureActionContext() }); }}
                   disabled={setLabelMutation.isPending}
                   data-testid="button-save-label"
                 >
@@ -3180,23 +3518,34 @@ export default function EmailNewslettersPage() {
                   </DialogDescription>
                 </div>
                 <div className="flex gap-1 shrink-0">
+                  {viewingEmail && viewingEmail.status !== "approved" && viewingEmail.status !== "sent" && (
+                    <Button size="sm" variant="outline" disabled={approveEmailMutation.isPending} onClick={() => setApproveTarget({ email: viewingEmail, context: captureActionContext() })} data-testid="button-approve-from-view">Approve</Button>
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"
                     className="gap-1.5 text-xs"
                     onClick={async () => {
                       if (!viewingEmail) return;
+                      const context = captureActionContext();
+                      const full = viewingEmailDetail;
+                      if (!full) {
+                        toast({ title: "Newsletter details are still loading", description: "Wait for the review preview, then try again.", variant: "destructive" });
+                        return;
+                      }
                       let content = viewingEmail.platform === "hubspot-marketing"
-                        ? viewingEmail.htmlBody
-                        : (viewingEmail.textBody || viewingEmail.htmlBody);
+                        ? full.htmlBody
+                        : (full.textBody || full.htmlBody);
                       if (viewingEmail.platform === "hubspot-marketing") {
-                        const exported = await fetchSavedEmailExport(viewingEmail.id);
+                        const exported = await fetchSavedEmailExport(viewingEmail.id, context);
+                        if (!isActionContextCurrent(context)) return;
                         if (!exported) {
                           toast({ title: "Export failed", description: "Could not build the HTML with sections — nothing was copied. Try again or reload the page.", variant: "destructive" });
                           return;
                         }
                         content = exported.hubspotFragment || exported.fragment;
                       }
+                      if (!isActionContextCurrent(context)) return;
                       navigator.clipboard.writeText(content);
                       toast({
                         title: "Copied",
@@ -3217,14 +3566,14 @@ export default function EmailNewslettersPage() {
                       className="gap-1.5 text-xs"
                       onClick={async () => {
                         if (!viewingEmail) return;
+                        const context = captureActionContext();
                         try {
-                          const r = await fetch(`/api/email/saved/${viewingEmail.id}/export-html`, { credentials: "include" });
-                          if (!r.ok) throw new Error("Export failed");
-                          const { html, hubspotFragment } = await r.json();
+                          const { html, hubspotFragment } = await fetchJsonForContext(`/api/email/saved/${viewingEmail.id}/export-html`, { credentials: "include" }, context);
+                          if (!isActionContextCurrent(context)) return;
                           await navigator.clipboard.writeText(hubspotFragment || html);
                           toast({ title: "Copied", description: "HubSpot-safe HTML (sections included, inline styles only) copied — paste into HubSpot's HTML module" });
                         } catch {
-                          toast({ title: "Copy failed", description: "Could not build the responsive export", variant: "destructive" });
+                          if (isActionContextCurrent(context)) toast({ title: "Copy failed", description: "Could not build the responsive export", variant: "destructive" });
                         }
                       }}
                       data-testid="button-copy-responsive-html"
@@ -3237,16 +3586,23 @@ export default function EmailNewslettersPage() {
                     variant="outline"
                     size="sm"
                     className="gap-1.5 text-xs"
-                    onClick={() => {
+                    onClick={async () => {
                       if (!viewingEmail) return;
+                      const context = captureActionContext();
+                      try {
+                      const full = await fetchSavedEmailDetail(viewingEmail.id, context);
+                      if (!isActionContextCurrent(context)) return;
                       setEditMode("visual");
-                      setEditingEmail(viewingEmail);
-                      setEditSubject(viewingEmail.subject);
-                      setEditBody(viewingEmail.platform === "hubspot-marketing" ? viewingEmail.htmlBody : (viewingEmail.textBody || viewingEmail.htmlBody));
-                      setEditFontFamily(viewingEmail.fontFamily || "Arial");
-                      setEditSourceAssetIds(Array.isArray(viewingEmail.sourceAssetIds) ? viewingEmail.sourceAssetIds : []);
+                      setEditingEmail(full);
+                      setEditSubject(full.subject);
+                      setEditBody(full.platform === "hubspot-marketing" ? full.htmlBody : (full.textBody || full.htmlBody));
+                      setEditFontFamily(full.fontFamily || "Arial");
+                      setEditSourceAssetIds(Array.isArray(full.sourceAssetIds) ? full.sourceAssetIds : []);
                       setEditAssetSearch("");
                       setViewingEmail(null);
+                      } catch (error) {
+                        if (isActionContextCurrent(context)) toast({ title: "Could not open newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
+                      }
                     }}
                     data-testid="button-edit-from-view"
                   >
@@ -3256,13 +3612,15 @@ export default function EmailNewslettersPage() {
                 </div>
               </div>
             </DialogHeader>
-            {viewingEmail && (
+            {viewingDetailLoading && <div className="space-y-2" aria-label="Loading newsletter details"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-72 w-full" /></div>}
+            {viewingDetailError && <div role="alert" className="flex items-center justify-between gap-3 rounded border border-destructive/30 p-3 text-sm"><span>Newsletter details could not be loaded.</span><Button size="sm" variant="outline" onClick={() => retryViewingDetail()}>Retry</Button></div>}
+            {viewingEmail && viewingEmailDetail && (
               <div className="mt-2 space-y-4">
-                {viewingEmail.subjectLineSuggestions && viewingEmail.subjectLineSuggestions.length > 0 && (
+                {viewingEmailDetail.subjectLineSuggestions && viewingEmailDetail.subjectLineSuggestions.length > 0 && (
                   <div>
                     <label className="text-sm font-medium mb-2 block">Subject Line Suggestions</label>
                     <ol className="space-y-1">
-                      {viewingEmail.subjectLineSuggestions.map((line, i) => (
+                      {viewingEmailDetail.subjectLineSuggestions.map((line, i) => (
                         <li key={i} className="flex items-center justify-between gap-2 text-sm border rounded px-3 py-2 bg-muted/30" data-testid={`text-view-subject-suggestion-${i}`}>
                           <span>{i + 1}. {line}</span>
                           <Button
@@ -3325,15 +3683,16 @@ export default function EmailNewslettersPage() {
                   );
                 })()}
                 {viewingEmail.platform === "hubspot-marketing" ? (
-                  <EmailPreviewFrame emailId={viewingEmail.id} fallbackHtml={`${viewingEmail.htmlBody}${viewingEmail.sectionsHtml || ""}`} />
+                  <EmailPreviewFrame emailId={viewingEmail.id} fallbackHtml={`${viewingEmailDetail.htmlBody}${viewingEmailDetail.sectionsHtml || ""}`} />
                 ) : (
                   <pre className="border rounded p-4 bg-card text-card-foreground text-sm overflow-y-auto whitespace-pre-wrap font-sans" style={{ maxHeight: "65vh" }} data-testid="view-email-text">
-                    {viewingEmail.textBody || viewingEmail.htmlBody}
+                    {viewingEmailDetail.textBody || viewingEmailDetail.htmlBody}
                   </pre>
                 )}
                 {viewingEmail.platform === "hubspot-marketing" && (
                   <EmailSectionsPanel
-                    email={viewingEmail}
+                    email={viewingEmailDetail}
+                    isContextCurrent={isActionContextCurrent}
                     onSaved={(updated) => {
                       setViewingEmail(updated);
                       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
@@ -3354,7 +3713,11 @@ export default function EmailNewslettersPage() {
  * updates. Selections are rendered server-side into deterministic responsive
  * HTML appended after the main message on send/export.
  */
-function EmailSectionsPanel({ email, onSaved }: { email: SavedEmail; onSaved: (updated: SavedEmail) => void }) {
+function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
+  email: SavedEmail;
+  onSaved: (updated: SavedEmail) => void;
+  isContextCurrent: (context: string) => boolean;
+}) {
   const { toast } = useToast();
   const [open, setOpen] = useState(!email.sections);
   const [caseStudyAssetId, setCaseStudyAssetId] = useState<string>(email.sections?.caseStudyAssetId || "none");
@@ -3467,8 +3830,8 @@ function EmailSectionsPanel({ email, onSaved }: { email: SavedEmail; onSaved: (u
   };
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
-      const r = await fetch(`/api/email/saved/${email.id}/sections`, {
+    mutationFn: async (context: string) => {
+      return fetchJsonForContext(`/api/email/saved/${email.id}/sections`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -3482,15 +3845,18 @@ function EmailSectionsPanel({ email, onSaved }: { email: SavedEmail; onSaved: (u
           blogIntro: blogIntro.trim() || null,
           generalInfo: buildGeneralInfo(),
         }),
-      });
-      if (!r.ok) throw new Error("Save failed");
-      return r.json() as Promise<SavedEmail>;
+      }, context) as Promise<SavedEmail>;
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, context) => {
+      if (!isContextCurrent(context)) return;
       toast({ title: "Sections saved", description: "The sections will be appended after the main message on send and export." });
       onSaved(updated);
     },
-    onError: () => toast({ title: "Error", description: "Could not save sections", variant: "destructive" }),
+    onError: (_error, context) => {
+      if (isContextCurrent(context)) {
+        toast({ title: "Error", description: "Could not save sections", variant: "destructive" });
+      }
+    },
   });
 
   const fmtEventDate = (s?: string | null, e?: string | null) => {
@@ -3735,7 +4101,7 @@ function EmailSectionsPanel({ email, onSaved }: { email: SavedEmail; onSaved: (u
         </div>
 
         <div className="flex justify-end">
-          <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} data-testid="button-save-sections">
+          <Button size="sm" onClick={() => saveMutation.mutate(getTabContextSnapshot())} disabled={saveMutation.isPending} data-testid="button-save-sections">
             {saveMutation.isPending ? "Saving..." : "Save sections"}
           </Button>
         </div>

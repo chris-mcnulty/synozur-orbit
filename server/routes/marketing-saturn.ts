@@ -112,6 +112,7 @@ import {
 } from "../services/social-post-writing-quality";
 import { ensureSocialCopyQuality, SocialCopyQualityError } from "../services/social-copy-quality";
 import { registerCatalogRoutes } from "./marketing-catalog";
+import { registerNewsletterReadRoutes } from "./newsletter-management";
 import { canonicalCatalogUrl, mergeAssetTags, normalizeTopics } from "@shared/catalog";
 import { nonRotationPost } from "../services/catalog-rotation";
 
@@ -5229,17 +5230,7 @@ Structure your response using these exact delimiters:
     });
   });
 
-  app.get("/api/email/saved", async (req, res) => {
-    if (!await guardFeature(req, res, "emailNewsletters")) return;
-    const ctx = await getRequestContext(req);
-    const rows = await db.select().from(generatedEmails)
-      .where(and(
-        eq(generatedEmails.tenantDomain, ctx.tenantDomain),
-        eq(generatedEmails.marketId, ctx.marketId),
-      ))
-      .orderBy(desc(generatedEmails.createdAt));
-    res.json(rows);
-  });
+  registerNewsletterReadRoutes(app, guardFeature);
 
   app.post("/api/email/saved", async (req, res) => {
     if (!await guardFeature(req, res, "emailNewsletters")) return;
