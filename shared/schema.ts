@@ -5,6 +5,7 @@ import { z } from "zod";
 import { relations } from "drizzle-orm";
 import type { EventPresence, MeetingBrief, MeetingContact, MeetingDraftContext, CalendarInvitationState } from "./conference-meetings";
 import type { OutcomeInput } from "./win-loss";
+import type { RotationPlan } from "./catalog";
 
 export const salesOutcomes = pgTable("sales_outcomes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -2617,6 +2618,7 @@ export type InsertSolutionArea = z.infer<typeof insertSolutionAreaSchema>;
 // group "all workshops + case studies + apps + models" without inferring
 // from user-defined category strings or file mime types.
 export const CONTENT_ASSET_TYPES = [
+  "landing_page",
   "workshop",
   "case_study",
   "app",
@@ -3247,6 +3249,9 @@ export const campaigns = pgTable("campaigns", {
   // news are excluded from the AI prompt. Use for content-specific campaigns
   // (e.g. promoting a blog post) where broad GTM context would dilute the message.
   briefOnlyMode: boolean("brief_only_mode").notNull().default(false),
+  rotationPlan: jsonb("rotation_plan").$type<RotationPlan>(),
+  rotationRunToken: text("rotation_run_token"),
+  rotationRunExpiresAt: timestamp("rotation_run_expires_at"),
   postGenerationJobId: varchar("post_generation_job_id").references(() => scheduledJobRuns.id, { onDelete: "set null" }),
   // Parent/child hierarchy: a mainline campaign can own child social campaigns.
   // NULL means standalone. On delete set null so archiving the parent does not
@@ -3258,6 +3263,49 @@ export const campaigns = pgTable("campaigns", {
 }, (table) => ({
   tenantMarketStatusIdx: index("campaigns_tenant_market_status_idx").on(table.tenantDomain, table.marketId, table.status),
 }));
+
+export const contentTopicTags = pgTable("content_topic_tags", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  marketId: varchar("market_id").notNull().references(() => markets.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+}, t => ({ scope: uniqueIndex("content_topic_tags_scope_idx").on(t.tenantDomain, t.marketId, t.normalizedName) }));
+
+export interface CatalogImportRowData {
+  title?: string; description?: string; content?: string; leadImageUrl?: string | null; imageWarning?: string;
+}
+export const catalogImports = pgTable("catalog_imports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  marketId: varchar("market_id").notNull().references(() => markets.id, { onDelete: "cascade" }),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export const catalogImportRows = pgTable("catalog_import_rows", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  importId: varchar("import_id").notNull().references(() => catalogImports.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  canonicalUrl: text("canonical_url").notNull(),
+  status: text("status").notNull().default("pending"),
+  error: text("error"),
+  data: jsonb("data").$type<CatalogImportRowData>(),
+  assetId: varchar("asset_id").references(() => contentAssets.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, t => ({ url: uniqueIndex("catalog_import_rows_url_idx").on(t.importId, t.canonicalUrl) }));
+
+export const campaignRotationSlots = pgTable("campaign_rotation_slots", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  campaignId: varchar("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+  planId: text("plan_id").notNull(),
+  date: text("date").notNull(),
+  assetId: varchar("asset_id").notNull().references(() => contentAssets.id, { onDelete: "restrict" }),
+  socialAccountId: varchar("social_account_id").notNull().references(() => socialAccounts.id, { onDelete: "restrict" }),
+  scheduledAt: timestamp("scheduled_at").notNull(),
+  status: text("status").notNull().default("pending"),
+  postId: varchar("post_id").references((): AnyPgColumn => generatedPosts.id, { onDelete: "set null" }),
+  error: text("error"),
+}, t => ({ slot: uniqueIndex("campaign_rotation_slots_identity_idx").on(t.campaignId, t.planId, t.date, t.socialAccountId) }));
 
 export const campaignsRelations = relations(campaigns, ({ one, many }) => ({
   createdByUser: one(users, {

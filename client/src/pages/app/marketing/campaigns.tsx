@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useSyncExternalStore } from "react";
 import { PersonalViewControls } from "@/components/personal-view-controls";
 import { usePersonalViews } from "@/hooks/use-personal-views";
 import { marketingCampaignViewSchema, marketingCampaignViewDefaults } from "@/lib/personal-view-schemas";
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabMarketId, getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { LayoutList, Plus, ArrowRight, Lock, Calendar, ChevronRight, ChevronLeft, Check, Copy, Search, Sparkles, Network, Share2, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ChevronDown, Package } from "lucide-react";
 import { format, addDays } from "date-fns";
+import { matchesTopicFilter } from "@/components/marketing/catalog-selection";
 
 interface Campaign {
   id: string;
@@ -99,9 +100,11 @@ interface ContentAsset {
   title: string;
   description?: string;
   leadImageUrl?: string;
-  categoryId?: string;
+  url?: string;
   status?: string;
+  categoryId?: string;
   createdAt?: string;
+  tags?: { topics?: string[]; seasons?: string[]; locations?: string[] };
 }
 
 interface ContentCategory {
@@ -113,6 +116,7 @@ interface SocialAccount {
   id: string;
   platform: string;
   accountName: string;
+  status?: string;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -162,6 +166,8 @@ export default function CampaignsPage() {
   const searchString = useSearch();
   const params = new URLSearchParams(searchString);
   const preselectedAssetId = params.get("preselect");
+  const handedAssetIds = Array.from(new Set((params.get("assets") || "").split(",").filter(Boolean)));
+  const initialAssetIds = handedAssetIds.length ? handedAssetIds : preselectedAssetId ? [preselectedAssetId] : [];
   const briefingAction = params.get("briefingAction");
   const recommendationContext = params.get("recommendation");
   const prefillContext = briefingAction
@@ -172,13 +178,15 @@ export default function CampaignsPage() {
 
   // Open the create flow immediately when arriving from a preselected asset
   // or an "Act on this insight" handoff (briefing/recommendation prefill).
-  const isInstant = !!preselectedAssetId || !!prefillContext;
+  const isInstant = initialAssetIds.length > 0 || !!prefillContext;
   const [addOpen, setAddOpen] = useState(isInstant);
   const [step, setStep] = useState(0);
   const [stepAttempted, setStepAttempted] = useState<Record<number, boolean>>({});
   const [assetSearch, setAssetSearch] = useState("");
   const [assetCategoryFilter, setAssetCategoryFilter] = useState<string>("all");
   const [assetDateRange, setAssetDateRange] = useState<string>("all");
+  const [assetTopicFilter, setAssetTopicFilter] = useState<string[]>([]);
+  const [assetTagMatch, setAssetTagMatch] = useState<"any" | "all">("any");
   const [form, setForm] = useState({
     name: prefillContext ? `Campaign: ${(briefingAction || recommendationContext || "").substring(0, 50)}` : "",
     description: prefillContext,
@@ -186,7 +194,7 @@ export default function CampaignsPage() {
     objective: prefillContext,
     goal: "",
     selectedPersonaIds: [] as string[],
-    selectedAssetIds: preselectedAssetId ? [preselectedAssetId] : [] as string[],
+    selectedAssetIds: initialAssetIds,
     selectedSocialIds: [] as string[],
     selectedProductIds: [] as string[],
     startDate: format(new Date(), "yyyy-MM-dd"),
@@ -194,7 +202,15 @@ export default function CampaignsPage() {
     includeSaturday: false,
     includeSunday: false,
     briefOnlyMode: false,
+    dailyRotation: false,
+    postingTime: "09:00",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   });
+  const contextSnapshot = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
+  const contextRef = useRef(contextSnapshot);
+  const initialContextRef = useRef(contextSnapshot);
+  const formContextRef = useRef(contextSnapshot);
+  contextRef.current = contextSnapshot;
 
   // Campaign ideation (step 0 assist): scan news + intelligence + grounding to
   // suggest candidate campaigns the user can adopt or bypass.
@@ -206,6 +222,21 @@ export default function CampaignsPage() {
   // creation as "founding signals". Cleared on reset.
   const [ideaNews, setIdeaNews] = useState<SubjectNews[]>([]);
   const [adoptedIdea, setAdoptedIdea] = useState<CampaignIdea | null>(null);
+  useEffect(() => {
+    if (initialContextRef.current === contextSnapshot) return;
+    initialContextRef.current = contextSnapshot;
+    formContextRef.current = contextSnapshot;
+    setAddOpen(false);
+    setForm({
+      name: "", description: prefillContext, campaignType: "theme", objective: prefillContext, goal: "",
+      selectedPersonaIds: [], selectedAssetIds: [], selectedSocialIds: [], selectedProductIds: [],
+      startDate: format(new Date(), "yyyy-MM-dd"), numberOfDays: 7, includeSaturday: false, includeSunday: false,
+      briefOnlyMode: false, dailyRotation: false, postingTime: "09:00", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    });
+    setStep(0); setStepAttempted({}); setAssetSearch(""); setAssetCategoryFilter("all"); setAssetDateRange("all");
+    setAssetTopicFilter([]); setAssetTagMatch("any"); setIdeaMessage(prefillContext); setIdeaSubjects("");
+    setIdeas(null); setIdeaAsOf(null); setIdeaNews([]); setAdoptedIdea(null);
+  }, [contextSnapshot, prefillContext]);
 
   const stepFieldErrors = useMemo(() => {
     const result = stepSchemas[step].safeParse(form as any);
@@ -233,18 +264,23 @@ export default function CampaignsPage() {
       name: "", description: "",
       campaignType: "theme", objective: "", goal: "",
       selectedPersonaIds: [],
-      selectedAssetIds: preselectedAssetId ? [preselectedAssetId] : [],
+      selectedAssetIds: initialAssetIds,
       selectedSocialIds: [],
       selectedProductIds: [],
       startDate: format(new Date(), "yyyy-MM-dd"),
       numberOfDays: 7, includeSaturday: false, includeSunday: false,
       briefOnlyMode: false,
+      dailyRotation: false,
+      postingTime: "09:00",
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     });
     setStep(0);
     setStepAttempted({});
     setAssetSearch("");
     setAssetCategoryFilter("all");
     setAssetDateRange("all");
+    setAssetTopicFilter([]);
+    setAssetTagMatch("any");
     setIdeaMessage(prefillContext);
     setIdeaSubjects("");
     setIdeas(null);
@@ -267,7 +303,7 @@ export default function CampaignsPage() {
   }, [debouncedCampaignSearch, CAMPAIGNS_PAGE_SIZE, statusFilter]);
 
   const { data: campaignsPage, isLoading } = useQuery<PaginatedEnvelope<Campaign>>({
-    queryKey: ["/api/campaigns", getTabMarketId(), "paginated", { page: campaignPage, pageSize: CAMPAIGNS_PAGE_SIZE, q: debouncedCampaignSearch, status: statusFilter }],
+    queryKey: ["/api/campaigns", contextSnapshot, getTabMarketId(), "paginated", { page: campaignPage, pageSize: CAMPAIGNS_PAGE_SIZE, q: debouncedCampaignSearch, status: statusFilter }],
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(campaignPage), pageSize: String(CAMPAIGNS_PAGE_SIZE) });
       if (debouncedCampaignSearch) params.set("q", debouncedCampaignSearch);
@@ -285,16 +321,20 @@ export default function CampaignsPage() {
   const campaignsHasMore = campaignsPage?.hasMore ?? false;
 
   const { data: allAssets = [] } = useQuery<ContentAsset[]>({
-    queryKey: ["/api/content-assets", getTabMarketId()],
+    queryKey: ["/api/content-assets", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/content-assets", { credentials: "include" });
       return r.ok ? r.json() : [];
     },
     enabled: isAllowed,
   });
+  const { data: topicTags = [] } = useQuery<string[]>({
+    queryKey: ["/api/content-topic-tags", contextSnapshot, getTabMarketId()],
+    queryFn: async () => { const r = await fetch("/api/content-topic-tags", { credentials: "include" }); return r.ok ? r.json() : []; },
+  });
 
   const { data: categories = [] } = useQuery<ContentCategory[]>({
-    queryKey: ["/api/content-categories", getTabMarketId()],
+    queryKey: ["/api/content-categories", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/content-categories", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -303,7 +343,7 @@ export default function CampaignsPage() {
   });
 
   const { data: personasRaw = [] } = useQuery<Persona[]>({
-    queryKey: ["/api/personas", getTabMarketId()],
+    queryKey: ["/api/personas", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/personas", { credentials: "include" });
       if (!r.ok) return [];
@@ -342,8 +382,11 @@ export default function CampaignsPage() {
         (a.description || "").toLowerCase().includes(q)
       );
     }
+    if (assetTopicFilter.length) {
+      list = list.filter(a => matchesTopicFilter(a.tags?.topics, assetTopicFilter, assetTagMatch));
+    }
     return list;
-  }, [activeAssets, assetSearch, assetCategoryFilter, assetDateRange]);
+  }, [activeAssets, assetSearch, assetCategoryFilter, assetDateRange, assetTopicFilter, assetTagMatch]);
 
   const categoryName = (id?: string) => categories.find(c => c.id === id)?.name;
 
@@ -359,7 +402,7 @@ export default function CampaignsPage() {
   }, [isInstant, preselectedAssetId, allAssets]);
 
   const { data: allSocialAccounts = [] } = useQuery<SocialAccount[]>({
-    queryKey: ["/api/social-accounts", getTabMarketId()],
+    queryKey: ["/api/social-accounts", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/social-accounts", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -368,7 +411,7 @@ export default function CampaignsPage() {
   });
 
   const { data: marketProducts = [] } = useQuery<MarketProduct[]>({
-    queryKey: ["/api/marketing/products", getTabMarketId()],
+    queryKey: ["/api/marketing/products", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/marketing/products", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -391,9 +434,22 @@ export default function CampaignsPage() {
     if (!form.startDate || !form.numberOfDays) return null;
     return calculateEndDate(form.startDate, form.numberOfDays, form.includeSaturday, form.includeSunday);
   }, [form.startDate, form.numberOfDays, form.includeSaturday, form.includeSunday]);
+  const rotationAssetsValid = form.selectedAssetIds.length > 0 && form.selectedAssetIds.every(assetId => {
+    const asset = allAssets.find(item => item.id === assetId);
+    return !!asset && asset.status !== "archived" && !!asset.url && !!asset.leadImageUrl;
+  });
+  const rotationAccountsValid = form.selectedSocialIds.length > 0 && form.selectedSocialIds.every(accountId => {
+    const account = allSocialAccounts.find(item => item.id === accountId);
+    return !!account && (!account.status || account.status === "active");
+  });
+  const currentDate = new Date();
+  const localToday = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, "0")}-${String(currentDate.getDate()).padStart(2, "0")}`;
+  const rotationStartDateValid = form.startDate >= localToday;
 
   const createMutation = useMutation({
     mutationFn: async () => {
+      const startedInContext = getTabContextSnapshot();
+      if (startedInContext !== contextRef.current || startedInContext !== formContextRef.current) throw new Error("Workspace changed. Reopen the campaign form in the selected workspace.");
       const endDate = computedEndDate ? computedEndDate.toISOString() : undefined;
       const r = await fetch("/api/campaigns", {
         method: "POST",
@@ -426,13 +482,33 @@ export default function CampaignsPage() {
         try { msg = JSON.parse(text).error || msg; } catch { msg = text || msg; }
         throw new Error(msg);
       }
-      return r.json();
+      const campaign = await r.json() as { id: string };
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed before the campaign could finish. Reopen it in the selected workspace.");
+      return { campaign, startedInContext };
     },
-    onSuccess: (data: { id: string }) => {
+    onSuccess: async ({ campaign, startedInContext }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
+      if (startedInContext !== getTabContextSnapshot()) return;
+      const rotationSetup = form.dailyRotation;
+      if (rotationSetup) {
+        try {
+          const response = await fetch(`/api/campaigns/${campaign.id}/rotation`, {
+            method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              startDate: form.startDate, numberOfDays: Number(form.numberOfDays), postingTime: form.postingTime, timeZone: form.timeZone,
+              includeSaturday: form.includeSaturday, includeSunday: form.includeSunday,
+              assetIds: [...form.selectedAssetIds], accountIds: [...form.selectedSocialIds],
+            }),
+          });
+          if (startedInContext !== getTabContextSnapshot()) return;
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "Rotation plan could not be saved");
+        } catch (error) {
+          toast({ title: "Campaign created; rotation setup needs attention", description: error instanceof Error ? error.message : "Open the campaign to set up its rotation.", variant: "destructive" });
+        }
+      }
       setAddOpen(false);
       resetForm();
-      setLocation(`/app/marketing/campaigns/${data.id}`);
+      setLocation(`/app/marketing/campaigns/${campaign.id}${rotationSetup ? "?rotationSetup=1" : ""}`);
     },
     onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -866,6 +942,13 @@ export default function CampaignsPage() {
                       <option value="1y">Last Year</option>
                     </select>
                   </div>
+                  {topicTags.length > 0 && <div className="space-y-2 rounded-md border bg-muted/20 p-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 text-xs text-muted-foreground">Topics</span>
+                      {topicTags.map(tag => <Button key={tag} type="button" size="sm" variant={assetTopicFilter.includes(tag) ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={() => setAssetTopicFilter(prev => prev.includes(tag) ? prev.filter(x => x !== tag) : [...prev, tag])}>{tag}</Button>)}
+                      <select aria-label="Topic matching rule" value={assetTagMatch} onChange={e => setAssetTagMatch(e.target.value as "any" | "all")} className="ml-auto h-7 rounded border bg-background px-2 text-xs"><option value="any">Match any</option><option value="all">Match all</option></select>
+                    </div>
+                  </div>}
                   {activeAssets.length === 0 ? (
                     <p className="text-sm text-muted-foreground text-center py-6">No content assets available. Add assets in Digital/Web Assets first.</p>
                   ) : filteredAssets.length === 0 ? (
@@ -890,13 +973,14 @@ export default function CampaignsPage() {
                           )}
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium leading-tight truncate">{asset.title}</p>
-                            <div className="flex items-center gap-1.5 mt-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                               {categoryName(asset.categoryId) && (
                                 <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">{categoryName(asset.categoryId)}</span>
                               )}
                               {asset.createdAt && (
                                 <span className="text-[10px] text-muted-foreground">{format(new Date(asset.createdAt), "MMM d, yyyy")}</span>
                               )}
+                              {asset.tags?.topics?.slice(0, 3).map(topic => <Badge key={topic} variant="secondary" className="px-1 py-0 text-[9px]">{topic}</Badge>)}
                             </div>
                           </div>
                         </label>
@@ -1022,10 +1106,33 @@ export default function CampaignsPage() {
                     </div>
                   )}
 
+                  <div className={`rounded-lg border p-3 space-y-3 ${form.dailyRotation ? "border-primary/35 bg-primary/[0.035]" : "bg-muted/20"}`}>
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <Switch checked={form.dailyRotation} onCheckedChange={v => setForm(f => ({ ...f, dailyRotation: v }))} />
+                      <span><span className="block text-sm font-medium">Daily catalog rotation</span><span className="block text-xs text-muted-foreground">Feature one selected artwork per eligible day, then create one review draft per account. Dates stay as a preview until confirmed.</span></span>
+                    </label>
+                    {form.dailyRotation && <>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div><Label>Posting time</Label><Input type="time" value={form.postingTime} onChange={e => setForm(f => ({ ...f, postingTime: e.target.value }))} /></div>
+                        <div><Label>Timezone (IANA)</Label><Input value={form.timeZone} onChange={e => setForm(f => ({ ...f, timeZone: e.target.value }))} placeholder="America/Los_Angeles" /></div>
+                      </div>
+                      <div className="rounded-md bg-background/70 p-2.5">
+                        <p className="text-xs font-medium">Rotation preview</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{form.numberOfDays} eligible days × {form.selectedSocialIds.length} accounts = {form.numberOfDays * form.selectedSocialIds.length} planned drafts. Artwork repeats only after a full pass where possible.</p>
+                        {form.selectedAssetIds.length > form.numberOfDays && <p className="mt-1 text-xs text-amber-700">Short run: {form.selectedAssetIds.length - form.numberOfDays} print(s) will not appear. The saved randomized preview names exactly which prints are uncovered.</p>}
+                        {!form.selectedAssetIds.length || !form.selectedSocialIds.length ? <p className="mt-1 text-xs text-destructive">Select at least one source asset and one publishing account.</p> : null}
+                        {!rotationAssetsValid && form.selectedAssetIds.length > 0 && <p className="mt-1 text-xs text-destructive">Every rotation print needs an active asset, purchase-page URL, and artwork image. Update the assets first.</p>}
+                        {!rotationAccountsValid && form.selectedSocialIds.length > 0 && <p className="mt-1 text-xs text-destructive">Choose active social accounts for this rotation.</p>}
+                        {!rotationStartDateValid && <p className="mt-1 text-xs text-destructive">Choose a future start date so generated drafts can be confirmed.</p>}
+                      </div>
+                    </>}
+                  </div>
+
                   <div className="border rounded-lg p-3 bg-muted/30 space-y-1">
                     <p className="text-xs font-medium">Summary</p>
                     <p className="text-xs text-muted-foreground">{form.selectedAssetIds.length} asset(s), {form.selectedSocialIds.length} social account(s)</p>
                     <p className="text-xs text-muted-foreground">{form.numberOfDays} days, {form.includeSaturday ? "incl." : "excl."} Saturday, {form.includeSunday ? "incl." : "excl."} Sunday</p>
+                    {form.dailyRotation && <p className="text-xs font-medium text-primary">Daily print rotation · {form.postingTime} {form.timeZone}</p>}
                   </div>
 
                   <div className="flex gap-2">
@@ -1034,7 +1141,7 @@ export default function CampaignsPage() {
                     </Button>
                     <Button
                       className="flex-1"
-                      disabled={!form.name.trim() || createMutation.isPending}
+                      disabled={!form.name.trim() || createMutation.isPending || (form.dailyRotation && (!rotationAssetsValid || !rotationAccountsValid || !rotationStartDateValid || !form.timeZone.trim()))}
                       onClick={() => {
                         if (!isStepValid) {
                           setStepAttempted((prev) => ({ ...prev, [step]: true }));

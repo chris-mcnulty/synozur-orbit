@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { rollupPosts, batchSourceOf } from "@shared/social-rollup";
 import { isUnusedSocialPost } from "@shared/unused-social-posts";
 import { deriveBulkDeliveryScope, postPassesScopeFilters as _postPassesScopeFilters } from "@/lib/bulk-delivery-scope";
@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId } from "@/lib/tabContext";
+import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { Link, useParams, useLocation, useSearch } from "wouter";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import {
@@ -114,6 +115,8 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { format, addDays } from "date-fns";
+import { CampaignRotationPlanner } from "@/components/marketing/CampaignRotationPlanner";
+import { matchesTopicFilter } from "@/components/marketing/catalog-selection";
 
 interface CampaignRollup {
   emailCount: number;
@@ -146,6 +149,7 @@ interface Campaign {
   alwaysHashtags?: string[];
   parentCampaignId?: string | null;
   briefOnlyMode?: boolean;
+  rotationPlan?: Record<string, unknown> | null;
   thematicUrl?: string | null;
   thematicBrief?: string | null;
   foundingSignals?: FoundingSignals | null;
@@ -272,10 +276,12 @@ interface ContentAsset {
   url?: string;
   fileUrl?: string;
   leadImageUrl?: string;
+  status?: string;
   assetType?: string;
   categoryId?: string | null;
   assetDate?: string | null;
   isExternal?: boolean;
+  tags?: { topics?: string[]; seasons?: string[]; locations?: string[] };
 }
 
 interface SocialAccount {
@@ -362,6 +368,7 @@ function saveAccountIds(campaignId: string, ids: string[] | null): void {
 
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const contextSnapshot = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
@@ -373,6 +380,8 @@ export default function CampaignDetailPage() {
   const [imagePickerPostId, setImagePickerPostId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [assetSearch, setAssetSearch] = useState("");
+  const [assetTopicFilter, setAssetTopicFilter] = useState<string[]>([]);
+  const [assetTagMatch, setAssetTagMatch] = useState<"any" | "all">("any");
   const [brandAssetCategoryFilter, setBrandAssetCategoryFilter] = useState("all");
   const [brandAssetSearch, setBrandAssetSearch] = useState("");
   const [postFilter, setPostFilter] = useState<string>(() => filterFromSearch(window.location.search) ?? "active");
@@ -521,6 +530,15 @@ export default function CampaignDetailPage() {
 
   // Brief source navigation — highlights the source brief in the Content Plan tab
   const [highlightedBriefId, setHighlightedBriefId] = useState<string | null>(null);
+  const detailContextRef = useRef(contextSnapshot);
+  useEffect(() => {
+    if (detailContextRef.current === contextSnapshot) return;
+    detailContextRef.current = contextSnapshot;
+    setAssetSearch(""); setAssetTopicFilter([]);
+    setRvSelectedIds(new Set()); setPostSelectedIds(new Set());
+    setSelectedBrandImageIds([]); setSelectedPersonaIds([]);
+    setGenerateDialogOpen(false); setQuickGenerateOpen(false);
+  }, [contextSnapshot]);
 
   // Link / unlink event state
   const [linkEventOpen, setLinkEventOpen] = useState(false);
@@ -528,13 +546,14 @@ export default function CampaignDetailPage() {
   const [unlinkEventConfirmId, setUnlinkEventConfirmId] = useState<string | null>(null);
 
   const { data: campaign, isLoading } = useQuery<Campaign>({
-    queryKey: [`/api/campaigns/${id}`],
+    queryKey: [`/api/campaigns/${id}`, contextSnapshot],
     queryFn: async () => {
       const r = await fetch(`/api/campaigns/${id}`, { credentials: "include" });
       if (!r.ok) throw new Error("Campaign not found");
       return r.json();
     },
   });
+  const rotationMode = !!campaign?.rotationPlan;
 
   // Hub tab: planning-hub data for this campaign
   const { data: hub, isLoading: hubLoading } = useQuery<HubResponse>({
@@ -750,16 +769,20 @@ export default function CampaignDetailPage() {
   });
 
   const { data: allAssets = [] } = useQuery<ContentAsset[]>({
-    queryKey: ["/api/content-assets", getTabMarketId()],
+    queryKey: ["/api/content-assets", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/content-assets", { credentials: "include" });
       return r.ok ? r.json() : [];
     },
   });
+  const { data: topicTags = [] } = useQuery<string[]>({
+    queryKey: ["/api/content-topic-tags", contextSnapshot, getTabMarketId()],
+    queryFn: async () => { const r = await fetch("/api/content-topic-tags", { credentials: "include" }); return r.ok ? r.json() : []; },
+  });
 
   // Content-library categories, for filtering the content tab of the image picker.
   const { data: contentCategories = [] } = useQuery<{ id: string; name: string }[]>({
-    queryKey: ["/api/content-categories", getTabMarketId()],
+    queryKey: ["/api/content-categories", contextSnapshot, getTabMarketId()],
     queryFn: async () => {
       const r = await fetch("/api/content-categories", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -769,7 +792,7 @@ export default function CampaignDetailPage() {
   const { data: allSocialAccounts = [] } = useQuery<SocialAccount[]>({
     // includeInactive: posts may still reference a disconnected/replaced
     // account — we need its name for filters/badges instead of a raw GUID.
-    queryKey: ["/api/social-accounts", getTabMarketId(), "includeInactive"],
+    queryKey: ["/api/social-accounts", contextSnapshot, getTabMarketId(), "includeInactive"],
     queryFn: async () => {
       const r = await fetch("/api/social-accounts?includeInactive=true", { credentials: "include" });
       return r.ok ? r.json() : [];
@@ -815,6 +838,9 @@ export default function CampaignDetailPage() {
       return r.ok ? r.json() : [];
     },
   });
+  useEffect(() => {
+    if (rotationMode) queryClient.invalidateQueries({ queryKey: ["/api/campaigns", id, "rotation"] });
+  }, [id, rotationMode, posts.length, queryClient]);
 
   // Post deep-link: ?post=<id> (always paired with #posts in the URL).
   // preReveal fires first — switching to the posts tab + clearing all filters
@@ -1429,11 +1455,19 @@ export default function CampaignDetailPage() {
 
   const editCampaignMutation = useMutation({
     mutationFn: async (data: { name: string; description?: string; campaignType?: string; objective?: string | null; goal?: string | null; startDate?: string | null; endDate?: string | null; numberOfDays?: number | null; includeSaturday?: boolean; includeSunday?: boolean; briefOnlyMode?: boolean; alwaysHashtags?: string[]; thematicUrl?: string | null; thematicBrief?: string | null }) => {
+      const payload = { ...data };
+      if (rotationMode) {
+        delete payload.startDate;
+        delete payload.endDate;
+        delete payload.numberOfDays;
+        delete payload.includeSaturday;
+        delete payload.includeSunday;
+      }
       const r = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
       });
       if (!r.ok) throw new Error((await r.json()).error);
       return r.json();
@@ -2134,7 +2168,8 @@ export default function CampaignDetailPage() {
   const linkedSocialIds = new Set(campaign?.socialAccounts.map(a => a.socialAccountId) ?? []);
   const availableAssets = allAssets.filter(a => !linkedAssetIds.has(a.id));
   const filteredAvailableAssets = availableAssets.filter(a =>
-    !assetSearch || a.title?.toLowerCase().includes(assetSearch.toLowerCase()) || a.description?.toLowerCase().includes(assetSearch.toLowerCase())
+    (!assetSearch || a.title?.toLowerCase().includes(assetSearch.toLowerCase()) || a.description?.toLowerCase().includes(assetSearch.toLowerCase()))
+    && matchesTopicFilter(a.tags?.topics, assetTopicFilter, assetTagMatch)
   );
   // includeInactive is needed above to resolve labels for historical posts,
   // but retired/replaced rows must never be offered as new campaign targets.
@@ -2202,6 +2237,7 @@ export default function CampaignDetailPage() {
   };
 
   const openGenerateFromBrief = (brief: ContentBrief) => {
+    if (rotationMode) return;
     const parts: string[] = [`Brief: ${brief.title}`];
     if (brief.summary) parts.push(`Summary: ${brief.summary}`);
     if (brief.demandSignal) parts.push(`Why this matters: ${brief.demandSignal}`);
@@ -2489,7 +2525,7 @@ export default function CampaignDetailPage() {
             )}
           </div>
           <div className="flex items-center gap-2">
-            <Button
+            {!rotationMode && <Button
               variant="outline"
               size="sm"
               className="gap-1.5"
@@ -2498,7 +2534,7 @@ export default function CampaignDetailPage() {
             >
               <Sparkles className="w-3.5 h-3.5" />
               Quick Generate
-            </Button>
+            </Button>}
             <Button
               variant="outline"
               size="sm"
@@ -2565,6 +2601,14 @@ export default function CampaignDetailPage() {
             </Select>
           </div>
         </div>
+
+        {campaign && <CampaignRotationPlanner
+          campaignId={id}
+          assets={campaign.assets.map(ref => allAssets.find(asset => asset.id === ref.assetId)).filter((asset): asset is ContentAsset => !!asset).map(asset => ({ id: asset.id, title: asset.title, leadImageUrl: asset.leadImageUrl, url: asset.url, status: asset.status }))}
+          accounts={campaign.socialAccounts.map(ref => allSocialAccounts.find(account => account.id === ref.socialAccountId)).filter((account): account is SocialAccount => !!account).map(account => ({ id: account.id, platform: account.platform, accountName: account.accountName, status: account.status }))}
+          initial={{ startDate: campaign.startDate, numberOfDays: campaign.numberOfDays, includeSaturday: campaign.includeSaturday, includeSunday: campaign.includeSunday }}
+          autoOpen={new URLSearchParams(searchStr).get("rotationSetup") === "1"}
+        />}
 
         {/* Conference origin banner — shown when this campaign was auto-created from one or more events */}
         {linkedEvents.length > 0 ? (
@@ -3107,7 +3151,7 @@ export default function CampaignDetailPage() {
                           {/* Generate social posts directly from this brief — opens the
                               generate dialog pre-populated with the brief's context so the
                               user never has to leave the campaign page. */}
-                          <Button
+                          {!rotationMode && <Button
                             variant="outline"
                             size="sm"
                             className="gap-1.5"
@@ -3121,7 +3165,7 @@ export default function CampaignDetailPage() {
                             ) : (
                               <><Share2 className="w-3 h-3" />Generate posts</>
                             )}
-                          </Button>
+                          </Button>}
                           <Button
                             variant="outline"
                             size="sm"
@@ -3437,14 +3481,14 @@ export default function CampaignDetailPage() {
           {/* Social Posts */}
           <TabsContent value="posts" className="space-y-4">
             <div className="flex items-center gap-3">
-              <Button
+              {!rotationMode && <Button
                 onClick={() => { setGenerateDialogAccountIds(loadSavedAccountIds(id)); setGenerateMode(campaign && campaign.assets.length > 0 ? "asset" : "thematic"); setGenerateDialogOpen(true); }}
                 disabled={isGenerating || generatePostsMutation.isPending}
                 className="gap-2"
                 data-testid="button-generate-posts"
               >
                 {isGenerating ? <><Loader2 className="w-4 h-4 animate-spin" />{postsGenLabel}</> : <><Sparkles className="w-4 h-4" />Generate Posts</>}
-              </Button>
+              </Button>}
               <Button
                 variant="outline"
                 onClick={() => {
@@ -3529,7 +3573,7 @@ export default function CampaignDetailPage() {
                   <RefreshCw className="w-3.5 h-3.5" />
                 </Button>
               )}
-              {posts.length > 0 && campaign?.startDate && (campaign?.numberOfDays || campaign?.endDate) && (() => {
+              {!rotationMode && posts.length > 0 && campaign?.startDate && (campaign?.numberOfDays || campaign?.endDate) && (() => {
                 const activePosts = posts.filter(p => p.status !== "deleted" && p.status !== "rejected");
                 const unscheduledCount = activePosts.filter(p => !p.scheduledDate).length;
                 const needsScheduling = unscheduledCount > 0 && jobStatus?.status === "completed";
@@ -4798,7 +4842,7 @@ export default function CampaignDetailPage() {
                   <span className="text-xs text-muted-foreground shrink-0 ml-3">{availableAssets.length} available</span>
                 </div>
                 <div className="border rounded-lg overflow-hidden">
-                  <div className="p-2 border-b bg-muted/30">
+                  <div className="p-2 border-b bg-muted/30 space-y-2">
                     <Input
                       placeholder="Search assets…"
                       value={assetSearch}
@@ -4806,6 +4850,11 @@ export default function CampaignDetailPage() {
                       className="h-8 text-sm"
                       data-testid="input-asset-search"
                     />
+                    {topicTags.length > 0 && <div className="flex flex-wrap items-center gap-1">
+                      <span className="mr-1 text-[11px] text-muted-foreground">Topic</span>
+                      {topicTags.map(tag => <Button key={tag} size="sm" variant={assetTopicFilter.includes(tag) ? "default" : "outline"} className="h-6 px-2 text-[10px]" onClick={() => setAssetTopicFilter(prev => prev.includes(tag) ? prev.filter(x => x !== tag) : [...prev, tag])}>{tag}</Button>)}
+                      <select aria-label="Topic matching rule" value={assetTagMatch} onChange={e => setAssetTagMatch(e.target.value as "any" | "all")} className="ml-auto h-6 rounded border bg-background px-1 text-[10px]"><option value="any">Any</option><option value="all">All</option></select>
+                    </div>}
                   </div>
                   <div className="divide-y max-h-72 overflow-y-auto">
                     {filteredAvailableAssets.length === 0 ? (
@@ -6174,6 +6223,7 @@ export default function CampaignDetailPage() {
                 data-testid="input-edit-campaign-goal"
               />
             </div>
+            {!rotationMode && <>
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label htmlFor="edit-campaign-start">Start Date</Label>
@@ -6226,6 +6276,7 @@ export default function CampaignDetailPage() {
                 Include Sundays
               </label>
             </div>
+            </>}
             <div className="flex items-start justify-between gap-4 rounded-md border p-3">
               <div className="flex-1 min-w-0">
                 <Label htmlFor="edit-brief-only-mode" className="font-medium cursor-pointer">Focus on campaign content only</Label>

@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../../db", () => {
   const db: any = {
+    execute: async () => [],
     select: () => {
       const rows = state.reads.shift() ?? [];
       const chain: any = {

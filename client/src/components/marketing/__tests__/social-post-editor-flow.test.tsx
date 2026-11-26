@@ -275,6 +275,7 @@ function makeFetchStub(
     // Pipeline sources
     if (method === "GET" && url.includes("/api/email/saved")) return ok([]);
     if (method === "GET" && url.includes("/api/content-briefs")) return ok([]);
+    if (method === "GET" && /\/api\/campaigns\/[^/]+\/rotation$/.test(url)) return ok({ plan: null, slots: [], running: false });
     if (method === "GET" && url.includes("/api/campaigns")) return ok([]);
     if (method === "GET" && url.includes("/api/brand-assets")) return ok([]);
     // Catch-all for other GET calls (content-assets, categories, personas, etc.)
@@ -380,6 +381,31 @@ function renderEditor(props: Partial<React.ComponentProps<typeof SocialPostEdito
   );
   return { onClose, onChanged };
 }
+
+describe("SocialPostEditor — confirmed rotation review", () => {
+  it.each([
+    ["save", "draft"], ["approve", "draft"], ["publish-now", "approved"],
+  ])("%s preserves the confirmed date and account", async (action, status) => {
+    const { stub, calls } = makeFetchStub([], {
+      ...DRAFT_FULL_POST, rotationSlotId: "slot-1", scheduledDate: "2030-01-15T09:00:00.000Z", exactSchedule: true, status,
+    });
+    vi.stubGlobal("fetch", stub);
+    renderEditor();
+    await waitForEditorReady();
+    expect(screen.getByTestId("edit-dialog-rotation-schedule")).toBeDefined();
+    expect(screen.queryByTestId("edit-dialog-scheduled-date")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByTestId(`edit-dialog-${action}`)); });
+    await waitFor(() => {
+      const patch = calls.find(c => c.method === "PATCH" && c.url.includes("/api/generated-posts/post-abc"));
+      expect(patch).toBeDefined();
+      expect(patch!.body).not.toHaveProperty("scheduledDate");
+      expect(patch!.body).not.toHaveProperty("socialAccountId");
+      expect(patch!.body).not.toHaveProperty("exactSchedule");
+      if (action === "approve") expect(patch!.body).toHaveProperty("status", "approved");
+      if (action === "publish-now") expect(calls.some(c => c.method === "POST" && c.url.endsWith("/publish"))).toBe(true);
+    });
+  });
+});
 
 describe("SocialPostEditor — save mutation", () => {
   it("fires PATCH /api/generated-posts/:id when Save changes is clicked", async () => {

@@ -456,7 +456,7 @@ export async function tickMarketingPublishWorker(): Promise<{ processed: number;
       // Group by minute bucket
       const groups = new Map<number, Array<{ postId: string; baseTime: Date }>>();
       for (const { post } of candidates) {
-        if (!post.scheduledDate) continue;
+        if (!post.scheduledDate || post.exactSchedule) continue;
         const t = new Date(post.scheduledDate);
         const key = minuteKey(t);
         if (!groups.has(key)) groups.set(key, []);
