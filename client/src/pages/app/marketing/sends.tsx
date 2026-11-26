@@ -134,7 +134,8 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
 
   const [tab, setTab] = useState<SendsTab>(() => {
     if (embeddedListManager) return "lists";
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "lists") return "lists";
+    const requested = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
+    if (requested === "lists" || requested === "senders" || requested === "suppressions") return requested;
     return "sends";
   });
   const [drilldownSendId, setDrilldownSendId] = useState<string | null>(null);

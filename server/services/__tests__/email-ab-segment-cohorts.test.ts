@@ -92,6 +92,8 @@ vi.mock("../email-sections-renderer", () => ({
   appendSectionsToBody: vi.fn(), reRenderSectionsHtml: vi.fn(), stripDuplicateAboutSection: vi.fn(),
 }));
 vi.mock("../marketing-links-helpers", () => ({ wrapOutboundLinksInText: vi.fn() }));
+const resolveEmailSenderIdentity = vi.hoisted(() => vi.fn());
+vi.mock("../email-sender-identity", () => ({ resolveEmailSenderIdentity }));
 vi.mock("../hubspot-contact-resolver", () => ({ resolveSendRecipientContacts: vi.fn() }));
 vi.mock("../hubspot-timeline", () => ({ pushSentEventsForSend: vi.fn() }));
 
@@ -132,6 +134,7 @@ function baseOpts(): any {
 }
 
 beforeEach(() => {
+  resolveEmailSenderIdentity.mockReset().mockResolvedValue(undefined);
   state.selectQ.length = 0;
   state.deletes = 0;
   state.insertedSends.length = 0;
@@ -142,6 +145,57 @@ beforeEach(() => {
   importedDeliveryBlocks.mockReset().mockResolvedValue(new Set());
   resolveMarketingSegmentContacts.mockReset();
   resolveSegmentContacts.mockReset();
+});
+
+describe("workspace email sender selection", () => {
+  const sender = { id: "sender-default", tenantDomain: "acme.example.com", name: "Acme", email: "hello@acme.example.com", replyToEmail: null, isDefault: true };
+  it("pins the default sender on a queued campaign", async () => {
+    resolveEmailSenderIdentity.mockResolvedValue(sender);
+    state.selectQ.push([{ mailingAddress: "1 Main St" }], [{ id: "seg-1" }]);
+    const result = await dispatchEmailSend({ ...baseOpts(), email: { ...email, abTestEnabled: false } });
+    expect(result.queued).toBe(true);
+    expect(state.insertedSends[0].senderIdentityId).toBe(sender.id);
+    expect(resolveEmailSenderIdentity).toHaveBeenCalledWith("acme.example.com", undefined);
+    expect(sgMail.send).not.toHaveBeenCalled();
+  });
+  it("passes an explicit override to workspace-scoped resolution", async () => {
+    resolveEmailSenderIdentity.mockResolvedValue({ ...sender, id: "sender-override" });
+    state.selectQ.push([{ mailingAddress: "1 Main St" }], [{ id: "seg-1" }]);
+    await dispatchEmailSend({ ...baseOpts(), email: { ...email, abTestEnabled: false }, senderIdentityId: "sender-override" });
+    expect(resolveEmailSenderIdentity).toHaveBeenCalledWith("acme.example.com", "sender-override");
+    expect(state.insertedSends[0].senderIdentityId).toBe("sender-override");
+  });
+  it("fails before creating or sending when the selected sender is unavailable", async () => {
+    resolveEmailSenderIdentity.mockRejectedValue(Object.assign(new Error("Sender unavailable"), { status: 422 }));
+    await expect(dispatchEmailSend({ ...baseOpts(), senderIdentityId: "deleted" })).rejects.toMatchObject({ status: 422 });
+    await expect(deliverEmailSend({ ...baseOpts(), senderIdentityId: "deleted" }, "queued")).rejects.toMatchObject({ status: 422 });
+    expect(state.insertedSends).toHaveLength(0);
+    expect(sgMail.send).not.toHaveBeenCalled();
+  });
+  it("sends a preview from the resolved sender, retaining reply-to", async () => {
+    resolveEmailSenderIdentity.mockResolvedValue({ ...sender, replyToEmail: "replies@acme.example.com" });
+    vi.stubEnv("REPLIT_CONNECTORS_HOSTNAME", "connector.invalid");
+    vi.stubEnv("REPL_IDENTITY", "test-only");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ json: async () => ({
+      items: [{ settings: { api_key: "test-only", from_email: "fallback@example.test" } }],
+    }) }));
+    vi.mocked(sgMail.send).mockResolvedValue([{ headers: { "x-message-id": "fixture" } }] as any);
+    try {
+      state.selectQ.push([{ mailingAddress: "1 Main St", name: "Acme" }], [], []);
+      const result = await deliverEmailSend({
+        ...baseOpts(), segmentId: null, testRecipient: "preview@example.test",
+        email: { ...email, abTestEnabled: false, subject: "Fixture", textBody: "Fixture", htmlBody: "" },
+      });
+      expect(result.sentCount).toBe(1);
+      expect(sgMail.send).toHaveBeenCalledWith(expect.objectContaining({
+        from: { email: sender.email, name: sender.name },
+        replyTo: "replies@acme.example.com",
+      }));
+      expect(state.insertedSends[0].senderIdentityId).toBe(sender.id);
+    } finally {
+      vi.unstubAllEnvs(); vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("selected test copies honor local protections", () => {

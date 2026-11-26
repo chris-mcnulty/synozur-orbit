@@ -797,6 +797,7 @@ export default function EmailNewslettersPage() {
     },
     enabled: isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled,
   });
+  const defaultSenderIdentity = senderIdentities.find(sender => sender.isDefault);
 
   const { data: subscriptionTypes = [] } = useQuery<Array<{ id: string; name: string; isTransactional: boolean }>>({
     queryKey: ["/api/email-subscription-types", getTabTenantId()],
@@ -3150,7 +3151,6 @@ export default function EmailNewslettersPage() {
                   </div>
                   <ProspectCheckBanner listId={sendListId} />
                   <SendDeliverabilityPreview listId={sendListId} />
-                  {senderIdentities.length > 0 && (
                     <div className="space-y-2 pt-1 border-t">
                       <Label className="text-xs uppercase tracking-wide text-muted-foreground">From address</Label>
                       <select
@@ -3159,15 +3159,22 @@ export default function EmailNewslettersPage() {
                         onChange={e => setSendSenderIdentityId(e.target.value)}
                         data-testid="select-sender-identity"
                       >
-                        <option value="">— Use default SendGrid sender —</option>
+                        <option value="">{defaultSenderIdentity
+                          ? `Workspace default — ${defaultSenderIdentity.name} <${defaultSenderIdentity.email}>`
+                          : "SendGrid account sender — no workspace default configured"}</option>
                         {senderIdentities.map(si => (
                           <option key={si.id} value={si.id}>
                             {si.name} &lt;{si.email}&gt;{si.isDefault ? " (default)" : ""}
                           </option>
                         ))}
                       </select>
+                      {!defaultSenderIdentity && !sendSenderIdentityId && (
+                        <p className="text-xs text-amber-700 dark:text-amber-400">
+                          No workspace default is configured. Sending without a selection uses the connected SendGrid account’s sender.{" "}
+                          <a href="/app/marketing/sends?tab=senders" className="underline">Set up a sender</a>.
+                        </p>
+                      )}
                     </div>
-                  )}
                   {subscriptionTypes.filter(t => !t.isTransactional).length > 0 && (
                     <div className="space-y-2 pt-1 border-t">
                       <Label className="text-xs uppercase tracking-wide text-muted-foreground">Subscription type</Label>
@@ -3407,7 +3414,7 @@ export default function EmailNewslettersPage() {
                       trackOpens: isBulk ? sendTrackOpens : undefined,
                       trackClicks: isBulk ? sendTrackClicks : undefined,
                       excludeActiveProspects: isBulk ? sendExcludeActiveProspects : undefined,
-                      senderIdentityId: sendSenderIdentityId || undefined,
+                      senderIdentityId: sendSenderIdentityId || defaultSenderIdentity?.id || undefined,
                       subscriptionTypeIds: isBulk ? sendSubscriptionTypeIds : undefined,
                       context: sendContextAtStart,
                     });

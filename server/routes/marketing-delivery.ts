@@ -75,6 +75,8 @@ import { timelineEventId, type TimelineEventKey } from "../services/hubspot-emai
 import { enqueueConsentOptOut } from "../services/hubspot-consent-outbox";
 import { isHubspotGoverned } from "../services/hubspot-email-sync";
 import { importedDeliveryBlocks } from "../services/contact-import-protection-service";
+import { preferenceCenterHtml, renderPublicEmailPage, type EmailPageBrand } from "../services/public-email-pages";
+import { secureEmailBaseUrl } from "../services/email-public-origin";
 import { buildExternalSendRow, mergeSendHistory } from "../services/email-sends-history-core";
 import {
   alignOAuthResultToExistingIdentity,
@@ -82,83 +84,16 @@ import {
   recoverPreviousConnectionManually,
 } from "../services/social-connection-recovery";
 
-/** Build the per-subscription-type preference center page. */
-function preferenceCenterHtml(
-  token: string,
-  email: string,
-  types: Array<{ id: string; name: string; description: string | null; isTransactional: boolean; optedOut: boolean }>,
-  justSaved = false,
-  globallyUnsubscribed = false,
-  allowGlobalResubscribe = false,
-): string {
-  const saved = justSaved
-    ? `<p style="color:#16a34a;font-size:14px;margin-bottom:16px;">✓ Your preferences have been saved.</p>`
-    : "";
-
-  const enc = encodeURIComponent(token);
-
-  // When the contact has a global opt-out, show a prominent notice and a
-  // single "Resubscribe" action.  We do NOT show per-type checkboxes because
-  // the global suppression overrides them all — showing them would be
-  // misleading.
-  if (globallyUnsubscribed) {
-    return `<!doctype html><html><head>
-      <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-      <title>Email Preferences</title>
-    </head><body style="font-family:sans-serif;max-width:520px;margin:48px auto;padding:24px;color:#111;">
-      <h2 style="margin-bottom:4px;">Email Preferences</h2>
-      <p style="color:#666;font-size:14px;margin-top:0;margin-bottom:20px;">${escapeHtml(email)}</p>
-      ${saved}
-      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:16px;margin-bottom:20px;">
-        <strong style="color:#dc2626;">You are unsubscribed from all emails.</strong>
-        <p style="margin:6px 0 0;font-size:13px;color:#555;">You will not receive any marketing emails from us. Transactional emails (receipts, security notices) may still be sent.</p>
-      </div>
-      ${allowGlobalResubscribe ? `<form method="POST" action="/p/${enc}"><input type="hidden" name="action" value="resubscribe_all" /><button type="submit">Resubscribe and manage preferences</button></form>` : `<p>To opt back in, contact the sender for a category-specific consent review. This page never clears recovery holds or resubscribes all categories.</p>`}
-    </body></html>`;
+/** Branding is decorative: a branding outage must never prevent an opt-out. */
+async function loadEmailPageBrand(tenantDomain: string): Promise<EmailPageBrand | undefined> {
+  try {
+    const tenant = await storage.getTenantByDomain(tenantDomain);
+    if (!tenant) return undefined;
+    return { name: tenant.name, logoUrl: tenant.logoUrl, primaryColor: tenant.primaryColor, secondaryColor: tenant.secondaryColor };
+  } catch (err: any) {
+    console.warn("[Preferences] Sender branding unavailable:", err?.message);
+    return undefined;
   }
-
-  const typeRows = types.length === 0
-    ? `<p style="color:#666;font-size:14px;">No subscription categories are configured yet.</p>`
-    : types.map(t => {
-        const checked = !t.optedOut ? "checked" : "";
-        const disabled = t.isTransactional ? "disabled" : "";
-        const badge = t.isTransactional
-          ? `<span style="font-size:11px;background:#f3f4f6;color:#6b7280;border-radius:4px;padding:1px 6px;margin-left:6px;">Always delivered</span>`
-          : "";
-        const desc = t.description
-          ? `<div style="font-size:12px;color:#888;margin-top:2px;">${escapeHtml(t.description)}</div>`
-          : "";
-        return `<div style="display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid #eee;">
-          <div style="flex:1;">
-            <div style="font-weight:600;font-size:14px;">${escapeHtml(t.name)}${badge}</div>${desc}
-          </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#555;cursor:${t.isTransactional ? "default" : "pointer"};">
-            <input type="checkbox" name="optedin_${escapeHtml(t.id)}" ${checked} ${disabled}
-              style="width:16px;height:16px;accent-color:#7c3aed;" />
-            <span>${t.isTransactional ? "Always on" : "Subscribed"}</span>
-          </label>
-        </div>`;
-      }).join("");
-
-  return `<!doctype html><html><head>
-    <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Email Preferences</title>
-  </head><body style="font-family:sans-serif;max-width:520px;margin:48px auto;padding:24px;color:#111;">
-    <h2 style="margin-bottom:4px;">Email Preferences</h2>
-    <p style="color:#666;font-size:14px;margin-top:0;margin-bottom:20px;">${escapeHtml(email)}</p>
-    ${saved}
-    <p style="font-size:14px;color:#555;margin-bottom:12px;">Choose which types of email you receive from us.</p>
-    <form method="POST" action="/p/${enc}">
-      ${typeRows}
-      ${types.some(t => !t.isTransactional)
-        ? `<button type="submit" style="margin-top:20px;background:#7c3aed;color:#fff;border:0;padding:12px 24px;border-radius:8px;font-size:15px;cursor:pointer;">Save preferences</button>`
-        : ""}
-    </form>
-    <div style="margin-top:28px;padding-top:16px;border-top:1px solid #eee;font-size:12px;color:#888;">
-      Want to stop all email?
-      <a href="/u/${enc}" style="color:#7c3aed;">Unsubscribe from everything</a>
-    </div>
-  </body></html>`;
 }
 
 /**
@@ -235,6 +170,15 @@ function purgeExpiredStates() {
 // These must be registered BEFORE auth/Vite catch-alls.
 
 export function registerMarketingDeliveryPublicRoutes(app: Express) {
+  app.use(["/p/:token", "/u/:token"], (req, res, next) => {
+    // These URLs are bearer links. Do not cache them or leak tokens to logo hosts.
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" });
+    const protocol = String(req.headers["x-forwarded-proto"] || req.protocol).split(",")[0].trim();
+    if (process.env.NODE_ENV === "production" && protocol === "http") {
+      return res.redirect(307, `${secureEmailBaseUrl(process.env.PUBLIC_APP_URL || getBaseUrl(req))}${req.originalUrl}`);
+    }
+    next();
+  });
   // Public unsubscribe page — minimal HTML; supports List-Unsubscribe one-click
   // (POST) per RFC 8058 and a clickable confirmation page (GET).
   app.get("/u/:token", async (req, res) => {
@@ -243,13 +187,21 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       res.status(400).send(`<!doctype html><html><body style="font-family:sans-serif;padding:40px;text-align:center;"><h2>Invalid unsubscribe link</h2><p>This link is not valid or has expired.</p></body></html>`);
       return;
     }
-    res.status(200).send(`<!doctype html><html><head><title>Unsubscribe</title></head><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:24px;text-align:center;">
-      <h2>Unsubscribe ${escapeHtml(decoded.email)}</h2>
-      <p>Confirm to stop all marketing emails from this sender.</p>
+    const [recipient] = await db.select().from(emailSendRecipients)
+      .where(eq(emailSendRecipients.unsubscribeToken, req.params.token));
+    if (!recipient) return res.status(404).send(renderPublicEmailPage({
+      title: "Link unavailable", heading: "This link is unavailable",
+      bodyHtml: "<p class=\"intro\">We could not find this email record. Please contact the sender.</p>",
+    }));
+    res.status(200).send(renderPublicEmailPage({
+      title: "Unsubscribe", heading: "Unsubscribe from marketing emails", email: recipient.email,
+      brand: await loadEmailPageBrand(recipient.tenantDomain),
+      bodyHtml: `<p class="intro">Confirm to stop all marketing emails from this sender.</p>
       <form method="POST" action="/u/${encodeURIComponent(req.params.token)}">
-        <button style="background:#7c3aed;color:#fff;border:0;padding:12px 24px;border-radius:8px;font-size:15px;cursor:pointer;" type="submit">Confirm unsubscribe</button>
+        <button type="submit">Confirm unsubscribe</button>
       </form>
-    </body></html>`);
+      <p class="recovery-copy">Transactional messages, such as receipts or security notices, may still arrive.</p>`,
+    }));
   });
 
   app.post("/u/:token", async (req, res) => {
@@ -258,6 +210,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       res.status(400).send("Invalid unsubscribe link");
       return;
     }
+    let brand: EmailPageBrand | undefined;
     try {
       const [recipientRow] = await db.select().from(emailSendRecipients)
         .where(eq(emailSendRecipients.unsubscribeToken, req.params.token));
@@ -265,6 +218,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         res.status(404).send("Unsubscribe record not found");
         return;
       }
+      brand = await loadEmailPageBrand(recipientRow.tenantDomain);
       // Commit suppression and remote work BEFORE any acknowledgement/telemetry.
       // Replayed requests must repair suppression even if a previous attempt
       // stamped the recipient before failing.
@@ -313,7 +267,10 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       console.error("[Unsubscribe] Failed:", err.message);
       return res.status(503).send("We could not confirm your unsubscribe. Please retry. No success has been recorded.");
     }
-    res.status(200).send(`<!doctype html><html><body style="font-family:sans-serif;max-width:480px;margin:48px auto;padding:24px;text-align:center;"><h2>You're unsubscribed</h2><p>All marketing emails from this sender are stopped in Orbit. HubSpot synchronization is queued separately; it does not affect your local opt-out.</p></body></html>`);
+    res.status(200).send(renderPublicEmailPage({
+      title: "You're unsubscribed", heading: "You're unsubscribed", brand,
+      bodyHtml: "<p class=\"intro\">You will no longer receive marketing emails from this sender. Transactional messages, such as receipts or security notices, may still arrive.</p>",
+    }));
   });
 
   // Preference center (Phase 3) — a richer hosted page than the one-click
@@ -367,7 +324,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       const globallyUnsubscribed = !!sup;
       const types = await loadPreferenceState(row.tenantDomain, row.email);
       res.status(200).send(preferenceCenterHtml(req.params.token, row.email, types, false, globallyUnsubscribed,
-        !await isHubspotGoverned(row.tenantDomain)));
+        !await isHubspotGoverned(row.tenantDomain), await loadEmailPageBrand(row.tenantDomain)));
     } catch (err: any) {
       console.error("[Preferences] Load failed:", err?.message);
       res.status(500).send("Could not load your preferences");
@@ -410,7 +367,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
           await tx.update(emailRecipients).set({status:"active"}).where(and(
             eq(emailRecipients.tenantDomain,row.tenantDomain),eq(emailRecipients.email,email)));
         });
-        return res.status(200).send(preferenceCenterHtml(req.params.token,email,await loadPreferenceState(row.tenantDomain,email),true));
+        return res.status(200).send(preferenceCenterHtml(req.params.token,email,await loadPreferenceState(row.tenantDomain,email),true,false,false,await loadEmailPageBrand(row.tenantDomain)));
       }
 
       // ── Global unsubscribe (from preference-center "Unsubscribe all" path) ─
@@ -426,7 +383,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         }
         await pushRecipientTimeline(row, "email_unsubscribed", {}, now);
         const types = await loadPreferenceState(row.tenantDomain, email);
-        return res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, true));
+        return res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, true, false, await loadEmailPageBrand(row.tenantDomain)));
       }
 
       // ── Per-type preferences (normal form submit) ─────────────────────────
@@ -439,7 +396,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
         ));
       if (sup) {
         const types = await loadPreferenceState(row.tenantDomain, email);
-        return res.status(200).send(preferenceCenterHtml(req.params.token, email, types, false, true));
+        return res.status(200).send(preferenceCenterHtml(req.params.token, email, types, false, true, false, await loadEmailPageBrand(row.tenantDomain)));
       }
 
       // Load all enabled non-transactional types for the tenant.
@@ -507,7 +464,7 @@ export function registerMarketingDeliveryPublicRoutes(app: Express) {
       });
 
       const types = await loadPreferenceState(row.tenantDomain, email);
-      res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, false));
+      res.status(200).send(preferenceCenterHtml(req.params.token, email, types, true, false, false, await loadEmailPageBrand(row.tenantDomain)));
     } catch (err: any) {
       console.error("[Preferences] Update failed:", err?.message);
       res.status(err?.status === 409 ? 409 : 500).send(err?.status === 409 ? err.message : "Could not update your preferences");

@@ -20,6 +20,8 @@
 
 import { createHmac, createVerify, randomBytes } from "crypto";
 import sgMail from "@sendgrid/mail";
+import { secureEmailBaseUrl } from "./email-public-origin";
+import { resolveEmailSenderIdentity } from "./email-sender-identity";
 import { constrainEmailImages } from "./email-image-layout";
 import { db } from "../db";
 import { and, or, eq, inArray, lte, isNotNull, notInArray, sql } from "drizzle-orm";
@@ -31,7 +33,6 @@ import {
   emailSends,
   emailSendRecipients,
   emailSuppressions,
-  emailSenderIdentities,
   emailSubscriptionTypes,
   emailSubscriptionPreferences,
   marketingAuditLog,
@@ -236,9 +237,9 @@ export function injectFooter(html: string, unsubUrl: string, prefsUrl: string, m
     <div style="margin-top:24px;padding:16px;border-top:1px solid #ddd;font-size:12px;color:#555555;text-align:center;font-family:Arial,Helvetica,sans-serif;">
       ${addressLine}
       You're receiving this email from a campaign sent through Orbit.<br/>
-      <a href="${unsubUrl}" style="color:#555555;text-decoration:underline;">Unsubscribe</a>
+      <a clicktracking=off href="${unsubUrl}" style="color:#555555;text-decoration:underline;">Unsubscribe</a>
       &nbsp;·&nbsp;
-      <a href="${prefsUrl}" style="color:#555555;text-decoration:underline;">Manage preferences</a>
+      <a clicktracking=off href="${prefsUrl}" style="color:#555555;text-decoration:underline;">Manage preferences</a>
     </div>
   `;
   if (/<\/body>/i.test(html)) {
@@ -823,7 +824,8 @@ export interface DispatchSendOptions {
   excludeActiveProspects?: boolean;
   /**
    * ID of the email_sender_identities row to use as the `from` address.
-   * When null/undefined the SendGrid connector's configured from_email is used.
+   * When omitted, use the tenant's default identity, falling back to the
+   * SendGrid account sender only if the tenant has no default.
    */
 
   senderIdentityId?: string | null;
@@ -898,6 +900,10 @@ function baseSendValues(opts: DispatchSendOptions & { listId: string | null | un
  * worker will flip the holdback row to "queued" after the evaluation window.
  */
 export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<DispatchSendResult> {
+  // Pin the workspace default at dispatch so a later default change cannot
+  // change the sender on a queued campaign or its A/B cohorts.
+  const sender = await resolveEmailSenderIdentity(opts.tenantDomain, opts.senderIdentityId);
+  opts = { ...opts, senderIdentityId: sender?.id ?? null };
   const { tenantDomain, marketId, email, listId, segmentId, testRecipient, createdBy, baseUrl, scheduledAt } = opts;
 
   // All list/segment sends are queued for the worker — this gives us per-tick
@@ -1229,7 +1235,10 @@ export async function resolveDeliveryRecipients(
  * dispatchEmailSend and for queued sends from tickEmailSendWorker.
  */
 export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId?: string): Promise<DispatchSendResult> {
-  const { tenantDomain, marketId, email, listId, testRecipient, createdBy, baseUrl } = opts;
+  const sender = await resolveEmailSenderIdentity(opts.tenantDomain, opts.senderIdentityId);
+  opts = { ...opts, senderIdentityId: sender?.id ?? null };
+  const { tenantDomain, marketId, email, listId, testRecipient, createdBy } = opts;
+  const baseUrl = secureEmailBaseUrl(opts.baseUrl);
   const trackOpens = opts.trackOpens !== false;
   const trackClicks = opts.trackClicks !== false;
   const suppressedFromSend: SuppressedRecipient[] = [];
@@ -1481,6 +1490,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   if (existingSendId) {
     const [updated] = await db.update(emailSends).set({
       status: "sending",
+      senderIdentityId: opts.senderIdentityId,
       recipientCount: recipients.length,
       startedAt: new Date(),
     }).where(eq(emailSends.id, existingSendId)).returning();
@@ -1495,6 +1505,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
         : await resolveSendAudienceReference(opts.segmentId, tenantDomain, opts.segmentSource)),
       testRecipient: testRecipient ?? null,
       status: "sending",
+      senderIdentityId: opts.senderIdentityId,
       trackOpens,
       trackClicks,
       subscriptionTypeIds: opts.subscriptionTypeIds ?? [],
@@ -1685,16 +1696,12 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   const { apiKey, fromEmail } = await getSendGridCreds();
   sgMail.setApiKey(apiKey);
 
-  // Resolve sender identity — falls back to connector's from_email if not set.
+  // The selected/default identity was resolved before preparing any deliveries.
   let fromField: string | { email: string; name: string } = fromEmail;
   let replyToField: string | undefined;
-  if (opts.senderIdentityId) {
-    const [identity] = await db.select().from(emailSenderIdentities)
-      .where(and(eq(emailSenderIdentities.id, opts.senderIdentityId), eq(emailSenderIdentities.tenantDomain, tenantDomain)));
-    if (identity) {
-      fromField = { email: identity.email, name: identity.name };
-      if (identity.replyToEmail) replyToField = identity.replyToEmail;
-    }
+  if (sender) {
+    fromField = { email: sender.email, name: sender.name };
+    if (sender.replyToEmail) replyToField = sender.replyToEmail;
   }
 
   let sentCount = 0;
