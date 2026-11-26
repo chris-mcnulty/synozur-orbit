@@ -1,4 +1,5 @@
 - [Ask Orbit evidence contract](ask-orbit-evidence-contract.md) — exact excerpts are deliberate: source IDs alone cannot validate model-authored factual paraphrases.
+- [Catalog collection boundaries](catalog-collection-boundaries.md) — campaigns promote any explicitly selected product set, such as gas stations; subjects are not a fixed taxonomy.
 - [CSV inventory and permission](csv-import-permission-boundary.md) — accepting never-subscribed inventory is not opt-in; saved ready splits do not override historical delivery risks.
 - [Feature visual consistency](feature-visual-consistency.md) — Ask Orbit and other in-app features should match Orbit's shared styling without changing workflows.
 - [Unused social post cleanup](unused-social-post-cleanup.md) — include approved unscheduled leftovers; cleanup stays batch-visible and protects scheduled and attempted delivery.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,11 +16,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabContextSnapshot, getTabMarketId, subscribeTabContext } from "@/lib/tabContext";
 import { useToast } from "@/hooks/use-toast";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { Link, useSearch } from "wouter";
 import { format as formatDate } from "date-fns";
+import { matchesTopicFilter } from "@/components/marketing/catalog-selection";
 import {
   Sparkles,
   Check,
@@ -210,6 +211,7 @@ interface InterviewContentAsset {
   url?: string;
   fileUrl?: string;
   leadImageUrl?: string;
+  tags?: { topics?: string[]; seasons?: string[]; locations?: string[] };
 }
 
 /** Default window per category: tease early, announce mid, deepen late. */
@@ -259,6 +261,9 @@ interface NewsScanResult {
 }
 
 export default function CampaignInterviewPage() {
+  const contextSnapshot = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
+  const workflowScopeRef = useRef(contextSnapshot);
+  const isWorkflowCurrent = () => workflowScopeRef.current === getTabContextSnapshot();
   const { toast } = useToast();
   const searchStr = useSearch();
   const [step, setStep] = useState(0);
@@ -366,8 +371,9 @@ export default function CampaignInterviewPage() {
   const [decisions, setDecisions] = useState<Record<string, "keep" | "reject">>({});
 
   const generateBriefs = useMutation({
-    mutationFn: async () =>
-      apiJson("/api/campaign-interview/generate", {
+    mutationFn: async () => {
+      if (!isWorkflowCurrent()) throw new Error("Workspace changed. Restart the interview in the selected workspace.");
+      const generated = await apiJson("/api/campaign-interview/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -393,8 +399,12 @@ export default function CampaignInterviewPage() {
           briefCount,
           personaIds: selectedPersonaIds.length ? selectedPersonaIds : undefined,
         }),
-      }) as Promise<GenerateResponse>,
+      }) as GenerateResponse;
+      if (!isWorkflowCurrent()) throw new Error("Workspace changed. The previous workspace response was discarded.");
+      return generated;
+    },
     onSuccess: (data) => {
+      if (!isWorkflowCurrent()) return;
       setResult(data);
       // Default the curation decisions from the AI's own fit verdicts so the
       // user starts from an honest baseline and only has to confirm.
@@ -415,6 +425,7 @@ export default function CampaignInterviewPage() {
 
   const confirmCuration = useMutation({
     mutationFn: async () => {
+      if (!isWorkflowCurrent()) throw new Error("Workspace changed. Reopen the campaign interview.");
       const outcomes = await Promise.allSettled(
         (result?.briefs ?? []).map((b) =>
           apiJson(`/api/content-briefs/${b.id}`, {
@@ -424,6 +435,7 @@ export default function CampaignInterviewPage() {
           }),
         ),
       );
+      if (!isWorkflowCurrent()) throw new Error("Workspace changed. The previous workspace response was discarded.");
       const failed = outcomes.filter((o) => o.status === "rejected").length;
       if (failed > 0) {
         throw new Error(`${failed} of ${outcomes.length} briefs could not be updated. Please try again.`);
@@ -556,18 +568,36 @@ export default function CampaignInterviewPage() {
 
   // ── Step 3: asset selection ───────────────────────────────────────────────
   const [selectedInterviewAssets, setSelectedInterviewAssets] = useState<string[]>([]);
+  const [interviewTopicFilter, setInterviewTopicFilter] = useState<string[]>([]);
+  const [interviewTagMatch, setInterviewTagMatch] = useState<"any" | "all">("any");
   const [selectedInterviewBrandAssets, setSelectedInterviewBrandAssets] = useState<string[]>([]);
   const [savingInterviewAssets, setSavingInterviewAssets] = useState(false);
   const assetSelectionInitialized = useRef(false);
+  const assetScopeRef = useRef(contextSnapshot);
+  useEffect(() => {
+    if (assetScopeRef.current === contextSnapshot) return;
+    assetScopeRef.current = contextSnapshot;
+    assetSelectionInitialized.current = false;
+    setSelectedInterviewAssets([]);
+    setSelectedInterviewBrandAssets([]);
+    setInterviewTopicFilter([]);
+    setResult(null);
+    setStep(0);
+  }, [contextSnapshot]);
 
   const { data: interviewContentAssets = [] } = useQuery<InterviewContentAsset[]>({
-    queryKey: ["/api/content-assets", getTabMarketId()],
+    queryKey: ["/api/content-assets", contextSnapshot, getTabMarketId()],
     queryFn: () => apiJson("/api/content-assets"),
+    enabled: step >= 3,
+  });
+  const { data: interviewTopicTags = [] } = useQuery<string[]>({
+    queryKey: ["/api/content-topic-tags", contextSnapshot, getTabMarketId()],
+    queryFn: () => apiJson("/api/content-topic-tags"),
     enabled: step >= 3,
   });
 
   const { data: interviewBrandAssets = [] } = useQuery<Array<{ id: string; name: string; fileUrl?: string | null; url?: string | null; assetType?: string | null; categoryName?: string | null }>>({
-    queryKey: ["/api/brand-assets", getTabMarketId()],
+    queryKey: ["/api/brand-assets", contextSnapshot, getTabMarketId()],
     queryFn: () => apiJson("/api/brand-assets"),
     enabled: step >= 3,
   });
@@ -579,7 +609,7 @@ export default function CampaignInterviewPage() {
 
   // Fetch campaign detail to pre-populate existing asset selections when revisiting step 3.
   const { data: campaignDetail } = useQuery<{ assets: Array<{ assetId: string }>; pinnedBrandAssets?: Array<{ brandAssetId: string }> }>({
-    queryKey: [`/api/campaigns/${result?.campaign.id}`],
+    queryKey: [`/api/campaigns/${result?.campaign.id}`, contextSnapshot],
     queryFn: () => apiJson(`/api/campaigns/${result!.campaign.id}`),
     enabled: step >= 3 && !!result?.campaign.id,
   });
@@ -595,15 +625,20 @@ export default function CampaignInterviewPage() {
   }, [campaignDetail]);
 
   const visualAssets = useMemo(
-    () => interviewContentAssets.filter((a) => !!a.fileUrl),
-    [interviewContentAssets],
+    () => interviewContentAssets.filter((a) => !!a.fileUrl && matchesTopicFilter(a.tags?.topics, interviewTopicFilter, interviewTagMatch)),
+    [interviewContentAssets, interviewTopicFilter, interviewTagMatch],
   );
   const digitalAssets = useMemo(
-    () => interviewContentAssets.filter((a) => !!a.url && !a.fileUrl),
-    [interviewContentAssets],
+    () => interviewContentAssets.filter((a) => !!a.url && !a.fileUrl && matchesTopicFilter(a.tags?.topics, interviewTopicFilter, interviewTagMatch)),
+    [interviewContentAssets, interviewTopicFilter, interviewTagMatch],
   );
 
   const saveInterviewAssets = async () => {
+    const startedInContext = getTabContextSnapshot();
+    if (startedInContext !== workflowScopeRef.current || startedInContext !== contextSnapshot) {
+      toast({ title: "Workspace changed", description: "Reopen the campaign interview in the selected workspace.", variant: "destructive" });
+      return;
+    }
     if (!result?.campaign.id) {
       setStep(4);
       return;
@@ -621,6 +656,7 @@ export default function CampaignInterviewPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ assetIds: toAdd }),
         });
+        if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed. The remaining asset updates were discarded.");
       }
       // Remove deselected content asset links
       await Promise.all(
@@ -630,6 +666,7 @@ export default function CampaignInterviewPage() {
           }).catch(() => {/* non-fatal */}),
         ),
       );
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed. The remaining asset updates were discarded.");
 
       // Sync brand (visual) asset selections
       const existingBrandIds = new Set((campaignDetail?.pinnedBrandAssets ?? []).map((a) => a.brandAssetId));
@@ -649,11 +686,12 @@ export default function CampaignInterviewPage() {
           }).catch(() => {/* non-fatal */}),
         ),
       ]);
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed. The remaining asset updates were discarded.");
     } catch {
       // Non-blocking — assets can be adjusted later from the campaign page.
     }
     setSavingInterviewAssets(false);
-    setStep(4);
+    if (startedInContext === getTabContextSnapshot()) setStep(4);
   };
 
   const [deliverables, setDeliverables] = useState<Brief[]>([]);
@@ -671,6 +709,7 @@ export default function CampaignInterviewPage() {
 
   const expandPlan = useMutation({
     mutationFn: async () => {
+      if (!isWorkflowCurrent()) throw new Error("Workspace changed. Reopen the campaign interview.");
       const tzOffsetMinutes = new Date().getTimezoneOffset();
       const items = Object.entries(plan).flatMap(([briefId, selections]) =>
         selections.map((s) => {
@@ -1502,6 +1541,14 @@ export default function CampaignInterviewPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
+              {interviewTopicTags.length > 0 && <div className="rounded-lg border bg-muted/20 p-3">
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-xs text-muted-foreground">Filter source assets by topic</span>
+                  {interviewTopicTags.map(tag => <Button key={tag} size="sm" variant={interviewTopicFilter.includes(tag) ? "default" : "outline"} className="h-6 px-2 text-[10px]" onClick={() => setInterviewTopicFilter(prev => prev.includes(tag) ? prev.filter(x => x !== tag) : [...prev, tag])}>{tag}</Button>)}
+                  <select aria-label="Topic matching rule" value={interviewTagMatch} onChange={e => setInterviewTagMatch(e.target.value as "any" | "all")} className="ml-auto h-7 rounded border bg-background px-2 text-xs"><option value="any">Match any</option><option value="all">Match all</option></select>
+                </div>
+                <p className="text-[11px] text-muted-foreground">Selection remains explicit when you change the filter.</p>
+              </div>}
               {/* ── Brand Library images ── */}
               {imageBrandAssets.length > 0 && (
                 <div className="space-y-2">

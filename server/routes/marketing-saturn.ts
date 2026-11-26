@@ -111,6 +111,9 @@ import {
   SOCIAL_POST_NO_SLOP_RULES,
 } from "../services/social-post-writing-quality";
 import { ensureSocialCopyQuality, SocialCopyQualityError } from "../services/social-copy-quality";
+import { registerCatalogRoutes } from "./marketing-catalog";
+import { canonicalCatalogUrl, mergeAssetTags, normalizeTopics } from "@shared/catalog";
+import { nonRotationPost } from "../services/catalog-rotation";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -200,6 +203,7 @@ function parseAssetDate(value: unknown): Date | null {
 // ─── register ────────────────────────────────────────────────────────────────
 
 export function registerSaturnMarketingRoutes(app: Express) {
+  registerCatalogRoutes(app, guardFeature);
 
   // ══════════════════════════════════════════════════════════
   // CONTENT ASSET CATEGORIES
@@ -530,6 +534,16 @@ export function registerSaturnMarketingRoutes(app: Express) {
         }
       }
     }
+    if (req.query.topics !== undefined) {
+      let topics: string[];
+      try { topics = normalizeTopics(JSON.parse(String(req.query.topics))); }
+      catch { return res.status(400).json({ error: "topics must be a JSON array of tag names" }); }
+      const checks = topics.map(topic => sql`EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(COALESCE(${contentAssets.tags}->'topics', '[]'::jsonb)) t
+        WHERE lower(trim(t)) = ${topic.toLowerCase()}
+      )`);
+      if (checks.length) conditions.push((req.query.tagMatch === "all" ? and(...checks) : or(...checks))!);
+    }
     const where = and(...conditions);
 
     // sort=date orders by the content's own date (publish date for blog posts,
@@ -713,7 +727,17 @@ export function registerSaturnMarketingRoutes(app: Express) {
     const safeAssetType = typeof assetType === "string" && (CONTENT_ASSET_TYPES as readonly string[]).includes(assetType)
       ? (assetType as ContentAssetType)
       : "other";
-    const [row] = await db.insert(contentAssets).values({
+    let safeTags;
+    try { safeTags = mergeAssetTags(null, tags); } catch { return res.status(400).json({ error: "Invalid asset tags" }); }
+    const row = await db.transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`catalog:${ctx.tenantDomain}:${ctx.marketId}`}))`);
+      if (normalizedUrl) {
+        let canonical: string;
+        try { canonical = canonicalCatalogUrl(normalizedUrl); } catch { return null; }
+        const scoped = await tx.select({ url: contentAssets.url }).from(contentAssets).where(and(eq(contentAssets.tenantDomain, ctx.tenantDomain), eq(contentAssets.marketId, ctx.marketId)));
+        if (scoped.some(a => { try { return !!a.url && canonicalCatalogUrl(a.url) === canonical; } catch { return false; } })) return null;
+      }
+      const [created] = await tx.insert(contentAssets).values({
       id: randomUUID(),
       tenantDomain: ctx.tenantDomain,
       marketId: ctx.marketId,
@@ -727,12 +751,15 @@ export function registerSaturnMarketingRoutes(app: Express) {
       categoryId: categoryId || null,
       assetType: safeAssetType,
       productIds: productIds?.length ? productIds : null,
-      tags: tags || null,
+      tags: safeTags,
       assetDate: parseAssetDate(assetDate),
       isExternal: isExternal === true,
       status: status === "archived" ? "archived" : "active",
       createdBy: ctx.userId,
-    } as InsertContentAsset).returning();
+      } as InsertContentAsset).returning();
+      return created;
+    });
+    if (!row) return res.status(409).json({ error: "The page URL is invalid or already exists in this library. The existing asset was not changed." });
     if (productTagIds?.length) {
       await db.insert(contentAssetProductTags).values(
         productTagIds.map((tagId: string) => ({ assetId: row.id, tagId }))
@@ -763,7 +790,9 @@ export function registerSaturnMarketingRoutes(app: Express) {
     if (aiSummary !== undefined) updates.aiSummary = aiSummary;
     if (leadImageUrl !== undefined) updates.leadImageUrl = leadImageUrl;
     if (productIds !== undefined) updates.productIds = productIds?.length ? productIds : null;
-    if (tags !== undefined) updates.tags = tags;
+    if (tags !== undefined) {
+      try { mergeAssetTags(null, tags); } catch { return res.status(400).json({ error: "Invalid asset tags" }); }
+    }
     if (subtitle !== undefined) updates.subtitle = subtitle;
     if (overview !== undefined) updates.overview = overview;
     if (postTags !== undefined) updates.postTags = postTags;
@@ -779,7 +808,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
     if (websiteTagIds !== undefined) updates.websiteTagIds = Array.isArray(websiteTagIds) && websiteTagIds.length ? websiteTagIds : null;
 
     const row = await db.transaction(async (tx) => {
-      const [existingAsset] = await tx.select({ leadImageUrl: contentAssets.leadImageUrl })
+      const [existingAsset] = await tx.select({ leadImageUrl: contentAssets.leadImageUrl, tags: contentAssets.tags })
         .from(contentAssets)
         .where(and(
           eq(contentAssets.id, req.params.id),
@@ -788,6 +817,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
         ))
         .for("update");
       if (!existingAsset) return null;
+      if (tags !== undefined) updates.tags = mergeAssetTags(existingAsset.tags, tags);
 
       const [updatedAsset] = await tx.update(contentAssets)
         .set(updates)
@@ -2872,6 +2902,12 @@ export function registerSaturnMarketingRoutes(app: Express) {
         validSocialIds.push(...found.map(f => f.id));
       }
 
+      if (Array.isArray(assetIds) && validAssetIds.length !== new Set(assetIds).size) {
+        return res.status(400).json({ error: "Some selected assets are no longer available in this tenant and market. Refresh the selection before creating a campaign." });
+      }
+      if (Array.isArray(socialAccountIds) && validSocialIds.length !== new Set(socialAccountIds).size) {
+        return res.status(400).json({ error: "Some selected publishing accounts are no longer available in this market." });
+      }
       const campaignId = randomUUID();
 
       await db.transaction(async (tx) => {
@@ -4013,7 +4049,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
         }
         return tx.update(generatedPosts)
           .set(updateFields)
-          .where(and(eq(generatedPosts.id, req.params.postId), eq(generatedPosts.campaignId, campaign.id)))
+          .where(and(eq(generatedPosts.id, req.params.postId), eq(generatedPosts.campaignId, campaign.id), ...(scheduledDate !== undefined || socialAccountId !== undefined ? [nonRotationPost] : [])))
           .returning();
       });
       if (!row) return res.status(404).json({ error: "Not found" });
@@ -4367,6 +4403,9 @@ Return ONLY a valid JSON object (no markdown fences) with:
 
   app.post("/api/campaigns/:id/generate-posts", async (req, res) => {
     if (!await guardFeature(req, res, "socialPosts")) return;
+    const rotationCtx = await getRequestContext(req);
+    const [rotationCampaign] = await db.select({ plan: campaigns.rotationPlan }).from(campaigns).where(and(eq(campaigns.id, req.params.id), eq(campaigns.tenantDomain, rotationCtx.tenantDomain), eq(campaigns.marketId, rotationCtx.marketId)));
+    if (rotationCampaign?.plan) return res.status(409).json({ error: "Use the saved daily rotation to generate missing slots without changing the plan." });
     if (!await guardManualAction(req, res, "aiPostGen")) return;
     try {
       const ctx = await getRequestContext(req);
@@ -7023,6 +7062,8 @@ Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSi
       // Wrap and save in one transaction. If the timeout signal arrives during
       // either write, the post-await abort check throws and rolls back every
       // link and post created by this generation.
+      const [lockedCampaign] = await tx.select({ rotationPlan: campaigns.rotationPlan }).from(campaigns).where(eq(campaigns.id, campaignId)).for("update");
+      if (lockedCampaign?.rotationPlan) throw new Error("This campaign now uses a saved daily rotation; use its generation controls.");
       if (wrapOpts.wrapLinks && wrapOpts.ownerUserId && rowsToInsert.length > 0) {
         const utmCampaign = slugifyForUtm(campaignRow?.name, "campaign");
         let wrappedCount = 0;

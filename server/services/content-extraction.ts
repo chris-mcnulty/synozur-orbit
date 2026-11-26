@@ -217,7 +217,37 @@ async function loadGroundingContext(tenantDomain: string, marketId?: string): Pr
   return tiers.join("\n\n");
 }
 
-export async function extractContentFromUrl(url: string, groundingContext?: string): Promise<ExtractionResult> {
+/** Product image beats a site's generic social/logo image. It still requires operator confirmation. */
+export function extractArtworkImage(html: string, baseUrl: string): string | null {
+  const $ = cheerio.load(html);
+  const candidates: string[] = [];
+  const walk = (node: any) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if ([node["@type"]].flat().includes("Product")) {
+      for (const image of [node.image].flat()) {
+        const value = typeof image === "string" ? image : image?.url || image?.contentUrl;
+        if (value) candidates.push(value);
+      }
+    }
+    if (node["@graph"]) walk(node["@graph"]);
+    if (node.mainEntity) walk(node.mainEntity);
+  };
+  $("script[type='application/ld+json']").each((_, script) => {
+    try { walk(JSON.parse($(script).text())); } catch { /* malformed page metadata */ }
+  });
+  const fallback = extractLeadImage($, baseUrl);
+  if (fallback) candidates.push(fallback);
+  for (const raw of candidates) {
+    try {
+      const candidate = new URL(raw, baseUrl);
+      if (["https:", "http:"].includes(candidate.protocol) && !/(?:^|[/_.-])(?:logo|favicon|icon)(?:[/_.-]|$)/i.test(candidate.pathname)) return candidate.href;
+    } catch { /* invalid image URL */ }
+  }
+  return null;
+}
+
+export async function extractContentFromUrl(url: string, groundingContext?: string, options: { artwork?: boolean; skipSummary?: boolean } = {}): Promise<ExtractionResult> {
   const validation = await validateUrlWithDnsCheck(url);
   if (!validation.isValid) {
     throw new Error(validation.error || "URL validation failed");
@@ -235,21 +265,30 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
   const userAgent = hostname === "synozur.com" ? `${baseUA} Orbit/1.0` : baseUA;
 
   try {
-    const response = await fetch(safeUrl, {
+    let fetchUrl = safeUrl;
+    let response: globalThis.Response;
+    for (let redirects = 0; ; redirects++) {
+      // Validate BEFORE following every redirect, not after requesting a private target.
+      const allowed = await validateUrlWithDnsCheck(fetchUrl);
+      if (!allowed.isValid) throw new Error(allowed.error || "Redirect target is not allowed");
+      response = await fetch(fetchUrl, {
       headers: {
         "User-Agent": userAgent,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
       },
       signal: controller.signal,
-      redirect: "follow",
+      redirect: "manual",
     });
-
-    if (response.url !== safeUrl) {
-      const redirectValidation = await validateUrlWithDnsCheck(response.url);
-      if (!redirectValidation.isValid) {
-        throw new Error("Redirect target is not allowed");
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        if (redirects >= 5) throw new Error("Too many redirects");
+        const location = response.headers.get("location");
+        if (!location) throw new Error("Redirect missing destination");
+        fetchUrl = new URL(location, fetchUrl).href;
+        continue;
       }
+      break;
     }
 
 
@@ -262,7 +301,7 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
     let title = extractTitle($);
     let description = extractDescription($);
     let content = extractVisibleText(html);
-    let leadImageUrl = extractLeadImage($, url);
+    let leadImageUrl = options.artwork ? extractArtworkImage(html, fetchUrl) : extractLeadImage($, fetchUrl);
     let siteName = extractMeta($, "og:site_name");
 
     // ── Headless fallback for JS-rendered SPAs ────────────────────────────────
@@ -287,7 +326,7 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
         const hTitle = extractTitle(h$);
         const hDescription = extractDescription(h$);
         const hContent = headlessResult.renderedContent || extractVisibleText(headlessResult.html);
-        const hLeadImageUrl = extractLeadImage(h$, safeUrl);
+        const hLeadImageUrl = options.artwork ? extractArtworkImage(headlessResult.html, safeUrl) : extractLeadImage(h$, safeUrl);
         const hSiteName = extractMeta(h$, "og:site_name");
 
         const headlessIsBetter =
@@ -365,12 +404,12 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
 
     let aiSummary: string | null = null;
     try {
-      aiSummary = await generateContentSummary(title, description, content, url, groundingContext);
+      if (!options.skipSummary) aiSummary = await generateContentSummary(title, description, content, url, groundingContext);
     } catch (err: any) {
       console.error("[ContentExtraction] AI summary generation failed:", err.message);
     }
 
-    const titleFellBack = !title;
+    const titleFellBack = !title || (options.artwork && looksLikeSpaShell($, safeUrl, title, description, content));
     return {
       title: title || url,
       description,

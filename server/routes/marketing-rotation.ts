@@ -1,0 +1,129 @@
+import type { Express } from "express";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { randomUUID } from "crypto";
+import { db } from "../db";
+import { getRequestContext } from "../context";
+import { campaignAssets, campaignRotationSlots, campaignSocialAccounts, campaigns, contentAssets, generatedPosts, socialAccounts } from "@shared/schema";
+import { buildRotation, rotationInputSchema, type RotationPlan } from "@shared/catalog";
+import { catalogAssert, catalogError, catalogScope, requireCatalogWrite, type CatalogContext, type CatalogGuard } from "./marketing-catalog";
+import { generateRotationBatch, reconcileMissingRotationSlots, releaseRotationRun, ROTATION_BATCH_TIMEOUT } from "../services/catalog-rotation";
+import { enqueue } from "../services/job-queue";
+import { guardManualAction } from "./helpers";
+
+async function loadCampaign(id: string, ctx: CatalogContext) {
+  const [campaign] = await db.select().from(campaigns).where(and(eq(campaigns.id, id), catalogScope(campaigns, ctx)));
+  catalogAssert(campaign && !["deleted", "archived", "completed"].includes(campaign.status), "Active campaign not found", 404);
+  return campaign;
+}
+async function snapshot(id: string, ctx: CatalogContext) {
+  let campaign = await loadCampaign(id, ctx);
+  if (campaign.rotationRunToken && (!campaign.rotationRunExpiresAt || campaign.rotationRunExpiresAt <= new Date())) {
+    await releaseRotationRun(id, campaign.rotationRunToken);
+    campaign = await loadCampaign(id, ctx);
+  }
+  await reconcileMissingRotationSlots(id);
+  const slots = await db.select().from(campaignRotationSlots).where(eq(campaignRotationSlots.campaignId, id)).orderBy(campaignRotationSlots.date, campaignRotationSlots.socialAccountId);
+  return { plan: campaign.rotationPlan, slots, running: !!campaign.rotationRunToken };
+}
+async function savePlan(id: string, ctx: CatalogContext, plan: RotationPlan) {
+  await db.transaction(async tx => {
+    const [campaign] = await tx.select().from(campaigns).where(and(eq(campaigns.id, id), catalogScope(campaigns, ctx))).for("update");
+    catalogAssert(campaign && !["completed", "deleted", "archived"].includes(campaign.status), "Campaign not available", 404);
+    catalogAssert(!campaign.rotationRunToken, "Cancel generation before changing the plan", 409);
+    const [post] = await tx.select({ id: generatedPosts.id }).from(generatedPosts).where(eq(generatedPosts.campaignId, id)).limit(1);
+    catalogAssert(!post, "A rotation can only be defined or reshuffled before this campaign has posts. Create a new campaign to change a generated plan.", 409);
+    const assets = await tx.select().from(contentAssets).where(and(catalogScope(contentAssets, ctx), inArray(contentAssets.id, plan.assetIds))).for("share");
+    catalogAssert(assets.length === plan.assetIds.length && assets.every(a => a.status !== "archived" && a.url && a.leadImageUrl), "Every selected print must be active, in this market, and have a purchase page and artwork image");
+    const accounts = await tx.select().from(socialAccounts).where(and(catalogScope(socialAccounts, ctx), inArray(socialAccounts.id, plan.accountIds))).for("share");
+    catalogAssert(accounts.length === plan.accountIds.length && accounts.every(a => a.status === "active" && ["linkedin", "twitter", "instagram", "facebook"].includes(a.platform)), "Select active publishing accounts in this market");
+    await tx.delete(campaignRotationSlots).where(eq(campaignRotationSlots.campaignId, id));
+    await tx.delete(campaignAssets).where(eq(campaignAssets.campaignId, id));
+    await tx.insert(campaignAssets).values(plan.assetIds.map((assetId, sortOrder) => ({ campaignId: id, assetId, sortOrder })));
+    await tx.delete(campaignSocialAccounts).where(eq(campaignSocialAccounts.campaignId, id));
+    await tx.insert(campaignSocialAccounts).values(plan.accountIds.map(socialAccountId => ({ campaignId: id, socialAccountId, autoPublish: false })));
+    // Chunk inserts to stay comfortably below PostgreSQL's parameter budget.
+    const slots = plan.days.flatMap(day => plan.accountIds.map(socialAccountId => ({
+      id: randomUUID(), campaignId: id, planId: plan.id, date: day.date, assetId: day.assetId, socialAccountId, scheduledAt: new Date(day.scheduledAt),
+    })));
+    for (let i = 0; i < slots.length; i += 200) await tx.insert(campaignRotationSlots).values(slots.slice(i, i + 200));
+    await tx.update(campaigns).set({
+      rotationPlan: plan, briefOnlyMode: true, startDate: new Date(plan.days[0].scheduledAt),
+      endDate: new Date(plan.days[plan.days.length - 1].scheduledAt), numberOfDays: plan.numberOfDays,
+      includeSaturday: plan.includeSaturday, includeSunday: plan.includeSunday, updatedAt: new Date(),
+    }).where(eq(campaigns.id, id));
+  });
+}
+export function registerRotationRoutes(app: Express, guard: CatalogGuard) {
+  app.get("/api/campaigns/:id/rotation", async (req, res) => {
+    if (!await guard(req, res, "campaigns")) return;
+    try { res.json(await snapshot(req.params.id, await getRequestContext(req))); } catch (error) { catalogError(res, error); }
+  });
+  app.post("/api/campaigns/:id/rotation", async (req, res) => {
+    if (!await guard(req, res, "campaigns")) return;
+    try {
+      const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+      await loadCampaign(req.params.id, ctx);
+      await savePlan(req.params.id, ctx, buildRotation(rotationInputSchema.parse(req.body), randomUUID(), randomUUID()));
+      res.json(await snapshot(req.params.id, ctx));
+    } catch (error) { catalogError(res, error); }
+  });
+  app.post("/api/campaigns/:id/rotation/reshuffle", async (req, res) => {
+    if (!await guard(req, res, "campaigns")) return;
+    try {
+      const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+      const campaign = await loadCampaign(req.params.id, ctx);
+      catalogAssert(campaign.rotationPlan, "No rotation plan exists");
+      await savePlan(req.params.id, ctx, buildRotation(campaign.rotationPlan, randomUUID(), randomUUID()));
+      res.json(await snapshot(req.params.id, ctx));
+    } catch (error) { catalogError(res, error); }
+  });
+  app.post("/api/campaigns/:id/rotation/generate", async (req, res) => {
+    if (!await guard(req, res, "campaigns")) return;
+    if (!await guard(req, res, "socialPosts")) return;
+    try {
+      const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+      if (!await guardManualAction(req, res, "aiPostGen")) return;
+      await snapshot(req.params.id, ctx);
+      const token = randomUUID();
+      const claimed = await db.update(campaigns).set({ rotationRunToken: token, rotationRunExpiresAt: new Date(Date.now() + ROTATION_BATCH_TIMEOUT) })
+        .where(and(eq(campaigns.id, req.params.id), catalogScope(campaigns, ctx), isNull(campaigns.rotationRunToken), isNotNull(campaigns.rotationPlan))).returning();
+      catalogAssert(claimed.length, "A rotation batch is already running or no plan exists", 409);
+      void enqueue("analysis", "Generate catalog rotation drafts", (signal, progress) => generateRotationBatch(req.params.id, ctx.tenantDomain, ctx.marketId, token, signal, progress),
+        { timeoutMs: ROTATION_BATCH_TIMEOUT, maxRetries: 0, ctx: { tenantDomain: ctx.tenantDomain, targetId: req.params.id } })
+        .catch(async error => { console.error("[Rotation batch]", error.message); await releaseRotationRun(req.params.id, token); });
+      res.status(202).json(await snapshot(req.params.id, ctx));
+    } catch (error) { catalogError(res, error); }
+  });
+  app.post("/api/campaigns/:id/rotation/cancel", async (req, res) => {
+    if (!await guard(req, res, "campaigns")) return;
+    try {
+      const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+      const campaign = await loadCampaign(req.params.id, ctx);
+      if (campaign.rotationRunToken) await releaseRotationRun(campaign.id, campaign.rotationRunToken);
+      res.json(await snapshot(campaign.id, ctx));
+    } catch (error) { catalogError(res, error); }
+  });
+  app.post("/api/campaigns/:id/rotation/confirm", async (req, res) => {
+    if (!await guard(req, res, "campaigns")) return;
+    try {
+      const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+      await loadCampaign(req.params.id, ctx);
+      await db.transaction(async tx => {
+        const [campaign] = await tx.select().from(campaigns).where(and(eq(campaigns.id, req.params.id), catalogScope(campaigns, ctx))).for("update");
+        const plan = campaign?.rotationPlan;
+        catalogAssert(plan && !campaign.rotationRunToken, "Finish generation before confirming planned dates", 409);
+        if (plan.confirmed) return;
+        const slots = await tx.select().from(campaignRotationSlots).where(and(eq(campaignRotationSlots.campaignId, campaign.id), eq(campaignRotationSlots.planId, plan.id))).for("update");
+        catalogAssert(slots.length === plan.days.length * plan.accountIds.length && slots.every(s => s.status === "generated" && s.postId), "Generate every planned draft before confirming dates", 409);
+        const posts = await tx.select().from(generatedPosts).where(inArray(generatedPosts.id, slots.map(s => s.postId!))).for("update");
+        catalogAssert(posts.length === slots.length && posts.every(p => p.status === "draft" && !p.scheduledDate && !p.publishedAt && !p.publishClaimToken && !p.publishAttemptCount), "Already scheduled, delivered, approved, attempted or claimed posts are protected. Review those posts before confirming.", 409);
+        for (const slot of slots) {
+          catalogAssert(slot.scheduledAt > new Date(), "Planned dates must still be in the future. Create a new campaign if this plan has expired.");
+          await tx.update(generatedPosts).set({ scheduledDate: slot.scheduledAt, exactSchedule: true, updatedAt: new Date() }).where(eq(generatedPosts.id, slot.postId!));
+        }
+        await tx.update(campaigns).set({ rotationPlan: { ...plan, confirmed: true }, updatedAt: new Date() }).where(eq(campaigns.id, campaign.id));
+      });
+      res.json(await snapshot(req.params.id, ctx));
+    } catch (error) { catalogError(res, error); }
+  });
+}

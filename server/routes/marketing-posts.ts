@@ -25,6 +25,7 @@ import {
   generatedPosts,
   socialAccounts,
   campaignSocialAccounts,
+  campaignRotationSlots,
   socialAccountVoiceProfiles,
   campaigns,
   marketingAuditLog,
@@ -39,6 +40,7 @@ import { generateBrandedPostGraphic } from "../services/conference-promotion-ser
 import { storage } from "../storage";
 import { completeForFeature } from "../services/ai-provider";
 import { ensureSocialCopyQuality } from "../services/social-copy-quality";
+import { nonRotationPost } from "../services/catalog-rotation";
 import { SOCIAL_POST_NO_SLOP_RULES } from "../services/social-post-writing-quality";
 import { guardFeature } from "./helpers";
 import { resolveSocialPostImages } from "../services/social-post-images";
@@ -531,7 +533,7 @@ export function registerMarketingPostsRoutes(app: Express) {
         }
         return tx.update(generatedPosts)
           .set(updateFields as any)
-          .where(eq(generatedPosts.id, post.id))
+          .where(and(eq(generatedPosts.id, post.id), ...(scheduledDate !== undefined || socialAccountId !== undefined ? [nonRotationPost] : [])))
           .returning();
       });
       res.json(row);
@@ -635,6 +637,9 @@ export function registerMarketingPostsRoutes(app: Express) {
       const scopedIds: string[] = Array.isArray(postIds) ? postIds.filter((x: any) => typeof x === "string") : [];
       const condition = and(
         eq(generatedPosts.tenantDomain, ctx.tenantDomain),
+        // This handler is tenant-wide and empty/omitted IDs mean "all".
+        // Exclude saved slots before BOTH repairing links and updating posts.
+        nonRotationPost,
         eq(generatedPosts.platform, account.platform),
         // Only pending work is reassignable. Published/deleted history keeps
         // its original account, and "exported" posts were already handed off
@@ -817,7 +822,9 @@ export function registerMarketingPostsRoutes(app: Express) {
       ));
       if (!post) return res.status(404).json({ error: "Post not found" });
       const [resolved] = await resolveSocialPostImages([post]);
-      res.json(resolved);
+      const [slot] = await db.select({ id: campaignRotationSlots.id }).from(campaignRotationSlots)
+        .where(eq(campaignRotationSlots.postId, post.id)).limit(1);
+      res.json({ ...resolved, rotationSlotId: slot?.id ?? null });
     } catch (err: any) {
       console.error("[Post Detail Error]", err.message);
       res.status(500).json({ error: err.message || "Failed to load post" });

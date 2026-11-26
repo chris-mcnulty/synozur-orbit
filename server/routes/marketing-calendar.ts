@@ -38,6 +38,7 @@ import { coercePlatform, SUPPORTED_PLATFORMS } from "../services/repurpose-core"
 import { getScheduledDayCounts } from "../services/schedule-load";
 import { rollupSocialItems, batchDayKey, resolveBatchSource, type RollupSocialItem } from "../services/calendar-rollup-core";
 import { storeArtifact } from "../services/artifact-storage-helper";
+import { nonRotationPost } from "../services/catalog-rotation";
 
 // A day with at least this many activities is considered "crowded".
 const BUSY_THRESHOLD = 3;
@@ -729,7 +730,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
         if ("solutionAreaId" in body) u.solutionAreaId = body.solutionAreaId || null;
         if ("conferenceId" in body) u.conferenceId = body.conferenceId || null;
         const [row] = await db.update(generatedPosts).set(u)
-          .where(and(eq(generatedPosts.id, id), eq(generatedPosts.tenantDomain, ctx.tenantDomain))).returning({ id: generatedPosts.id });
+          .where(and(eq(generatedPosts.id, id), eq(generatedPosts.tenantDomain, ctx.tenantDomain), ...(hasDate || "campaignId" in body ? [nonRotationPost] : []))).returning({ id: generatedPosts.id });
         if (!row) return res.status(404).json({ error: "Not found" });
         return res.json({ ok: true });
       }
@@ -1286,7 +1287,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
         if (!when || isNaN(when.getTime())) return res.status(400).json({ error: "A valid date is required to schedule." });
         if (byType.social.length) {
           const r = await db.update(generatedPosts).set({ scheduledDate: when, updatedAt: new Date() })
-            .where(and(eq(generatedPosts.tenantDomain, ctx.tenantDomain), inArray(generatedPosts.id, byType.social))).returning({ id: generatedPosts.id });
+            .where(and(eq(generatedPosts.tenantDomain, ctx.tenantDomain), inArray(generatedPosts.id, byType.social), nonRotationPost)).returning({ id: generatedPosts.id });
           affected += r.length;
         }
         if (byType.email.length) {

@@ -59,6 +59,7 @@ interface CarouselSlide {
 }
 
 interface FullPost {
+  rotationSlotId?: string | null;
   id: string;
   platform: string;
   content: string | null;
@@ -198,6 +199,7 @@ export default function SocialPostEditor({
   });
 
   const campaignId = post?.campaignId ?? null;
+  const isRotation = !!post?.rotationSlotId;
 
   // ── stage derivation (drives which actions are shown) ──
   const status = post?.status ?? "draft";
@@ -301,6 +303,7 @@ export default function SocialPostEditor({
     queryClient.invalidateQueries({ queryKey: ["/api/generated-posts", postId] });
     queryClient.invalidateQueries({ queryKey: [`/api/generated-posts/${postId}`] });
     if (campaignId) {
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns", campaignId, "rotation"] });
       queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${campaignId}/generated-posts`] });
       queryClient.invalidateQueries({ queryKey: ["/api/marketing/campaigns", campaignId, "next-actions"] });
     }
@@ -331,15 +334,15 @@ export default function SocialPostEditor({
       body.linkUrl = linkUrlValue.trim() || null;
       body.linkLabel = linkLabelValue.trim() || null;
     }
-    if (isMissed && postNow) {
+    if (!isRotation && isMissed && postNow) {
       body.scheduledDate = new Date().toISOString();
-    } else if (scheduledValue) {
+    } else if (!isRotation && scheduledValue) {
       body.scheduledDate = new Date(scheduledValue).toISOString();
     }
-    if (selectedAccountId !== (post?.socialAccountId ?? null)) {
+    if (!isRotation && selectedAccountId !== (post?.socialAccountId ?? null)) {
       body.socialAccountId = selectedAccountId;
     }
-    if (exactSchedule !== (post?.exactSchedule ?? false)) {
+    if (!isRotation && exactSchedule !== (post?.exactSchedule ?? false)) {
       body.exactSchedule = exactSchedule;
     }
     if (isCarousel && post?.carouselSlides?.length) {
@@ -748,7 +751,7 @@ export default function SocialPostEditor({
                 <Select
                   value={selectValue}
                   onValueChange={(v) => setSelectedAccountId(v === "__none__" ? null : v)}
-                  disabled={isBusy || activePlatformAccounts.length === 0}
+                  disabled={isBusy || isRotation || activePlatformAccounts.length === 0}
                 >
                   <SelectTrigger data-testid="edit-dialog-social-account" className="w-full">
                     <SelectValue placeholder="Select an active account…" />
@@ -1015,7 +1018,8 @@ export default function SocialPostEditor({
             )}
 
             {/* Scheduled date — editable for non-missed editable posts; missed has its own section above */}
-            {!isReadOnly && !isMissed && (
+            {isRotation && <p className="text-xs text-muted-foreground" data-testid="edit-dialog-rotation-schedule">The daily rotation controls this post's account and planned date. Review and approval do not change them.</p>}
+            {!isReadOnly && !isMissed && !isRotation && (
               <div className="space-y-2">
                 <Label htmlFor="edit-post-date" className="flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-muted-foreground" />

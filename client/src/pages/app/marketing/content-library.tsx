@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { OptimizedThumbnail, thumbnailUrl } from "@/components/ui/optimized-thumbnail";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabMarketId, getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { PaginationFooter, type PaginatedEnvelope, usePersistedPageSize } from "@/components/ui/pagination-footer";
 import {
@@ -41,6 +41,8 @@ import { RepurposeDialog } from "@/components/marketing/RepurposeDialog";
 import { WebsitePublishDialog } from "@/components/marketing/WebsitePublishDialog";
 import WebsiteMcpImportDialog from "@/components/marketing/WebsiteMcpImportDialog";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
+import { CatalogBatchImportDialog } from "@/components/marketing/CatalogBatchImportDialog";
+import { selectionForContext, toggleSelectedId } from "@/components/marketing/catalog-selection";
 
 interface ContentAsset {
   id: string;
@@ -115,6 +117,7 @@ const ASSET_TYPE_LABELS: Record<string, string> = {
   whitepaper: "Whitepaper",
   video: "Video",
   other: "Other",
+  landing_page: "Landing page",
 };
 
 export default function ContentLibraryPage() {
@@ -138,7 +141,7 @@ export default function ContentLibraryPage() {
   const [editForm, setEditForm] = useState({
     title: "", description: "", url: "", content: "", leadImageUrl: "",
     categoryId: "", productIds: [] as string[],
-    tags: { seasons: [] as string[], topics: [] as string[] },
+    tags: { seasons: [] as string[], locations: [] as string[], topics: [] as string[] },
     aiSummary: "", assetType: "other", solutionAreaIds: [] as string[],
     assetDate: "", isExternal: false,
   });
@@ -153,6 +156,17 @@ export default function ContentLibraryPage() {
   const [downloadingDocx, setDownloadingDocx] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(true);
   const [pendingScrollToPosts, setPendingScrollToPosts] = useState(false);
+  const [catalogImportOpen, setCatalogImportOpen] = useState(false);
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [topicFilter, setTopicFilter] = useState<string[]>([]);
+  const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
+  const [groupBy, setGroupBy] = useState<"none" | "category" | "topic">("none");
+  const [newTopic, setNewTopic] = useState("");
+  const [bulkTopicAdd, setBulkTopicAdd] = useState("");
+  const [bulkTopicRemove, setBulkTopicRemove] = useState("");
+  const contextSnapshot = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
+  const selectionContextRef = useRef(contextSnapshot);
+  const formContextRef = useRef(contextSnapshot);
   const postsAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const [urlInput, setUrlInput] = useState("");
@@ -176,7 +190,7 @@ export default function ContentLibraryPage() {
   const [form, setForm] = useState({
     title: "", description: "", url: "", content: "", aiSummary: "",
     leadImageUrl: "", categoryId: "", productIds: [] as string[],
-    tags: { seasons: [] as string[], topics: [] as string[] },
+    tags: { seasons: [] as string[], locations: [] as string[], topics: [] as string[] },
     assetType: "other", solutionAreaIds: [] as string[],
   });
 
@@ -184,7 +198,7 @@ export default function ContentLibraryPage() {
     setForm({
       title: "", description: "", url: "", content: "", aiSummary: "",
       leadImageUrl: "", categoryId: "", productIds: [],
-      tags: { seasons: [], topics: [] },
+      tags: { seasons: [], locations: [], topics: [] },
       assetType: "other", solutionAreaIds: [],
     });
     setUrlInput("");
@@ -208,7 +222,21 @@ export default function ContentLibraryPage() {
 
   useEffect(() => {
     setAssetPage(1);
-  }, [debouncedAssetSearch, statusTab, ASSETS_PAGE_SIZE, categoryFilter, sourceFilter, assetTypeFilter, solutionAreaFilter, sortBy]);
+  }, [debouncedAssetSearch, statusTab, ASSETS_PAGE_SIZE, categoryFilter, sourceFilter, assetTypeFilter, solutionAreaFilter, sortBy, topicFilter, tagMatch]);
+  useEffect(() => {
+    const previousContext = selectionContextRef.current;
+    setSelectedAssetIds(ids => selectionForContext(ids, previousContext, contextSnapshot));
+    selectionContextRef.current = contextSnapshot;
+    if (previousContext !== contextSnapshot) {
+      formContextRef.current = contextSnapshot;
+      setAddOpen(false);
+      setEditOpen(false);
+      setDetailAsset(null);
+      activeEditAssetIdRef.current = null;
+      setCatalogImportOpen(false);
+      resetForm();
+    }
+  }, [contextSnapshot]);
 
   const serverStatusParam = statusTab === "archived" ? "archived" : undefined;
   const serverCategoryParam = categoryFilter === "all" ? undefined : categoryFilter;
@@ -216,12 +244,13 @@ export default function ContentLibraryPage() {
   const serverAssetTypeParam = assetTypeFilter === "all" ? undefined : assetTypeFilter;
   const serverSolutionAreaParam = solutionAreaFilter === "all" ? undefined : solutionAreaFilter;
 
-  const { data: assetsPage, isLoading } = useQuery<PaginatedEnvelope<ContentAsset>>({
+  const { data: assetsPage, isLoading, isError, refetch } = useQuery<PaginatedEnvelope<ContentAsset>>({
     queryKey: [
       "/api/content-assets",
+      contextSnapshot,
       getTabMarketId(),
       "paginated",
-      { page: assetPage, pageSize: ASSETS_PAGE_SIZE, q: debouncedAssetSearch, status: serverStatusParam, categoryId: serverCategoryParam, source: serverSourceParam, assetType: serverAssetTypeParam, solutionAreaId: serverSolutionAreaParam, sort: sortBy },
+      { page: assetPage, pageSize: ASSETS_PAGE_SIZE, q: debouncedAssetSearch, status: serverStatusParam, categoryId: serverCategoryParam, source: serverSourceParam, assetType: serverAssetTypeParam, solutionAreaId: serverSolutionAreaParam, sort: sortBy, topics: topicFilter, tagMatch },
     ],
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(assetPage), pageSize: String(ASSETS_PAGE_SIZE) });
@@ -231,6 +260,8 @@ export default function ContentLibraryPage() {
       if (serverSourceParam) params.set("source", serverSourceParam);
       if (serverAssetTypeParam) params.set("assetType", serverAssetTypeParam);
       if (serverSolutionAreaParam) params.set("solutionAreaId", serverSolutionAreaParam);
+      if (topicFilter.length) params.set("topics", JSON.stringify(topicFilter));
+      if (topicFilter.length) params.set("tagMatch", tagMatch);
       if (sortBy === "date") params.set("sort", "date");
       const r = await fetch(`/api/content-assets?${params.toString()}`, { credentials: "include" });
       if (!r.ok) return { items: [], total: 0, hasMore: false, page: assetPage, pageSize: ASSETS_PAGE_SIZE };
@@ -243,6 +274,42 @@ export default function ContentLibraryPage() {
   const assets: ContentAsset[] = assetsPage?.items ?? [];
   const assetsTotal = assetsPage?.total ?? 0;
   const assetsHasMore = assetsPage?.hasMore ?? false;
+
+  const { data: topicTags = [] } = useQuery<string[]>({
+    queryKey: ["/api/content-topic-tags", contextSnapshot, getTabMarketId()],
+    queryFn: async () => {
+      const r = await fetch("/api/content-topic-tags", { credentials: "include" });
+      return r.ok ? r.json() : [];
+    },
+  });
+  const createTopicTag = useMutation({
+    mutationFn: async (name: string) => {
+      const startedInContext = getTabContextSnapshot();
+      if (startedInContext !== contextSnapshot || startedInContext !== formContextRef.current) throw new Error("Workspace changed. Create the topic in the selected workspace.");
+      const r = await fetch("/api/content-topic-tags", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed. The topic response was discarded.");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Could not create topic");
+      return r.json();
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/content-topic-tags"] }); setNewTopic(""); },
+    onError: (e: Error) => toast({ title: "Topic not saved", description: e.message, variant: "destructive" }),
+  });
+  const bulkTopics = useMutation({
+    mutationFn: async () => {
+      const startedInContext = getTabContextSnapshot();
+      if (startedInContext !== contextSnapshot || startedInContext !== selectionContextRef.current) throw new Error("Workspace changed. Select assets again in the current workspace.");
+      const r = await fetch("/api/content-assets/bulk-topics", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetIds: selectedAssetIds, add: bulkTopicAdd.split(",").map(v => v.trim()).filter(Boolean), remove: bulkTopicRemove.split(",").map(v => v.trim()).filter(Boolean) }) });
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed. This bulk update was discarded.");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Bulk topic update failed");
+      return r.json() as Promise<{ updated: number }>;
+    },
+    onSuccess: data => { setSelectedAssetIds([]); setBulkTopicAdd(""); setBulkTopicRemove(""); queryClient.invalidateQueries({ queryKey: ["/api/content-assets"] }); queryClient.invalidateQueries({ queryKey: ["/api/content-topic-tags"] }); toast({ title: "Topics updated", description: `${data.updated} selected assets updated. Other tag dimensions were kept.` }); },
+    onError: (e: Error) => toast({ title: "Topics not updated", description: e.message, variant: "destructive" }),
+  });
+  const toggleSelectedAsset = (assetId: string) => {
+    selectionContextRef.current = getTabContextSnapshot();
+    setSelectedAssetIds(ids => toggleSelectedId(ids, assetId));
+  };
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ["/api/content-categories", getTabMarketId()],
@@ -386,6 +453,8 @@ export default function ContentLibraryPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof form) => {
+      const startedInContext = getTabContextSnapshot();
+      if (startedInContext !== contextSnapshot || startedInContext !== formContextRef.current) throw new Error("Workspace changed. Reopen the asset form in the selected workspace.");
       const r = await fetch("/api/content-assets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -393,14 +462,16 @@ export default function ContentLibraryPage() {
         body: JSON.stringify({
           ...data,
           extractionStatus: extractionResult ? "extracted" : "manual",
-          tags: (data.tags.seasons.length || data.tags.topics.length) ? data.tags : null,
+          tags: data.tags,
           productIds: data.productIds.length ? data.productIds : null,
           assetType: data.assetType || "other",
           solutionAreaIds: data.solutionAreaIds.length ? data.solutionAreaIds : null,
         }),
       });
       if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      const created = await r.json();
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed while saving. The previous workspace response was discarded.");
+      return created;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/content-assets"] });
@@ -466,6 +537,8 @@ export default function ContentLibraryPage() {
 
   const editMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: typeof editForm }) => {
+      const startedInContext = getTabContextSnapshot();
+      if (startedInContext !== contextSnapshot || startedInContext !== formContextRef.current) throw new Error("Workspace changed. Reopen the asset in the selected workspace.");
       const r = await fetch(`/api/content-assets/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -478,7 +551,7 @@ export default function ContentLibraryPage() {
           leadImageUrl: data.leadImageUrl || null,
           categoryId: data.categoryId || null,
           productIds: data.productIds.length ? data.productIds : null,
-          tags: (data.tags.seasons.length || data.tags.topics.length) ? data.tags : null,
+          tags: data.tags,
           aiSummary: data.aiSummary || null,
           assetType: data.assetType || "other",
           solutionAreaIds: data.solutionAreaIds.length ? data.solutionAreaIds : null,
@@ -487,7 +560,9 @@ export default function ContentLibraryPage() {
         }),
       });
       if (!r.ok) throw new Error((await r.json()).error);
-      return r.json();
+      const updated = await r.json();
+      if (startedInContext !== getTabContextSnapshot()) throw new Error("Workspace changed while saving. The previous workspace response was discarded.");
+      return updated;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/content-assets"] });
@@ -617,6 +692,7 @@ export default function ContentLibraryPage() {
       productIds: asset.productIds || [],
       tags: {
         seasons: asset.tags?.seasons || [],
+        locations: asset.tags?.locations || [],
         topics: asset.tags?.topics || [],
       },
       aiSummary: asset.aiSummary || "",
@@ -696,7 +772,7 @@ export default function ContentLibraryPage() {
       });
   }, [isAllowed]);
 
-  const toggleEditTag = (type: "seasons" | "topics", value: string) => {
+  const toggleEditTag = (type: "seasons" | "locations" | "topics", value: string) => {
     setEditForm(f => ({
       ...f,
       tags: {
@@ -862,11 +938,19 @@ export default function ContentLibraryPage() {
     }
     return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
   };
+  const groupedByTopic = () => {
+    const groups: Record<string, ContentAsset[]> = {};
+    for (const asset of filtered) {
+      const labels = asset.tags?.topics?.length ? asset.tags.topics : ["Untagged"];
+      for (const label of labels) (groups[label] ??= []).push(asset);
+    }
+    return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
+  };
 
   const categoryName = (id?: string) => categories.find(c => c.id === id)?.name;
   const productName = (id: string) => marketProducts.find(p => p.id === id)?.name;
 
-  const toggleTag = (type: "seasons" | "topics", value: string) => {
+  const toggleTag = (type: "seasons" | "locations" | "topics", value: string) => {
     setForm(f => ({
       ...f,
       tags: {
@@ -1015,7 +1099,10 @@ export default function ContentLibraryPage() {
       )}
       <CardHeader className="pb-2">
         <div className="flex items-start justify-between gap-2">
-          <CardTitle className="text-base leading-tight">{asset.title}</CardTitle>
+          <div className="flex items-start gap-2 min-w-0">
+            <input aria-label={`Select ${asset.title}`} type="checkbox" checked={selectedAssetIds.includes(asset.id)} onClick={e => e.stopPropagation()} onChange={() => toggleSelectedAsset(asset.id)} className="mt-1 accent-primary" />
+            <CardTitle className="text-base leading-tight">{asset.title}</CardTitle>
+          </div>
           {asset.status === "archived" ? (
             <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
               <Button
@@ -1489,7 +1576,7 @@ export default function ContentLibraryPage() {
                           <div>
                             <Label className="text-xs text-muted-foreground">Topics</Label>
                             <div className="flex flex-wrap gap-1.5 mt-1">
-                              {TOPIC_OPTIONS.map(t => (
+                              {[...new Set([...TOPIC_OPTIONS, ...topicTags])].map(t => (
                                 <Badge
                                   key={t}
                                   variant={form.tags.topics.includes(t) ? "default" : "outline"}
@@ -1679,7 +1766,7 @@ export default function ContentLibraryPage() {
                           <div>
                             <Label className="text-xs text-muted-foreground">Topics</Label>
                             <div className="flex flex-wrap gap-1.5 mt-1">
-                              {TOPIC_OPTIONS.map(t => (
+                              {[...new Set([...TOPIC_OPTIONS, ...topicTags])].map(t => (
                                 <Badge
                                   key={t}
                                   variant={form.tags.topics.includes(t) ? "default" : "outline"}
@@ -1722,6 +1809,9 @@ export default function ContentLibraryPage() {
                   )}
                 </DialogContent>
               </Dialog>
+              <Button variant="outline" onClick={() => setCatalogImportOpen(true)} data-testid="button-catalog-batch-import">
+                <Upload className="w-4 h-4 mr-1.5" /> Import catalog
+              </Button>
             </div>
           </div>
         </div>
@@ -1771,6 +1861,36 @@ export default function ContentLibraryPage() {
             </Button>
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 p-3">
+          <span className="text-xs font-medium text-muted-foreground flex items-center gap-1"><Tag className="h-3.5 w-3.5" />Topics</span>
+          <div className="flex flex-wrap gap-1.5">
+            {topicTags.map(topic => <Button key={topic} size="sm" variant={topicFilter.includes(topic) ? "default" : "outline"} className="h-7 text-xs" onClick={() => setTopicFilter(value => value.includes(topic) ? value.filter(t => t !== topic) : [...value, topic])}>{topic}</Button>)}
+            {topicTags.length === 0 && <span className="text-xs text-muted-foreground">No saved topics yet</span>}
+          </div>
+          <Select value={tagMatch} onValueChange={v => setTagMatch(v as "any" | "all")}>
+            <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="any">Match any</SelectItem><SelectItem value="all">Match all</SelectItem></SelectContent>
+          </Select>
+          {topicFilter.length > 0 && <Button size="sm" variant="ghost" className="h-7" onClick={() => setTopicFilter([])}>Clear</Button>}
+          <Select value={groupBy} onValueChange={v => { setGroupBy(v as "none" | "category" | "topic"); if (v !== "none") setViewMode("cards"); }}>
+            <SelectTrigger className="h-8 w-40 text-xs"><SelectValue placeholder="Group assets" /></SelectTrigger>
+            <SelectContent><SelectItem value="none">No grouping</SelectItem><SelectItem value="category">Group by category</SelectItem><SelectItem value="topic">Group by topic</SelectItem></SelectContent>
+          </Select>
+          <div className="ml-auto flex min-w-[220px] gap-1">
+            <Input value={newTopic} onChange={e => setNewTopic(e.target.value)} placeholder="Create reusable topic" className="h-8 text-xs" onKeyDown={e => { if (e.key === "Enter" && newTopic.trim()) { e.preventDefault(); createTopicTag.mutate(newTopic.trim()); } }} />
+            <Button size="sm" className="h-8" disabled={!newTopic.trim() || createTopicTag.isPending} onClick={() => createTopicTag.mutate(newTopic.trim())}>Add</Button>
+          </div>
+        </div>
+        {selectedAssetIds.length > 0 && <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">{selectedAssetIds.length} selected across pages</p>
+            <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => navigate(`/app/marketing/campaigns?assets=${encodeURIComponent(selectedAssetIds.join(","))}`)}><Megaphone className="h-4 w-4 mr-1.5" />Create campaign with selection</Button><Button size="sm" variant="ghost" onClick={() => setSelectedAssetIds([])}>Clear selection</Button></div></div>
+          <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <Input value={bulkTopicAdd} onChange={e => setBulkTopicAdd(e.target.value)} placeholder="Add topics (comma separated)" className="h-8 text-xs" />
+            <Input value={bulkTopicRemove} onChange={e => setBulkTopicRemove(e.target.value)} placeholder="Remove topics (comma separated)" className="h-8 text-xs" />
+            <Button size="sm" onClick={() => bulkTopics.mutate()} disabled={bulkTopics.isPending || (!bulkTopicAdd.trim() && !bulkTopicRemove.trim())}>{bulkTopics.isPending ? "Saving…" : "Apply topics"}</Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">Only topic tags change; season and location tags and product associations remain untouched.</p>
+        </div>}
 
         <div className="flex items-center gap-2 flex-wrap" data-testid="category-pills-content">
           <button
@@ -1915,7 +2035,13 @@ export default function ContentLibraryPage() {
           </Collapsible>
         )}
 
-        {isLoading && !assetsPage ? (
+        {isError && !assetsPage ? (
+          <Card><CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+            <AlertTriangle className="h-8 w-8 text-destructive" />
+            <p className="text-sm text-muted-foreground">Digital/Web Assets could not be loaded.</p>
+            <Button variant="outline" onClick={() => refetch()}>Retry</Button>
+          </CardContent></Card>
+        ) : isLoading && !assetsPage ? (
           viewMode === "table" ? (
             <ContentTableSkeleton count={6} />
           ) : (
@@ -1948,6 +2074,7 @@ export default function ContentLibraryPage() {
                   <tr key={asset.id} className="border-b last:border-0 hover:bg-muted/20 transition-colors" data-testid={`table-row-${asset.id}`}>
                     <td className="py-2.5 px-4">
                       <div className="flex items-center gap-3">
+                        <input aria-label={`Select ${asset.title}`} type="checkbox" checked={selectedAssetIds.includes(asset.id)} onClick={e => e.stopPropagation()} onChange={() => toggleSelectedAsset(asset.id)} className="accent-primary" />
                         {asset.leadImageUrl ? (
                           <img src={thumbnailUrl(asset.leadImageUrl, 160)} alt="" className="w-8 h-8 rounded object-cover flex-shrink-0" loading="lazy" />
                         ) : (
@@ -2056,7 +2183,9 @@ export default function ContentLibraryPage() {
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 items-start animate-in fade-in duration-200 motion-reduce:animate-none">
-            {filtered.map(renderAssetCard)}
+            {groupBy === "topic" ? groupedByTopic().map(([name, group]) => <section key={name} className="contents"><h3 className="col-span-full -mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{name}<Badge variant="outline" className="text-[10px]">{group.length}</Badge></h3>{group.map(renderAssetCard)}</section>)
+              : groupBy === "category" ? groupedByCategory().map(([name, group]) => <section key={name} className="contents"><h3 className="col-span-full -mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{name}<Badge variant="outline" className="text-[10px]">{group.length}</Badge></h3>{group.map(renderAssetCard)}</section>)
+              : filtered.map(renderAssetCard)}
           </div>
         )}
 
@@ -2443,7 +2572,7 @@ export default function ContentLibraryPage() {
                       <div>
                         <Label className="text-xs text-muted-foreground">Topics</Label>
                         <div className="flex flex-wrap gap-1.5 mt-1">
-                          {TOPIC_OPTIONS.map(t => (
+                          {[...new Set([...TOPIC_OPTIONS, ...topicTags])].map(t => (
                             <Badge
                               key={t}
                               variant={editForm.tags.topics.includes(t) ? "default" : "outline"}
@@ -2673,6 +2802,7 @@ export default function ContentLibraryPage() {
             </div>
           </DialogContent>
         </Dialog>
+        <CatalogBatchImportDialog open={catalogImportOpen} onOpenChange={setCatalogImportOpen} />
       </div>
     </AppLayout>
   );
