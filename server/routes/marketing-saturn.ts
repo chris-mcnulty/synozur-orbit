@@ -1582,7 +1582,14 @@ export function registerSaturnMarketingRoutes(app: Express) {
     if (!await guardManualAction(req, res, "aiResearch")) return;
     const ctx = await getRequestContext(req);
 
-    const { assetIds } = req.body;
+    const requestedIds = req.body?.assetIds;
+    if (requestedIds !== undefined && (
+      !Array.isArray(requestedIds) || requestedIds.length === 0 || requestedIds.length > 1000 ||
+      requestedIds.some((id: unknown) => typeof id !== "string" || !id.trim() || id.length > 200)
+    )) {
+      return res.status(400).json({ error: "Select between 1 and 1,000 valid assets to regenerate." });
+    }
+    const assetIds: string[] | undefined = requestedIds === undefined ? undefined : [...new Set<string>(requestedIds)];
 
     let assetsToProcess;
     if (assetIds?.length) {

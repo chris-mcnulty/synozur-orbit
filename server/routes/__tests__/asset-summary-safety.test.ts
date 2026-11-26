@@ -6,6 +6,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 const state = vi.hoisted(() => ({
   reads: [] as any[][],
   writes: [] as { values: any; condition?: any }[],
+  queries: [] as any[],
 }));
 vi.mock("../../db", () => {
   const db: any = {
@@ -13,7 +14,7 @@ vi.mock("../../db", () => {
     select: () => {
       const rows = state.reads.shift() ?? [];
       const chain: any = {
-        from: () => chain, where: () => chain, for: () => chain,
+        from: () => chain, where: (condition: any) => { state.queries.push(condition); return chain; }, for: () => chain,
         limit: () => chain,
         then: (resolve: any) => Promise.resolve(rows).then(resolve),
       };
@@ -74,6 +75,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.reads.length = 0;
   state.writes.length = 0;
+  state.queries.length = 0;
   app = express();
   app.use(express.json());
   app.use((req, _res, next) => { (req as any).session = { userId: "user-1" }; next(); });
@@ -81,6 +83,27 @@ beforeEach(() => {
 });
 
 describe("shared asset summary caller safety", () => {
+  it.each([[], null, "asset-1", [""], [12], Array(1001).fill("asset-1")])("rejects malformed explicit selections instead of generating for the workspace: %j", async assetIds => {
+    const res = await request(app).post("/api/content-assets/generate-summaries").send({ assetIds });
+    expect(res.status).toBe(400);
+    expect(state.queries).toEqual([]);
+    expect(ai).not.toHaveBeenCalled();
+  });
+
+  it("scopes selected regeneration to exact IDs, tenant and market and changes only the summary", async () => {
+    state.reads.push([asset], []);
+    ai.mockResolvedValue(reply("Acme assigns owners."));
+    const res = await request(app).post("/api/content-assets/generate-summaries").send({ assetIds: ["asset-1", "asset-other-page"] });
+    expect(res.body.queued).toBe(1);
+    const selection = new PgDialect().sqlToQuery(state.queries[0]);
+    expect(selection.params).toEqual(expect.arrayContaining(["tenant.test", "market-1", "asset-1", "asset-other-page"]));
+    expect(selection.sql).toContain('"tenant_domain"');
+    expect(selection.sql).toContain('"market_id"');
+    expect(selection.sql).toContain('"id" in');
+    await vi.waitFor(() => expect(state.writes).toHaveLength(1));
+    expect(Object.keys(state.writes[0].values).sort()).toEqual(["aiSummary", "updatedAt"]);
+  });
+
   it("leaves a prior summary untouched when explicit single regeneration fails", async () => {
     state.reads.push([asset], []); // asset, voice documents
     ai.mockResolvedValue(reply("What if the best review worked?"));
