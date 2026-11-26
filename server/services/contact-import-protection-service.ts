@@ -2,7 +2,10 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { classifyContactImport, summarizeContactImport, type ContactImportInput, type ImportDecision } from "@shared/contact-import";
-import { canReviewImportHolds, importHoldEvidenceType, importHoldReviewRequest } from "@shared/contact-import-review";
+import {
+  canReviewImportHolds, importHoldEvidenceType, importHoldReviewRequest,
+  importPermissionConfirmationRequest, importHoldLabel, type ImportHoldReviewInput,
+} from "@shared/contact-import-review";
 
 const previewKey = randomBytes(32); // Restart expires previews; never authorizes delivery.
 const digest = (input: ContactImportInput) => createHash("sha256").update(JSON.stringify([input.rows, input.mapping])).digest("hex");
@@ -44,6 +47,57 @@ export async function importedDeliveryBlocks(tenant: string, emails: string[], e
   `);
   return new Set((result.rows as { email: string }[]).map(r => r.email));
 }
+/** A local diagnostic, never cached authorization or a provider consent check. */
+export async function contactEmailRestrictions(tenant: string, contactId: string, executor: Pick<typeof db, "execute"> = db): Promise<string[]> {
+  const result = await executor.execute(sql`
+    WITH target AS (
+      SELECT lower(email) AS email,email_opt_out,email_opt_out_source
+      FROM marketing_contacts WHERE tenant_domain=${tenant} AND id=${contactId}
+    ), relevant_imports AS (
+      SELECT p.*,lower(COALESCE(c.email,p.email)) AS current_email
+      FROM contact_import_protections p
+      LEFT JOIN marketing_contacts c ON c.id=p.contact_id AND c.tenant_domain=p.tenant_domain
+      CROSS JOIN target t
+      WHERE p.tenant_domain=${tenant} AND (lower(p.email)=t.email OR lower(c.email)=t.email)
+    )
+    SELECT DISTINCT code FROM (
+      SELECT 'import:'||held.hold AS code
+      FROM relevant_imports p CROSS JOIN target t
+      CROSS JOIN LATERAL jsonb_array_elements_text(p.holds) held(hold)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM contact_import_hold_reviews r
+        WHERE r.tenant_domain=p.tenant_domain AND r.protection_id=p.id AND r.contact_id=p.contact_id
+          AND r.hold=held.hold AND r.decision='release'
+          AND r.reviewed_email=t.email AND r.reviewed_email=p.current_email
+      )
+      UNION ALL SELECT 'unsubscribe' FROM relevant_imports WHERE unsubscribed
+      UNION ALL SELECT 'unsubscribe' FROM target WHERE email_opt_out AND email_opt_out_source IS DISTINCT FROM 'recovery_hold'
+      UNION ALL SELECT 'recovery_hold' FROM target WHERE email_opt_out_source='recovery_hold'
+      UNION ALL SELECT 'suppression:'||s.reason FROM email_suppressions s CROSS JOIN target t
+        WHERE s.tenant_domain=${tenant} AND lower(s.email)=t.email
+      UNION ALL SELECT 'category_opt_out' FROM email_subscription_preferences p CROSS JOIN target t
+        WHERE p.tenant_domain=${tenant} AND lower(p.email)=t.email AND p.opted_out_at IS NOT NULL
+      UNION ALL SELECT 'missing_email' FROM target WHERE email IS NULL OR email=''
+    ) restrictions ORDER BY code
+  `);
+  const labels: Record<string, string> = {
+    unsubscribe: "Unsubscribed from marketing email",
+    recovery_hold: "An existing recovery protection still requires review",
+    category_opt_out: "Unsubscribed from one or more email categories; eligibility depends on the category you send",
+    missing_email: "No email address is saved for this contact",
+    "suppression:unsubscribe": "Unsubscribed from marketing email",
+    "suppression:spam": "A spam complaint blocks sending",
+    "suppression:spamreport": "A spam complaint blocks sending",
+    "suppression:complaint": "A spam complaint blocks sending",
+    "suppression:bounce": "A previous bounce blocks sending",
+    "suppression:hard_bounce": "A previous bounce blocks sending",
+    "suppression:recovery_hold": "An existing recovery protection still requires review",
+  };
+  return [...new Set((result.rows as { code: string }[]).map(({ code }) =>
+    code.startsWith("import:") ? importHoldLabel(code.slice(7))
+      : labels[code] ?? `Sending blocked: ${code.replace("suppression:", "").replaceAll("_", " ")}`))];
+}
+
 export async function contactImportEvidence(tenant: string, contactId: string) {
   const result = await db.execute(sql`SELECT p.id,p.subscription,p.evidence,p.holds,p.unsubscribed,p.created_at AS "createdAt",
     lower(COALESCE(c.email,p.email)) AS "currentEmail"
@@ -55,9 +109,10 @@ export async function contactImportEvidence(tenant: string, contactId: string) {
     evidence_observed_at AS "evidenceObservedAt",reviewed_email AS "reviewedEmail",created_at AS "createdAt",
     protection_snapshot->>'reviewBasis' AS "permissionBasis"
     FROM contact_import_hold_reviews WHERE tenant_domain=${tenant} AND contact_id=${contactId} ORDER BY created_at,id`);
+  const remainingBlockers = await contactEmailRestrictions(tenant, contactId);
   return (result.rows as any[]).map(row => {
     const reviews = (history.rows as any[]).filter(r => r.protectionId === row.id);
-    return { ...row, reviews, activeHolds: row.holds.filter((hold: string) =>
+    return { ...row, reviews, remainingBlockers, activeHolds: row.holds.filter((hold: string) =>
       !reviews.some(r => r.hold === hold && r.decision === "release" && r.reviewedEmail === row.currentEmail)) };
   });
 }
@@ -69,9 +124,24 @@ export async function reviewImportedHold(
 ) {
   const fail = (message: string, statusCode = 409): never => { throw Object.assign(new Error(message), { statusCode }); };
   if (!reviewer.id || !canReviewImportHolds(reviewer.role)) fail("Only domain or global admins may review import holds", 403);
+  const confirmation = importPermissionConfirmationRequest.safeParse(body);
   const parsed = importHoldReviewRequest.safeParse(body);
-  if (!parsed.success) fail("Select one hold and provide a reason, evidence reference, summary, timestamp and current email", 400);
-  const input = parsed.data!;
+  if (!confirmation.success && !parsed.success) fail(
+    typeof body === "object" && body !== null && "mode" in body
+      ? "Confirm existing permission for the current email address. The optional note must be 4,000 characters or fewer."
+      : "Select one hold and provide a reason, evidence reference, summary, timestamp and current email", 400);
+  const confirmedAt = new Date().toISOString();
+  const input: ImportHoldReviewInput = confirmation.success ? {
+    hold: "no_affirmative_permission", decision: "release",
+    reason: "Administrator confirmed existing email permission and corrected the imported Wix status."
+      + (confirmation.data.note ? ` Note: ${confirmation.data.note}` : ""),
+    evidenceType: "affirmative_permission",
+    permissionBasis: "wix_entry_correction", existingPermissionConfirmed: true,
+    evidenceReference: `Administrator confirmation by ${reviewer.id}`,
+    evidenceSummary: "The administrator confirms this person already gave permission to receive marketing email at this address and Wix's never-subscribed status was incorrect.",
+    // This is the attestation time, not a fabricated historical consent date.
+    evidenceObservedAt: confirmedAt, expectedEmail: confirmation.data.expectedEmail,
+  } : parsed.data!;
   if (input.evidenceType !== importHoldEvidenceType(input.hold)) fail("Evidence must address this specific hold", 400);
   return db.transaction(async tx => {
     // Lock the identity too: an address edit cannot race a release for an old address.
@@ -100,7 +170,7 @@ export async function reviewImportedHold(
       if (input.existingPermissionConfirmed !== true) {
         fail("Confirm documented existing marketing permission and that the Wix status was a data-entry error", 400);
       }
-      if (!Number.isFinite(observed) || observed <= 0 || observed > now || observed > importedAt) {
+      if (!confirmation.success && (!Number.isFinite(observed) || observed <= 0 || observed > now || observed > importedAt)) {
         fail("Existing permission evidence must be dated on or before this import and not in the future", 400);
       }
     } else if (observed > now || observed < now - 30 * 86400000 || observed <= importedAt) {
@@ -118,10 +188,11 @@ export async function reviewImportedHold(
         ${input.reason},${input.evidenceType},${input.evidenceReference},${input.evidenceSummary},
         ${input.evidenceObservedAt}::timestamptz,${email},${JSON.stringify({
           ...protection,
-          reviewBasis: input.permissionBasis ?? "new_permission",
+          reviewBasis: confirmation.success ? "wix_admin_confirmation" : input.permissionBasis ?? "new_permission",
           existingPermissionConfirmed: input.existingPermissionConfirmed === true,
+          ...(confirmation.success ? { confirmationRecordedAt: confirmedAt, historicalPermissionDateProvided: false } : {}),
         })}::jsonb)`);
-    return { ok: true, id, decision: input.decision };
+    return { ok: true, id, decision: input.decision, remainingBlockers: await contactEmailRestrictions(tenant, contactId, tx) };
   });
 }
 async function existingProtectedEmails(tenant: string, emails: string[], executor: Pick<typeof db,"execute"> = db) {

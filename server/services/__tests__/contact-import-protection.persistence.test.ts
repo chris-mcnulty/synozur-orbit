@@ -65,6 +65,109 @@ describe.skipIf(!process.env.DATABASE_URL)("protected import real PostgreSQL per
     evidenceSummary: "The original signup documents marketing permission for p@example.test before the Wix manual entry.",
     ...extra,
   });
+  const confirmation = (extra: Record<string, unknown> = {}) => ({
+    mode: "confirm_existing_permission", expectedEmail: "p@example.test", confirmed: true, ...extra,
+  });
+  it.each([undefined, "", " ", "CFM", "Wix status was incorrect"])("accepts a simple confirmation with optional note %j and records a truthful admin attestation", async note => {
+    const p = await held({ZB_Status:"valid"});
+    const before = Date.now();
+    const result = await reviewImportedHold("a.test", p.contact_id, p.id, reviewer,
+      confirmation(note === undefined ? {} : {note}));
+    expect(result).toMatchObject({ok:true, decision:"release", remainingBlockers:[]});
+    expect((await importedDeliveryBlocks("a.test", ["p@example.test"])).size).toBe(0);
+    const evidence = (await contactImportEvidence("a.test", p.contact_id))[0];
+    expect(evidence).toMatchObject({subscription:"never_subscribed",activeHolds:[],remainingBlockers:[]});
+    expect(evidence.reviews[0]).toMatchObject({
+      permissionBasis:"wix_admin_confirmation", reviewerId:"admin",
+      evidenceReference:"Administrator confirmation by admin",
+    });
+    const saved = (await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows[0];
+    expect(saved.protection_snapshot).toMatchObject({
+      reviewBasis:"wix_admin_confirmation", existingPermissionConfirmed:true, historicalPermissionDateProvided:false,
+    });
+    expect(saved.reason).toContain("Administrator confirmed existing email permission");
+    if (note?.trim()) expect(saved.reason).toContain(`Note: ${note.trim()}`);
+    expect(new Date(saved.evidence_observed_at).getTime()).toBeGreaterThanOrEqual(before);
+    expect(new Date(saved.protection_snapshot.confirmationRecordedAt).getTime()).toBeGreaterThanOrEqual(before);
+    expect((await client.query("SELECT email_opt_out FROM pg_temp.marketing_contacts")).rows[0].email_opt_out).toBe(false);
+    expect((await client.query("SELECT * FROM pg_temp.email_suppressions")).rows).toHaveLength(0);
+    expect((await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows).toHaveLength(0);
+    expect((await client.query("SELECT * FROM pg_temp.email_recipients")).rows).toHaveLength(0);
+  });
+  it("returns readable remaining risks without releasing them", async () => {
+    const p = await held({"Last Activity":"Email campaign bounced"});
+    const result = await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, confirmation());
+    expect(result.remainingBlockers).toEqual(expect.arrayContaining([
+      "Address verification needed: catch-all domain", "A previous email bounced",
+    ]));
+    expect(result.remainingBlockers).not.toContain("Existing email permission needs confirmation");
+    expect((await contactImportEvidence("a.test", p.contact_id))[0].activeHolds).toEqual(["catch-all","historical_bounce"]);
+    expect((await importedDeliveryBlocks("a.test", ["p@example.test"])).size).toBe(1);
+  });
+  it("reports and preserves independent local restrictions and ignores other tenants", async () => {
+    const p = await held({ZB_Status:"valid"});
+    await client.query(`UPDATE pg_temp.marketing_contacts SET email_opt_out=true,email_opt_out_source='recovery_hold';
+      INSERT INTO pg_temp.email_suppressions(tenant_domain,email,reason) VALUES('a.test','p@example.test','spam'),('b.test','p@example.test','bounce');
+      INSERT INTO pg_temp.email_subscription_preferences(tenant_domain,email,opted_out_at) VALUES('a.test','p@example.test',now())`);
+    const result = await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, confirmation());
+    expect(result.remainingBlockers).toEqual(expect.arrayContaining([
+      "An existing recovery protection still requires review", "A spam complaint blocks sending",
+      "Unsubscribed from one or more email categories; eligibility depends on the category you send",
+    ]));
+    expect(result.remainingBlockers).not.toContain("A previous bounce blocks sending");
+    expect(result.remainingBlockers).not.toContain("Unsubscribed from marketing email");
+    expect((await client.query("SELECT email_opt_out,email_opt_out_source FROM pg_temp.marketing_contacts")).rows[0])
+      .toEqual({email_opt_out:true,email_opt_out_source:"recovery_hold"});
+    expect((await client.query("SELECT * FROM pg_temp.email_suppressions")).rows).toHaveLength(2);
+    expect((await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows).toHaveLength(1);
+  });
+  it("keeps a real contact unsubscribe even when correcting a separate imported permission flag", async () => {
+    const p = await held({ZB_Status:"valid"});
+    await client.query("UPDATE pg_temp.marketing_contacts SET email_opt_out=true,email_opt_out_source='public_unsub'");
+    const result = await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, confirmation());
+    expect(result.remainingBlockers).toContain("Unsubscribed from marketing email");
+    expect((await client.query("SELECT email_opt_out FROM pg_temp.marketing_contacts")).rows[0].email_opt_out).toBe(true);
+  });
+  it.each([
+    {confirmed:false}, {confirmed:undefined}, {confirmed:"true"}, {expectedEmail:""},
+    {note:"x".repeat(4001)}, {reviewerId:"forged"}, {evidenceObservedAt:"2000-01-01T00:00:00Z"},
+    {hold:"historical_complaint"}, {decision:"retain"}, {permissionBasis:"new_permission"},
+  ])("rejects missing confirmation, invalid input and attempts to widen a simple correction: %j", async extra => {
+    const p = await held();
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,confirmation(extra))).rejects.toMatchObject({statusCode:400});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it.each(["Standard User","Analyst","Consultant"])("does not allow %s to use administrator confirmation", async role => {
+    const p = await held();
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,{id:"person",role},confirmation())).rejects.toMatchObject({statusCode:403});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it.each(["unknown","subscribed","unsubscribed"])("rejects simple confirmation for source subscription %s", async subscription => {
+    const p = await held();
+    await client.query("UPDATE pg_temp.contact_import_protections SET subscription=$1", [subscription]);
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,confirmation())).rejects.toMatchObject({statusCode:400});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("rejects simple correction of an imported unsubscribe or changed original address", async () => {
+    const p = await held();
+    await client.query("UPDATE pg_temp.contact_import_protections SET unsubscribed=true");
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,confirmation())).rejects.toMatchObject({statusCode:400});
+    await client.query("UPDATE pg_temp.contact_import_protections SET unsubscribed=false");
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='changed@example.test'");
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,
+      confirmation({expectedEmail:"changed@example.test"}))).rejects.toMatchObject({statusCode:400});
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,confirmation())).rejects.toMatchObject({statusCode:409});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("rejects wrong tenant and contact and duplicate confirmations", async () => {
+    const p = await held({ZB_Status:"valid"});
+    await expect(reviewImportedHold("b.test",p.contact_id,p.id,reviewer,confirmation())).rejects.toMatchObject({statusCode:404});
+    await expect(reviewImportedHold("a.test","other",p.id,reviewer,confirmation())).rejects.toMatchObject({statusCode:404});
+    await reviewImportedHold("a.test",p.contact_id,p.id,reviewer,confirmation());
+    await expect(reviewImportedHold("a.test",p.contact_id,p.id,reviewer,confirmation())).rejects.toMatchObject({statusCode:409});
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(1);
+    await expect(client.query("DELETE FROM pg_temp.contact_import_hold_reviews")).rejects.toThrow("immutable");
+  });
   it("corrects a Wix entry error using historical permission, retaining original evidence and other risks", async () => {
     const p = await held();
     await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, correction());
