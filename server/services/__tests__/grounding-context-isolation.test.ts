@@ -11,6 +11,12 @@ vi.mock("../../db", () => ({
   },
 }));
 
+// Writing perspective is a separate tenant-settings lookup; isolate this test
+// to the grounding-document query.
+vi.mock("../writing-perspective", () => ({
+  resolveTenantWritingPerspective: vi.fn(async () => null),
+}));
+
 vi.mock("../ai-provider", () => ({ completeForFeature: vi.fn() }));
 vi.mock("../headless-crawler", () => ({
   fetchPageHeadless: vi.fn(),
