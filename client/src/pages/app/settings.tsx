@@ -18,6 +18,7 @@ import { getTabContextHeaders, getTabMarketId, getTabTenantId } from "@/lib/tabC
 import { useUser } from "@/lib/userContext";
 import type { HubspotContactEnrichmentSummary } from "@/lib/hubspot-enrichment";
 import { toast } from "sonner";
+import { WritingPerspectiveSettingsCard } from "@/components/marketing/writing-perspective";
 
 interface TeamMember {
   id: string;
@@ -940,6 +941,8 @@ export default function Settings() {
       </div>
 
       <div className="space-y-8">
+        <WritingPerspectiveSettingsCard />
+
         {isAdmin && (
           <Card data-testid="card-connections">
             <CardHeader>

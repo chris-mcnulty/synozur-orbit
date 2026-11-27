@@ -11,6 +11,8 @@ import { INSTAGRAM_EDITORIAL_GUIDE, socialCaptionForDelivery } from "./social-ed
 
 import { loadStrategicContext, formatStrategicContextForPrompt, formatPersonaContextForPrompt } from "./strategic-context";
 import { completeForFeature } from "./ai-provider";
+import { resolveTenantWritingPerspective } from "./writing-perspective";
+import { writingPerspectiveInstruction } from "@shared/writing-perspective";
 import { CONTENT_BRIEF_FORMATS, CONTENT_FORM_CATEGORIES } from "@shared/schema";
 import {
   clampBriefCount,
@@ -214,7 +216,7 @@ export async function generateInterviewSocialPosts(params: {
 
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: params.tenantDomain,
-    systemPrompt: SOCIAL_SYSTEM_PROMPT,
+    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(params.tenantDomain))}`,
     maxTokens: 4096,
   });
 

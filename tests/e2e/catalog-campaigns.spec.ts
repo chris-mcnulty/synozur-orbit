@@ -102,7 +102,7 @@ test("reviewed catalog → exact cross-page collection → saved rotation → dr
     await page.getByTestId("button-next-to-schedule").click();
     await page.getByTestId("input-start-date").fill("2027-03-15");
     await page.getByTestId("input-number-of-days").fill("2");
-    await page.getByText("Daily catalog rotation", { exact: true }).locator("..").locator("..").getByRole("switch").check();
+    await page.getByText("Daily rotation", { exact: true }).locator("..").locator("..").getByRole("switch").check();
     await page.getByTestId("button-create-campaign").click();
     await page.waitForURL(/\/app\/marketing\/campaigns\/[^/?]+/);
     campaignId = new URL(page.url()).pathname.split("/").pop()!;

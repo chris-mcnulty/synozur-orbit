@@ -1,4 +1,5 @@
 import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide } from "./social-editorial-policy";
+import { resolveWritingPerspective, writingPerspectiveInstruction, type WritingPerspective } from "@shared/writing-perspective";
 /**
  * Voice Service
  *
@@ -56,6 +57,8 @@ export interface VoicePromptContext {
 export interface BuildSystemPromptInput extends VoicePromptContext {
   /** Free-text the user typed in the rewrite panel (not the post itself). */
   instructions?: string | null;
+  /** Already resolved using piece > explicit account > brand precedence. */
+  writingPerspective?: WritingPerspective | null;
 }
 
 // ─── Fetch helpers ──────────────────────────────────────────────────────────
@@ -207,7 +210,11 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
   lines.push(`You are drafting a ${platform} post on behalf of ${account.accountName}.`);
 
   // Person + perspective
-  if (profile) {
+  const perspective = input.writingPerspective !== undefined ? input.writingPerspective
+    : resolveWritingPerspective({accountProfile:profile});
+  if (perspective) {
+    lines.push(writingPerspectiveInstruction(perspective));
+  } else if (profile) {
     const person = profile.person === "third" ? "third" : "first";
     const persp = profile.authorPerspective === "brand" ? "as the brand/company" : "as an individual";
     lines.push(`Speak in the ${person} person, ${persp}.`);

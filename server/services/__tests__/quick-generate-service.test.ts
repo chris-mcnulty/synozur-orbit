@@ -33,6 +33,10 @@ vi.mock("../strategic-context", async (importOriginal) => {
 });
 
 vi.mock("../../db", () => ({ db: {} }));
+// Only a bounded style enum is added; no free-text voice profile or new facts.
+vi.mock("../writing-perspective", () => ({
+  resolveTenantWritingPerspective: vi.fn().mockResolvedValue("first_person_individual"),
+}));
 
 import { completeForFeature } from "../ai-provider";
 import { loadStrategicContext } from "../strategic-context";
@@ -103,6 +107,7 @@ describe("quick-generate service prompt grounding", () => {
   it("quickDraftSocialPosts includes brand identity but no other strategic sections", async () => {
     mockAiResponse(JSON.stringify([{ platform: "linkedin", content: "Post" }]));
     await quickDraftSocialPosts({ ...CTX, prompt: PROMPT, platforms: ["linkedin"], count: 1 });
+    expect(sentPromptText()).toContain("Use first-person singular");
 
     const sent = sentPromptText();
     expect(sent).toContain(PROMPT);

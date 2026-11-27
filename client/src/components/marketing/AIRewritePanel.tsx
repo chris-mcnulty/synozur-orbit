@@ -14,7 +14,7 @@
  *    saved voice-profile defaults but every chip is removable.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getTabMarketId } from "@/lib/tabContext";
 import { Sparkles, Wand2, X, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
@@ -26,6 +26,8 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
+import { getTabContextSnapshot } from "@/lib/tabContext";
 
 type FrameworkRefKind = "long_form" | "grounding" | "global";
 export interface FrameworkRef { kind: FrameworkRefKind; id: string }
@@ -47,6 +49,15 @@ interface RewriteResult {
   variants: string[];
   usage: { inputTokens: number; outputTokens: number; totalTokens: number };
   model: string;
+}
+
+export function isRewriteRequestCurrent(
+  requestContext: string,
+  requestIdentity: string,
+  currentContext: string,
+  currentIdentity: string,
+) {
+  return requestContext === currentContext && requestIdentity === currentIdentity;
 }
 
 interface Props {
@@ -72,6 +83,10 @@ export default function AIRewritePanel({
   const [instructions, setInstructions] = useState("");
   const [variants, setVariants] = useState<string[] | null>(null);
   const [defaultsApplied, setDefaultsApplied] = useState(false);
+  const writingPerspective = useGenerationWritingPerspective(`${socialAccountId}:${postId ?? "preview"}`);
+  const rewriteIdentity = `${socialAccountId}:${postId ?? "preview"}:${draft}`;
+  const currentRewriteIdentityRef = useRef(rewriteIdentity);
+  currentRewriteIdentityRef.current = rewriteIdentity;
 
   // Voice profile defaults — pre-fill but allow any selection (incl. none).
   const { data: voiceDefaults } = useQuery<VoiceDefaults>({
@@ -140,17 +155,31 @@ export default function AIRewritePanel({
   };
 
   const rewriteMutation = useMutation({
-    mutationFn: async (): Promise<RewriteResult> => {
-      const url = postId
-        ? `/api/generated-posts/${postId}/rewrite`
+    mutationFn: async (request: {
+      context: string;
+      identity: string;
+      writingPerspective: typeof writingPerspective.value;
+      draft: string;
+      socialAccountId: string;
+      postId?: string;
+      personaId: string | null;
+      frameworkRefs: FrameworkRef[];
+      instructions?: string;
+    }): Promise<RewriteResult & { requestContext: string; requestIdentity: string }> => {
+      if (!isRewriteRequestCurrent(request.context, request.identity, getTabContextSnapshot(), currentRewriteIdentityRef.current)) {
+        throw new Error("Workspace or draft changed; the rewrite was not sent.");
+      }
+      const url = request.postId
+        ? `/api/generated-posts/${request.postId}/rewrite`
         : `/api/posts/rewrite-preview`;
       const body: any = {
-        draft,
-        socialAccountId,
-        personaId: personaId === "__none__" ? null : personaId,
-        frameworkRefs,
-        instructions: instructions.trim() || undefined,
+        draft: request.draft,
+        socialAccountId: request.socialAccountId,
+        personaId: request.personaId,
+        frameworkRefs: request.frameworkRefs,
+        instructions: request.instructions,
         variantCount: 3,
+        writingPerspective: request.writingPerspective,
       };
       const r = await fetch(url, {
         method: "POST",
@@ -158,13 +187,31 @@ export default function AIRewritePanel({
         credentials: "include",
         body: JSON.stringify(body),
       });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Rewrite failed");
-      return r.json();
+      if (!isRewriteRequestCurrent(request.context, request.identity, getTabContextSnapshot(), currentRewriteIdentityRef.current)) {
+        throw new Error("Workspace or draft changed; the rewrite was discarded.");
+      }
+      if (!r.ok) {
+        const failure = await r.json().catch(() => ({}));
+        if (!isRewriteRequestCurrent(request.context, request.identity, getTabContextSnapshot(), currentRewriteIdentityRef.current)) {
+          throw new Error("Workspace or draft changed; the rewrite was discarded.");
+        }
+        throw new Error(failure.error || "Rewrite failed");
+      }
+      const result = await r.json();
+      if (!isRewriteRequestCurrent(request.context, request.identity, getTabContextSnapshot(), currentRewriteIdentityRef.current)) {
+        throw new Error("Workspace or draft changed; the rewrite was discarded.");
+      }
+      return { ...result, requestContext: request.context, requestIdentity: request.identity };
     },
     onSuccess: (data) => {
+      if (!isRewriteRequestCurrent(data.requestContext, data.requestIdentity, getTabContextSnapshot(), currentRewriteIdentityRef.current)) return;
       setVariants(data.variants);
     },
-    onError: (err: Error) => toast({ title: "Rewrite failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error, request) => {
+      if (!request || !isRewriteRequestCurrent(request.context, request.identity, getTabContextSnapshot(), currentRewriteIdentityRef.current)) return;
+      if (err.message.includes("changed") || err.message.includes("discarded")) return;
+      toast({ title: "Rewrite failed", description: err.message, variant: "destructive" });
+    },
   });
 
   if (!expanded) {
@@ -238,11 +285,33 @@ export default function AIRewritePanel({
         />
       </div>
 
+      <div className="max-w-sm">
+        <WritingPerspectiveSelect
+          id={`rewrite-perspective-${socialAccountId}`}
+          social
+          value={writingPerspective.value}
+          onChange={writingPerspective.setValue}
+        />
+      </div>
+
       <div className="flex items-center gap-2">
         <Button
           type="button"
           size="sm"
-          onClick={() => { setVariants(null); rewriteMutation.mutate(); }}
+          onClick={() => {
+            setVariants(null);
+            rewriteMutation.mutate({
+              context: writingPerspective.scope,
+              identity: rewriteIdentity,
+              writingPerspective: writingPerspective.value,
+              draft,
+              socialAccountId,
+              postId,
+              personaId: personaId === "__none__" ? null : personaId,
+              frameworkRefs: [...frameworkRefs],
+              instructions: instructions.trim() || undefined,
+            });
+          }}
           disabled={rewriteMutation.isPending || (!draft.trim() && !instructions.trim())}
           data-testid="ai-rewrite-run"
         >

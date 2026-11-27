@@ -13,6 +13,8 @@
 
 import type { ContentBrief } from "@shared/schema";
 import { completeForFeature } from "./ai-provider";
+import { resolveTenantWritingPerspective } from "./writing-perspective";
+import { writingPerspectiveInstruction, type WritingPerspectiveSelection } from "@shared/writing-perspective";
 import { ensureSocialCopyQuality } from "./social-copy-quality";
 import { SOCIAL_POST_NO_SLOP_RULES } from "./social-post-writing-quality";
 import { loadStrategicContext, formatStrategicContextForPrompt } from "./strategic-context";
@@ -37,6 +39,7 @@ interface QuickContext {
   tenantDomain: string;
   marketId?: string | null;
   isDefaultMarket?: boolean;
+  writingPerspective?: WritingPerspectiveSelection;
 }
 
 /**
@@ -142,7 +145,7 @@ export async function quickDraftSocialPosts(
   });
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: ctx.tenantDomain,
-    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\nEditorial rules (style only):\n- ${SOCIAL_POST_NO_SLOP_RULES}`,
+    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\nEditorial rules (style only):\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(ctx.tenantDomain, ctx.writingPerspective))}`,
     maxTokens: 4096,
   });
   const posts = parseQuickSocialPosts(result.text, ctx.platforms);
@@ -176,7 +179,7 @@ export async function quickDraftNewsletter(
   });
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: ctx.tenantDomain,
-    systemPrompt: NEWSLETTER_SYSTEM_PROMPT,
+    systemPrompt: `${NEWSLETTER_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(ctx.tenantDomain, ctx.writingPerspective))}`,
     maxTokens: 4096,
   });
   const parsed = parseQuickNewsletter(result.text);
@@ -228,6 +231,7 @@ export async function quickDraftBlog(
   const draft = await draftFromBrief(syntheticBrief, {
     isDefaultMarket: ctx.isDefaultMarket,
     promptGrounded: true,
+    writingPerspective: ctx.writingPerspective,
     sourceContext: ctx.prompt,
     instructions: buildQuickBlogInstructions(ctx.angle),
   });

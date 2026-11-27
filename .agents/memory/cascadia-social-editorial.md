@@ -16,3 +16,9 @@ Cascadia communications should often use the artist's first-person voice; Synozu
 **Why:** The user explicitly distinguished Cascadia as a personal brand from Synozur when discussing AI asset summaries, social posts and emails.
 
 **How to apply:** Keep personal “I/my” distinct from company “we/our” and third-person brand references. Preserve deliberate per-message exceptions and source attribution; first person must never invent the artist's experiences or turn somebody else's work into the speaker's.
+
+Shared brand defaults must not silently replace existing account-specific voice choices or rewrite existing content.
+
+**Why:** The user approved a shared-default proposal that explicitly preserved account choices and allowed an individual generation to override the default. A personal-brand default is not authorization to revoice another publishing identity.
+
+**How to apply:** Treat defaults as workspace configuration, not hardcoded brand-name detection or facts extracted from source text. Distinguish an explicit account choice from an account opting into inheritance; apply the user's per-generation selection first.

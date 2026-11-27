@@ -57,7 +57,7 @@ async function extractRow(id: string, importId: string, ctx: CatalogContext, sig
     await db.update(catalogImportRows).set({
       status: "ready", error: null, data: {
         title: result.title, description: result.description, content: result.content, leadImageUrl: result.leadImageUrl,
-        imageWarning: "Verify this is the original artwork, not a site logo or generic social image.",
+        imageWarning: "Verify this is the right image for this page, not a site logo or generic social image.",
       }, updatedAt: new Date(),
     }).where(ownership);
   } catch (err: any) {
@@ -200,7 +200,7 @@ export function registerCatalogRoutes(app: Express, guard: CatalogGuard) {
           content: z.string().max(100000).optional(), leadImageUrl: z.string().url().max(4096), topics: topicListSchema.default([]), imageConfirmed: z.literal(true),
         })).min(1).max(100),
       }).parse(req.body);
-      for (const row of body.rows) catalogAssert(["http:", "https:"].includes(new URL(row.leadImageUrl).protocol), "Artwork must be a public image URL");
+      for (const row of body.rows) catalogAssert(["http:", "https:"].includes(new URL(row.leadImageUrl).protocol), "Image must be a public image URL");
       await db.transaction(async tx => {
         // Serialize all catalog imports and ordinary URL writes in this scope.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`catalog:${ctx.tenantDomain}:${ctx.marketId}`}))`);

@@ -8,6 +8,8 @@
  */
 
 import { type ContentBrief, personas } from "@shared/schema";
+import { resolveTenantWritingPerspective } from "./writing-perspective";
+import { writingPerspectiveInstruction, type WritingPerspectiveSelection } from "@shared/writing-perspective";
 import { db } from "../db";
 import { eq } from "drizzle-orm";
 import {
@@ -130,7 +132,7 @@ export interface DraftFromBriefResult extends ParsedDraft {
 
 export async function draftFromBrief(
   brief: ContentBrief,
-  opts: { isDefaultMarket?: boolean; instructions?: string; guest?: string | null; soundLikeMeInstructions?: string | null; sourceContext?: string | null; promptGrounded?: boolean } = {},
+  opts: { isDefaultMarket?: boolean; instructions?: string; guest?: string | null; soundLikeMeInstructions?: string | null; sourceContext?: string | null; promptGrounded?: boolean; writingPerspective?:WritingPerspectiveSelection } = {},
 ): Promise<DraftFromBriefResult> {
   const format = coerceFormat(brief.format);
 
@@ -242,9 +244,11 @@ Respond with exactly these three sections and nothing else:
     .filter(Boolean)
     .join("\n\n");
 
-  const systemPrompt = opts.soundLikeMeInstructions?.trim()
+  const perspectiveInstruction = writingPerspectiveInstruction(await resolveTenantWritingPerspective(brief.tenantDomain,opts.writingPerspective));
+  const baseSystemPrompt = opts.soundLikeMeInstructions?.trim()
     ? SYSTEM_PROMPT + `\n\nWriting instructions (follow exactly):\n${opts.soundLikeMeInstructions.trim()}`
     : SYSTEM_PROMPT;
+  const systemPrompt = `${baseSystemPrompt}\n\n${perspectiveInstruction}`;
 
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: brief.tenantDomain,
@@ -289,6 +293,7 @@ export interface RewriteResult {
 /** Revise an existing long-form draft per instructions, keeping brand voice. */
 export async function rewriteLongFormContent(p: RewriteParams): Promise<RewriteResult> {
   const format = coerceFormat(p.format);
+  const perspectiveInstruction = writingPerspectiveInstruction(await resolveTenantWritingPerspective(p.tenantDomain));
   const strategicCtx = await loadStrategicContext(p.tenantDomain, p.marketId || undefined, p.isDefaultMarket);
   const strategicBlock = formatStrategicContextForPrompt(strategicCtx);
 
@@ -306,8 +311,8 @@ export async function rewriteLongFormContent(p: RewriteParams): Promise<RewriteR
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: p.tenantDomain,
     systemPrompt: format === "linkedin_post" || format === "x_post"
-      ? `${REWRITE_SYSTEM_PROMPT}\n\nSocial editorial rules:\n- ${SOCIAL_POST_NO_SLOP_RULES}`
-      : REWRITE_SYSTEM_PROMPT,
+      ? `${REWRITE_SYSTEM_PROMPT}\n\nSocial editorial rules:\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${perspectiveInstruction}`
+      : `${REWRITE_SYSTEM_PROMPT}\n\n${perspectiveInstruction}`,
     maxTokens: 8192,
   });
 

@@ -6,6 +6,7 @@ import { relations } from "drizzle-orm";
 import type { EventPresence, MeetingBrief, MeetingContact, MeetingDraftContext, CalendarInvitationState } from "./conference-meetings";
 import type { OutcomeInput } from "./win-loss";
 import type { RotationPlan } from "./catalog";
+import { writingPerspectiveSchema } from "./writing-perspective";
 
 export const salesOutcomes = pgTable("sales_outcomes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -143,6 +144,8 @@ export const tenants = pgTable("tenants", {
   // Physical mailing address for CAN-SPAM compliance — injected into every
   // marketing email footer alongside the unsubscribe links.
   mailingAddress: text("mailing_address"),
+  // Null preserves existing guidance until the workspace explicitly chooses.
+  writingPerspective: text("writing_perspective").$type<import("./writing-perspective").WritingPerspective>(),
   primaryColor: text("primary_color").default("#810FFB"),
   secondaryColor: text("secondary_color").default("#E60CB3"),
   // Extended brand palette for graphics generation
@@ -910,7 +913,9 @@ export const insertUserSchema = createInsertSchema(users).omit({
   createdAt: true,
 });
 
-export const insertTenantSchema = createInsertSchema(tenants).omit({
+export const insertTenantSchema = createInsertSchema(tenants, {
+  writingPerspective: writingPerspectiveSchema.nullable().optional(),
+}).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
@@ -3118,6 +3123,8 @@ export const socialAccountVoiceProfiles = pgTable("social_account_voice_profiles
   // Voice fundamentals
   person: text("person").notNull().default("first"), // 'first' | 'third'
   authorPerspective: text("author_perspective").notNull().default("individual"), // 'individual' | 'brand'
+  // Existing saved profiles remain explicit; new unsaved profiles can inherit.
+  useBrandWritingPerspective: boolean("use_brand_writing_perspective").notNull().default(false),
   // Tone + style
   toneAttributes: jsonb("tone_attributes").$type<VoiceToneAttributes>(),
   styleGuidance: text("style_guidance"),

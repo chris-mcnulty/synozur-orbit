@@ -1109,7 +1109,7 @@ export default function CampaignsPage() {
                   <div className={`rounded-lg border p-3 space-y-3 ${form.dailyRotation ? "border-primary/35 bg-primary/[0.035]" : "bg-muted/20"}`}>
                     <label className="flex items-start gap-3 cursor-pointer">
                       <Switch checked={form.dailyRotation} onCheckedChange={v => setForm(f => ({ ...f, dailyRotation: v }))} />
-                      <span><span className="block text-sm font-medium">Daily catalog rotation</span><span className="block text-xs text-muted-foreground">Feature one selected artwork per eligible day, then create one review draft per account. Dates stay as a preview until confirmed.</span></span>
+                      <span><span className="block text-sm font-medium">Daily rotation</span><span className="block text-xs text-muted-foreground">Feature one selected item per eligible day, then create one review draft per account. Dates stay as a preview until confirmed.</span></span>
                     </label>
                     {form.dailyRotation && <>
                       <div className="grid gap-3 sm:grid-cols-2">
@@ -1118,10 +1118,10 @@ export default function CampaignsPage() {
                       </div>
                       <div className="rounded-md bg-background/70 p-2.5">
                         <p className="text-xs font-medium">Rotation preview</p>
-                        <p className="mt-1 text-xs text-muted-foreground">{form.numberOfDays} eligible days × {form.selectedSocialIds.length} accounts = {form.numberOfDays * form.selectedSocialIds.length} planned drafts. Artwork repeats only after a full pass where possible.</p>
-                        {form.selectedAssetIds.length > form.numberOfDays && <p className="mt-1 text-xs text-amber-700">Short run: {form.selectedAssetIds.length - form.numberOfDays} print(s) will not appear. The saved randomized preview names exactly which prints are uncovered.</p>}
+                        <p className="mt-1 text-xs text-muted-foreground">{form.numberOfDays} eligible days × {form.selectedSocialIds.length} accounts = {form.numberOfDays * form.selectedSocialIds.length} planned drafts. Items repeat only after a full pass where possible.</p>
+                        {form.selectedAssetIds.length > form.numberOfDays && <p className="mt-1 text-xs text-amber-700">Short run: {form.selectedAssetIds.length - form.numberOfDays} item(s) will not appear. The saved randomized preview names exactly which items are uncovered.</p>}
                         {!form.selectedAssetIds.length || !form.selectedSocialIds.length ? <p className="mt-1 text-xs text-destructive">Select at least one source asset and one publishing account.</p> : null}
-                        {!rotationAssetsValid && form.selectedAssetIds.length > 0 && <p className="mt-1 text-xs text-destructive">Every rotation print needs an active asset, purchase-page URL, and artwork image. Update the assets first.</p>}
+                        {!rotationAssetsValid && form.selectedAssetIds.length > 0 && <p className="mt-1 text-xs text-destructive">Every rotation item needs an active asset, landing-page URL, and image. Update the assets first.</p>}
                         {!rotationAccountsValid && form.selectedSocialIds.length > 0 && <p className="mt-1 text-xs text-destructive">Choose active social accounts for this rotation.</p>}
                         {!rotationStartDateValid && <p className="mt-1 text-xs text-destructive">Choose a future start date so generated drafts can be confirmed.</p>}
                       </div>
@@ -1132,7 +1132,7 @@ export default function CampaignsPage() {
                     <p className="text-xs font-medium">Summary</p>
                     <p className="text-xs text-muted-foreground">{form.selectedAssetIds.length} asset(s), {form.selectedSocialIds.length} social account(s)</p>
                     <p className="text-xs text-muted-foreground">{form.numberOfDays} days, {form.includeSaturday ? "incl." : "excl."} Saturday, {form.includeSunday ? "incl." : "excl."} Sunday</p>
-                    {form.dailyRotation && <p className="text-xs font-medium text-primary">Daily print rotation · {form.postingTime} {form.timeZone}</p>}
+                    {form.dailyRotation && <p className="text-xs font-medium text-primary">Daily rotation · {form.postingTime} {form.timeZone}</p>}
                   </div>
 
                   <div className="flex gap-2">

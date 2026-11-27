@@ -11,11 +11,12 @@
  * editors and reachable via the standard deep links.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabMarketId, getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
+import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "./writing-perspective";
 import { useToast } from "@/hooks/use-toast";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import {
@@ -100,7 +101,12 @@ function fitBadgeVariant(fit: string): "default" | "secondary" | "destructive" {
   return "secondary";
 }
 
-export function QuickGenerateDialog({ open, onOpenChange, campaignId, campaignName }: QuickGenerateDialogProps) {
+export function QuickGenerateDialog(props: QuickGenerateDialogProps) {
+  const scope = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
+  return <QuickGenerateContent key={`${scope}:${props.campaignId ?? "new"}`} {...props} />;
+}
+
+function QuickGenerateContent({ open, onOpenChange, campaignId, campaignName }: QuickGenerateDialogProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -109,6 +115,8 @@ export function QuickGenerateDialog({ open, onOpenChange, campaignId, campaignNa
   const [deliverables, setDeliverables] = useState<Deliverable[]>(["social"]);
   const [platforms, setPlatforms] = useState<string[]>(["linkedin"]);
   const [campaignChoice, setCampaignChoice] = useState<string>(campaignId ?? "new");
+  const writingPerspective = useGenerationWritingPerspective(`${campaignChoice}:${open}`);
+  const actionScope = writingPerspective.scope;
   const [angles, setAngles] = useState<QuickAngle[]>([]);
   const [selectedAngle, setSelectedAngle] = useState<number | null>(null);
   const [response, setResponse] = useState<GenerateResponse | null>(null);
@@ -131,31 +139,41 @@ export function QuickGenerateDialog({ open, onOpenChange, campaignId, campaignNa
 
   const anglesMutation = useMutation({
     mutationFn: async () => {
+      if (getTabContextSnapshot() !== actionScope) throw new Error("Workspace changed. Reopen Quick Generate.");
       const res = await apiRequest("POST", "/api/quick-generate/angles", { prompt: prompt.trim() });
-      return (await res.json()) as { angles: QuickAngle[] };
+      const result = await res.json() as { angles: QuickAngle[] };
+      if (getTabContextSnapshot() !== actionScope) throw new Error("Workspace changed. Reopen Quick Generate.");
+      return result;
     },
     onSuccess: (data) => {
+      if (getTabContextSnapshot() !== actionScope) return;
       setAngles(data.angles);
       setSelectedAngle(null);
       setStep("angles");
     },
     onError: (err: any) => {
+      if (getTabContextSnapshot() !== actionScope) return;
       toast({ title: "Couldn't generate angles", description: err.message, variant: "destructive" });
     },
   });
 
   const generateMutation = useMutation({
     mutationFn: async (angle: QuickAngle | null) => {
+      if (getTabContextSnapshot() !== actionScope) throw new Error("Workspace changed. Reopen Quick Generate.");
       const res = await apiRequest("POST", "/api/quick-generate", {
         prompt: prompt.trim(),
         deliverables,
         platforms: socialSelected ? platforms : [],
         campaignId: retryCampaignId ?? (campaignChoice === "new" ? undefined : campaignChoice),
         angle: angle ?? undefined,
+        writingPerspective: writingPerspective.value,
       });
-      return (await res.json()) as GenerateResponse;
+      const result = await res.json() as GenerateResponse;
+      if (getTabContextSnapshot() !== actionScope) throw new Error("Workspace changed. Reopen Quick Generate.");
+      return result;
     },
     onSuccess: (data) => {
+      if (getTabContextSnapshot() !== actionScope) return;
       setResponse(data);
       setRetryCampaignId(data.campaign.id);
       setStep("results");
@@ -171,6 +189,7 @@ export function QuickGenerateDialog({ open, onOpenChange, campaignId, campaignNa
       }
     },
     onError: (err: any) => {
+      if (getTabContextSnapshot() !== actionScope) return;
       toast({ title: "Quick Generate failed", description: err.message, variant: "destructive" });
     },
   });
@@ -244,6 +263,8 @@ export function QuickGenerateDialog({ open, onOpenChange, campaignId, campaignNa
             </DialogHeader>
 
             <div className="space-y-4 py-2">
+              <WritingPerspectiveSelect id="quick-generate-writing-perspective"
+                value={writingPerspective.value} onChange={writingPerspective.setValue} disabled={busy} />
               <div className="space-y-1.5">
                 <Label htmlFor="quick-generate-prompt">Your prompt</Label>
                 <Textarea

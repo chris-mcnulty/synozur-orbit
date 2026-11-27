@@ -122,6 +122,9 @@ function derivePostHeadline(provided: unknown, post: GeneratedPost): string | nu
   return clampToBoundary(firstSentence, MAX);
 }
 
+import { parseWritingPerspectiveSelection, type WritingPerspectiveSelection } from "@shared/writing-perspective";
+import { resolveTenantWritingPerspective } from "../services/writing-perspective";
+
 interface RewriteRequestBody {
   draft?: string;
   brief?: string;
@@ -130,6 +133,7 @@ interface RewriteRequestBody {
   frameworkRefs?: VoiceFrameworkRef[];
   instructions?: string;
   variantCount?: number;
+  writingPerspective?: WritingPerspectiveSelection;
 }
 
 async function runRewrite(opts: {
@@ -147,6 +151,9 @@ async function runRewrite(opts: {
 }> {
   const { body, account, tenantDomain } = opts;
   const profile = await fetchVoiceProfile(account.id);
+  const writingPerspective = await resolveTenantWritingPerspective(
+    tenantDomain, parseWritingPerspectiveSelection(body.writingPerspective), profile,
+  );
 
   // Optional persona — fall back to profile default if caller didn't pass one.
   // null is treated as an explicit "none" (do not use even the default).
@@ -174,6 +181,7 @@ async function runRewrite(opts: {
     frameworks,
     platform: account.platform,
     instructions: body.instructions ?? null,
+    writingPerspective,
   });
   const userPrompt = buildRewriteUserPrompt({
     draft: body.draft ?? null,
@@ -232,7 +240,7 @@ export function registerMarketingPostsRoutes(app: Express) {
       res.json(out);
     } catch (err: any) {
       console.error("[Posts Rewrite Preview Error]", err.message);
-      res.status(500).json({ error: err.message || "Rewrite failed" });
+      res.status(err.statusCode ?? 500).json({ error: err.message || "Rewrite failed" });
     }
   });
 
@@ -289,7 +297,7 @@ export function registerMarketingPostsRoutes(app: Express) {
       res.json(out);
     } catch (err: any) {
       console.error("[Post Rewrite Error]", err.message);
-      res.status(500).json({ error: err.message || "Rewrite failed" });
+      res.status(err.statusCode ?? 500).json({ error: err.message || "Rewrite failed" });
     }
   });
 

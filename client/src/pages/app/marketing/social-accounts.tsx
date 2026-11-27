@@ -29,6 +29,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
 
 const PLATFORMS = [
   { value: "linkedin", label: "LinkedIn" },
@@ -390,6 +391,7 @@ interface VoiceProfile {
   defaultPersonaId?: string | null;
   defaultFrameworkRefs?: FrameworkRef[];
   isUnsaved?: boolean;
+  useBrandWritingPerspective?: boolean;
 }
 interface PersonaRow { id: string; name: string; role?: string | null; isIcp?: boolean }
 
@@ -505,7 +507,11 @@ function VoiceProfileDialog({
   const frameworks = frameworksData?.items ?? [];
 
   useEffect(() => {
-    if (loaded) setDraft({ ...loaded, sampleSnippets: loaded.sampleSnippets ?? [] });
+    if (loaded) setDraft({
+      ...loaded,
+      sampleSnippets: loaded.sampleSnippets ?? [],
+      useBrandWritingPerspective: loaded.useBrandWritingPerspective ?? !loaded.id,
+    });
   }, [loaded]);
 
   const saveMutation = useMutation({
@@ -606,10 +612,23 @@ function VoiceProfileDialog({
           </TabsList>
 
           <TabsContent value="basics" className="space-y-4 pt-4">
+            <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+              <div>
+                <Label htmlFor="voice-use-brand-perspective" className="text-sm">Use brand writing perspective</Label>
+                <p className="text-xs text-muted-foreground">Let the shared default guide this account.</p>
+              </div>
+              <Switch
+                id="voice-use-brand-perspective"
+                checked={!!draft.useBrandWritingPerspective}
+                onCheckedChange={checked => setDraft({ ...draft, useBrandWritingPerspective: checked })}
+                aria-label="Use brand writing perspective"
+                data-testid="voice-use-brand-perspective"
+              />
+            </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label className="text-xs">Person</Label>
-                <Select value={draft.person} onValueChange={(v: any) => setDraft({ ...draft, person: v })}>
+                <Select disabled={!!draft.useBrandWritingPerspective} value={draft.person} onValueChange={(v: any) => setDraft({ ...draft, person: v })}>
                   <SelectTrigger data-testid="voice-select-person"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="first">First person ("I", "we")</SelectItem>
@@ -619,7 +638,7 @@ function VoiceProfileDialog({
               </div>
               <div>
                 <Label className="text-xs">Perspective</Label>
-                <Select value={draft.authorPerspective} onValueChange={(v: any) => setDraft({ ...draft, authorPerspective: v })}>
+                <Select disabled={!!draft.useBrandWritingPerspective} value={draft.authorPerspective} onValueChange={(v: any) => setDraft({ ...draft, authorPerspective: v })}>
                   <SelectTrigger data-testid="voice-select-perspective"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="individual">Individual</SelectItem>

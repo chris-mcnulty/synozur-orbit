@@ -51,6 +51,7 @@ import {
   normalizeFontFamily,
 } from "../services/email-campaign-sender";
 import { renderQuickNewsletterHtml } from "../services/quick-newsletter-layout";
+import { writingPerspectiveSelectionSchema } from "@shared/writing-perspective";
 
 const MIN_PROMPT_LENGTH = 12;
 const MAX_PROMPT_LENGTH = 5000;
@@ -124,6 +125,8 @@ export function registerQuickGenerateRoutes(app: Express) {
       }
 
       const deliverables = coerceDeliverables(req.body?.deliverables);
+      const perspective = writingPerspectiveSelectionSchema.optional().safeParse(req.body?.writingPerspective);
+      if (!perspective.success) return res.status(400).json({error:"Choose a valid writing perspective"});
       if (deliverables.length === 0) {
         return res.status(400).json({ error: "Pick at least one deliverable: social, blog, or newsletter." });
       }
@@ -195,6 +198,7 @@ export function registerQuickGenerateRoutes(app: Express) {
         isDefaultMarket: ctx.isDefaultMarket,
         prompt,
         angle,
+        writingPerspective: perspective.data,
       };
 
       // Phase 1 — generate every requested deliverable. One failing never
