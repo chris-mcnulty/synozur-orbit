@@ -1,3 +1,4 @@
+import type { WritingPerspective } from "@shared/writing-perspective";
 /**
  * Orbit's social post generation engine: the prompt, angles, platform rules, quality repair and
  * tracked-link conventions shared by every social draft generator (campaign generation and
@@ -285,11 +286,11 @@ export function mergeCampaignHashtags(raw: unknown, alwaysHashtags: readonly str
 }
 
 /** Platform rules + the bounded no-AI-slop repair. Call on new AI output before persistence. */
-export async function finalizeSocialCopy(opts: { content: string; hashtags: string[]; platform: string; tenantDomain: string; assertActive?: () => void }) {
+export async function finalizeSocialCopy(opts: { content: string; hashtags: string[]; platform: string; tenantDomain: string; assertActive?: () => void; writingPerspective?: WritingPerspective | null }) {
   const adapted = applyPlatformRules(opts.content, opts.platform, opts.hashtags, { deferLengthCheck: true });
   adapted.content = await ensureSocialCopyQuality({
     content: adapted.content, platform: opts.platform, tenantDomain: opts.tenantDomain,
-    hashtags: adapted.hashtags, assertActive: opts.assertActive,
+    hashtags: adapted.hashtags, assertActive: opts.assertActive, writingPerspective: opts.writingPerspective,
   });
   return adapted;
 }

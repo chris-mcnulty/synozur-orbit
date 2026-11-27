@@ -174,6 +174,7 @@ export async function generateRotationBatch(campaignId: string, tenantDomain: st
           content: account.platform === "instagram" ? caption : `${caption}\n\n${asset.url}`,
           hashtags, platform: account.platform, tenantDomain,
           assertActive: () => { if (aborted()) throw cancelled(); },
+          writingPerspective,
         });
         await ensureActive();
         let createdSlugs: string[] = [];

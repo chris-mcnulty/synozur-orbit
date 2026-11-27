@@ -913,7 +913,8 @@ export function registerSaturnMarketingRoutes(app: Express) {
 
     try {
       const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId);
-      const result = await extractContentFromUrl(url.trim(), groundingContext);
+      const writingPerspective = await resolveTenantWritingPerspective(ctx.tenantDomain);
+      const result = await extractContentFromUrl(url.trim(), groundingContext, { writingPerspective });
       res.json(result);
     } catch (err: any) {
       console.error("[Saturn] Content extraction error:", err.message);
@@ -968,6 +969,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
           ));
         if (!assets.length) return;
         const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId);
+        const writingPerspective = await resolveTenantWritingPerspective(ctx.tenantDomain);
         let processed = 0, failed = 0;
         for (const asset of assets) {
           try {
@@ -977,6 +979,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
               asset.content || asset.description || "",
               asset.url || "",
               groundingContext,
+              writingPerspective,
             );
             await db.update(contentAssets)
               .set({ aiSummary: summary, updatedAt: new Date() })
@@ -1635,6 +1638,15 @@ export function registerSaturnMarketingRoutes(app: Express) {
         }
         return groundingContexts.get(key)!;
       };
+      // The narrator check uses the same per-asset resolution as the prompt.
+      const perspectives = new Map<string, Promise<Awaited<ReturnType<typeof resolveTenantWritingPerspective>>>>();
+      const perspectiveFor = (saved: typeof assetsToProcess[number]["writingPerspective"]) => {
+        const key = saved ?? "";
+        if (!perspectives.has(key)) {
+          perspectives.set(key, resolveTenantWritingPerspective(ctx.tenantDomain, perspective.data, undefined, saved));
+        }
+        return perspectives.get(key)!;
+      };
       for (const asset of assetsToProcess) {
         try {
           const groundingContext = await groundingFor(asset.writingPerspective);
@@ -1644,6 +1656,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
             asset.content || asset.description || "",
             asset.url || "",
             groundingContext,
+            await perspectiveFor(asset.writingPerspective),
           );
           await db.update(contentAssets)
             .set({ aiSummary: summary, updatedAt: new Date() })
@@ -1690,6 +1703,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
         asset.content || asset.description || "",
         asset.url || "",
         groundingContext,
+        await resolveTenantWritingPerspective(ctx.tenantDomain, perspective.data, undefined, asset.writingPerspective),
       );
 
       const [updated] = await db.update(contentAssets)
@@ -4266,7 +4280,7 @@ Return ONLY a valid JSON object (no markdown fences) with:
               const adapted = applyPlatformRules(postContent, account.platform, hashtags, { deferLengthCheck: true });
               adapted.content = await ensureSocialCopyQuality({
                 content: adapted.content, platform: account.platform, tenantDomain: ctx.tenantDomain,
-                hashtags: adapted.hashtags,
+                hashtags: adapted.hashtags, writingPerspective: accountPerspective,
               });
 
               rows.push({
@@ -6611,6 +6625,7 @@ async function generatePostsAsync(
     // (Coverage is computed post-truncation from persisted rows below.)
 
     let accountPerspectiveInstruction = "";
+    let accountPerspective: Awaited<ReturnType<typeof resolveTenantWritingPerspective>> = null;
     // Helper: build the AI prompt for a given pool + batch of angles.
     const buildGenerationPrompt = (
       pool: ContextPool,
@@ -6657,6 +6672,7 @@ async function generatePostsAsync(
           content: postContent, platform: account.platform, tenantDomain,
           hashtags: mergeCampaignHashtags(p.hashtags, campaignAlwaysHashtags),
           assertActive: ensureNotAborted,
+          writingPerspective: accountPerspective,
         });
         cleanedVariantsForAccount.push({
           content: adapted.content,
@@ -6679,9 +6695,10 @@ async function generatePostsAsync(
     for (const acct of platformTargets) {
       ensureNotAborted();
       account = acct;
-      accountPerspectiveInstruction = writingPerspectiveInstruction(await resolveTenantWritingPerspective(
+      accountPerspective = await resolveTenantWritingPerspective(
         tenantDomain, wrapOpts.writingPerspective, await fetchVoiceProfile(account.id),
-      ));
+      );
+      accountPerspectiveInstruction = writingPerspectiveInstruction(accountPerspective);
       const contentAngles = isCascadiaAccount(account.accountName) ? CASCADIA_CONTENT_ANGLES : CONTENT_ANGLES;
       platformIdx++;
       const platformPct = 15 + Math.round((platformIdx - 1) / platformTargets.length * 75);

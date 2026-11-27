@@ -3,6 +3,8 @@ import type { Conference, ConferenceSession } from "@shared/schema";
 
 const { complete } = vi.hoisted(() => ({ complete: vi.fn() }));
 vi.mock("../ai-provider", () => ({ completeForFeature: complete }));
+const { resolvePerspective } = vi.hoisted(() => ({ resolvePerspective: vi.fn() }));
+vi.mock("../writing-perspective", () => ({ resolveTenantWritingPerspective: resolvePerspective }));
 
 import { generateCopyVariants, hasInventedMainEventClaim, hasUnconfirmedBoothClaim } from "../conference-promotion-service";
 
@@ -154,5 +156,49 @@ describe("event booth claims", () => {
     });
     expect(complete.mock.calls[1][1]).toContain("Use only the saved event and supplied session facts.");
     expect(complete.mock.calls[1][1]).not.toContain("using only the main event facts");
+  });
+});
+describe("event copy narrator", () => {
+  beforeEach(() => { complete.mockReset(); resolvePerspective.mockReset().mockResolvedValue(null); });
+  const solo = ["I am heading to the summit and I will share my notes with my readers afterwards.", "I cannot wait to meet my peers and share my favorite takeaways from the summit."];
+  const corporate = ["We are heading to the summit and our team will share our notes with our readers.", "We cannot wait to meet our peers and share our favorite takeaways from the summit."];
+
+  it("honors a configured individual narrator in prompt, rule and validation", async () => {
+    resolvePerspective.mockResolvedValue("first_person_individual");
+    complete.mockResolvedValue({ text: JSON.stringify(solo) });
+    expect(await generateCopyVariants(options)).toEqual(solo);
+    expect(complete.mock.calls[0][2].systemPrompt).toContain("first-person singular");
+    expect(complete.mock.calls[0][1]).toContain("using I/me/my");
+    expect(complete.mock.calls[0][1]).not.toContain("a company does not attend");
+  });
+
+  it("fails unsaved when an individual narrator keeps getting corporate we/our", async () => {
+    resolvePerspective.mockResolvedValue("first_person_individual");
+    complete.mockResolvedValue({ text: JSON.stringify(corporate) });
+    await expect(generateCopyVariants(options)).rejects.toThrow(/switched narrator/);
+    expect(complete.mock.calls[1][1]).toContain("never as a company we/our");
+  });
+
+  it("enforces third person when configured", async () => {
+    resolvePerspective.mockResolvedValue("third_person");
+    complete.mockResolvedValueOnce({ text: JSON.stringify(corporate) })
+      .mockResolvedValueOnce({ text: JSON.stringify(["Acme heads to the summit to share collaboration notes with readers.", "The Acme team looks forward to meeting peers at the summit."]) });
+    expect(await generateCopyVariants(options)).toHaveLength(2);
+    expect(complete.mock.calls[0][1]).toContain("Write in third person");
+  });
+
+  it("retries once and fails unsaved when variants keep narrating as a single I", async () => {
+    const solo = ["I am heading to the summit and I will share my notes with my readers afterwards.", "I cannot wait to meet my peers and share my favorite takeaways from the summit."];
+    complete.mockResolvedValue({ text: JSON.stringify(solo) });
+    await expect(generateCopyVariants(options)).rejects.toThrow(/switched narrator.*No new posts were saved/);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(complete.mock.calls[1][1]).toContain("never as a single I");
+  });
+
+  it("accepts organization narration on the retry", async () => {
+    complete
+      .mockResolvedValueOnce({ text: JSON.stringify(["I am heading to the summit and I will share my notes with my readers afterwards.", good[1]]) })
+      .mockResolvedValueOnce({ text: JSON.stringify(good) });
+    expect(await generateCopyVariants(options)).toEqual(good);
   });
 });

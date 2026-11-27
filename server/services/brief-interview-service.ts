@@ -214,9 +214,10 @@ export async function generateInterviewSocialPosts(params: {
     `## Output format\nRespond with JSON: { "posts": [ { "platform": one of ${platforms.join(" | ")}, "content": string } ] }. Produce exactly ${perChannel} post(s) per channel.`,
   ].join("\n\n");
 
+  const writingPerspective = await resolveTenantWritingPerspective(params.tenantDomain);
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: params.tenantDomain,
-    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(params.tenantDomain))}`,
+    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(writingPerspective)}`,
     maxTokens: 4096,
   });
 
@@ -245,7 +246,7 @@ export async function generateInterviewSocialPosts(params: {
     .filter((p): p is GeneratedSocialPostCopy => p !== null);
   for (const post of posts) {
     post.content = await ensureSocialCopyQuality({
-      content: post.content, platform: post.platform, tenantDomain: params.tenantDomain,
+      content: post.content, platform: post.platform, tenantDomain: params.tenantDomain, writingPerspective,
     });
   }
   return posts;

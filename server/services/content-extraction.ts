@@ -261,7 +261,7 @@ export function extractArtworkImage(html: string, baseUrl: string): string | nul
   return null;
 }
 
-export async function extractContentFromUrl(url: string, groundingContext?: string, options: { artwork?: boolean; skipSummary?: boolean } = {}): Promise<ExtractionResult> {
+export async function extractContentFromUrl(url: string, groundingContext?: string, options: { artwork?: boolean; skipSummary?: boolean; writingPerspective?: import("@shared/writing-perspective").WritingPerspective | null } = {}): Promise<ExtractionResult> {
   const validation = await validateUrlWithDnsCheck(url);
   if (!validation.isValid) {
     throw new Error(validation.error || "URL validation failed");
@@ -418,7 +418,7 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
 
     let aiSummary: string | null = null;
     try {
-      if (!options.skipSummary) aiSummary = await generateContentSummary(title, description, content, url, groundingContext);
+      if (!options.skipSummary) aiSummary = await generateContentSummary(title, description, content, url, groundingContext, options.writingPerspective);
     } catch (err: any) {
       console.error("[ContentExtraction] AI summary generation failed:", err.message);
     }
@@ -444,6 +444,8 @@ export async function generateContentSummary(
   content: string,
   url: string,
   groundingContext?: string,
+  /** Resolved narrator used to check the new summary; null skips the check. */
+  writingPerspective?: import("@shared/writing-perspective").WritingPerspective | null,
 ): Promise<string> {
   const contentPreview = content.length > 3000 ? content.substring(0, 3000) + "..." : content;
 
@@ -484,7 +486,7 @@ Follow these rules:
 Return ONLY the summary text, nothing else. Do not include an evaluation, editing workflow, or What changed section.`;
 
   const result = await completeForFeature("marketing_tasks", prompt);
-  return ensureAssetSummaryQuality(result.text.trim());
+  return ensureAssetSummaryQuality(result.text.trim(), writingPerspective);
 }
 
 export { loadGroundingContext };

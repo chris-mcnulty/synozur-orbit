@@ -143,9 +143,10 @@ export async function quickDraftSocialPosts(
     angleBlock: buildAngleBlock(ctx.angle),
     brandBlock: await loadQuickBrandBlock(ctx),
   });
+  const writingPerspective = await resolveTenantWritingPerspective(ctx.tenantDomain, ctx.writingPerspective);
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: ctx.tenantDomain,
-    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\nEditorial rules (style only):\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(ctx.tenantDomain, ctx.writingPerspective))}`,
+    systemPrompt: `${SOCIAL_SYSTEM_PROMPT}\n\nEditorial rules (style only):\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${writingPerspectiveInstruction(writingPerspective)}`,
     maxTokens: 4096,
   });
   const posts = parseQuickSocialPosts(result.text, ctx.platforms);
@@ -154,7 +155,7 @@ export async function quickDraftSocialPosts(
   }
   for (const post of posts) {
     post.content = await ensureSocialCopyQuality({
-      content: post.content, platform: post.platform, tenantDomain: ctx.tenantDomain,
+      content: post.content, platform: post.platform, tenantDomain: ctx.tenantDomain, writingPerspective,
     });
   }
   return {

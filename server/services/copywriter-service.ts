@@ -244,7 +244,8 @@ Respond with exactly these three sections and nothing else:
     .filter(Boolean)
     .join("\n\n");
 
-  const perspectiveInstruction = writingPerspectiveInstruction(await resolveTenantWritingPerspective(brief.tenantDomain,opts.writingPerspective));
+  const writingPerspective = await resolveTenantWritingPerspective(brief.tenantDomain,opts.writingPerspective);
+  const perspectiveInstruction = writingPerspectiveInstruction(writingPerspective);
   const baseSystemPrompt = opts.soundLikeMeInstructions?.trim()
     ? SYSTEM_PROMPT + `\n\nWriting instructions (follow exactly):\n${opts.soundLikeMeInstructions.trim()}`
     : SYSTEM_PROMPT;
@@ -262,7 +263,7 @@ Respond with exactly these three sections and nothing else:
   if (format === "linkedin_post" || format === "x_post") {
     parsed.body = await ensureSocialCopyQuality({
       content: parsed.body, platform: format === "x_post" ? "twitter" : "linkedin",
-      tenantDomain: brief.tenantDomain,
+      tenantDomain: brief.tenantDomain, writingPerspective,
     });
   }
   return {
@@ -293,7 +294,8 @@ export interface RewriteResult {
 /** Revise an existing long-form draft per instructions, keeping brand voice. */
 export async function rewriteLongFormContent(p: RewriteParams): Promise<RewriteResult> {
   const format = coerceFormat(p.format);
-  const perspectiveInstruction = writingPerspectiveInstruction(await resolveTenantWritingPerspective(p.tenantDomain));
+  const writingPerspective = await resolveTenantWritingPerspective(p.tenantDomain);
+  const perspectiveInstruction = writingPerspectiveInstruction(writingPerspective);
   const strategicCtx = await loadStrategicContext(p.tenantDomain, p.marketId || undefined, p.isDefaultMarket);
   const strategicBlock = formatStrategicContextForPrompt(strategicCtx);
 
@@ -320,7 +322,7 @@ export async function rewriteLongFormContent(p: RewriteParams): Promise<RewriteR
   if (format === "linkedin_post" || format === "x_post") {
     body = await ensureSocialCopyQuality({
       content: body, platform: format === "x_post" ? "twitter" : "linkedin",
-      tenantDomain: p.tenantDomain,
+      tenantDomain: p.tenantDomain, writingPerspective,
     });
   }
   return {
