@@ -122,7 +122,7 @@ function derivePostHeadline(provided: unknown, post: GeneratedPost): string | nu
   return clampToBoundary(firstSentence, MAX);
 }
 
-import { parseWritingPerspectiveSelection, type WritingPerspectiveSelection } from "@shared/writing-perspective";
+import { parseWritingPerspectiveSelection, type WritingPerspective, type WritingPerspectiveSelection } from "@shared/writing-perspective";
 import { resolveTenantWritingPerspective } from "../services/writing-perspective";
 
 interface RewriteRequestBody {
@@ -140,6 +140,8 @@ async function runRewrite(opts: {
   body: RewriteRequestBody;
   account: typeof socialAccounts.$inferSelect;
   tenantDomain: string;
+  /** The saved post's own perspective; preview rewrites have none. */
+  draftWritingPerspective?: WritingPerspective | null;
 }): Promise<{
   variants: string[];
   usage: { inputTokens: number; outputTokens: number; totalTokens: number };
@@ -153,6 +155,7 @@ async function runRewrite(opts: {
   const profile = await fetchVoiceProfile(account.id);
   const writingPerspective = await resolveTenantWritingPerspective(
     tenantDomain, parseWritingPerspectiveSelection(body.writingPerspective), profile,
+    opts.draftWritingPerspective,
   );
 
   // Optional persona — fall back to profile default if caller didn't pass one.
@@ -273,6 +276,7 @@ export function registerMarketingPostsRoutes(app: Express) {
         },
         account,
         tenantDomain: ctx.tenantDomain,
+        draftWritingPerspective: post.writingPerspective,
       });
 
       // Append a lineage entry — but never overwrite editedContent here. The

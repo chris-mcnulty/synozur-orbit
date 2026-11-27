@@ -5,9 +5,12 @@ import { getTabContextSnapshot, getTabContextHeaders, subscribeTabContext } from
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { WRITING_PERSPECTIVE_OPTIONS, type WritingPerspective, type WritingPerspectiveSelection } from "@shared/writing-perspective";
+import {
+  WRITING_PERSPECTIVE_OPTIONS, writingPerspectiveLabel,
+  type DraftWritingPerspectiveKind, type WritingPerspective, type WritingPerspectiveSelection,
+} from "@shared/writing-perspective";
 export { WRITING_PERSPECTIVE_OPTIONS };
-export type { WritingPerspective, WritingPerspectiveSelection };
+export type { DraftWritingPerspectiveKind, WritingPerspective, WritingPerspectiveSelection };
 
 export interface WritingPerspectiveSettings {
   writingPerspective: WritingPerspective | null;
@@ -177,4 +180,131 @@ export function useGenerationWritingPerspective(resetKey: string) {
     setState({ key: nextKey, value: next });
   };
   return { value, setValue, scope };
+}
+
+const draftUrl = (kind: DraftWritingPerspectiveKind, id: string) =>
+  `/api/marketing/drafts/${kind}/${encodeURIComponent(id)}/writing-perspective`;
+const draftQueryKey = (scope: string, kind: DraftWritingPerspectiveKind, id: string) =>
+  ["/api/marketing/drafts/writing-perspective", scope, kind, id];
+
+/**
+ * The perspective explicitly saved on one draft. Loaded from the server for the
+ * active workspace only, so reopening a draft restores just its own saved
+ * preference — never another workspace's or a previous session's editor state.
+ */
+export function useSavedDraftWritingPerspective(kind: DraftWritingPerspectiveKind, draftId: string | null | undefined) {
+  const scope = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
+  const queryClient = useQueryClient();
+  const query = useQuery<{ writingPerspective: WritingPerspective | null }>({
+    queryKey: draftQueryKey(scope, kind, draftId ?? ""),
+    enabled: !!draftId,
+    queryFn: async () => {
+      if (getTabContextSnapshot() !== scope) throw new Error("Workspace changed; the draft preference was not requested.");
+      const response = await fetch(draftUrl(kind, draftId!), { credentials: "include", headers: getTabContextHeaders() });
+      if (!response.ok) throw new Error("Could not load this draft's saved writing perspective");
+      const result = await response.json();
+      if (getTabContextSnapshot() !== scope) throw new Error("Workspace changed; the stale draft preference was discarded.");
+      return result;
+    },
+  });
+  const save = useMutation({
+    mutationFn: async (variables: { writingPerspective: WritingPerspective | null; expectedScope: string; draftId: string }) => {
+      if (getTabContextSnapshot() !== variables.expectedScope) throw new Error("Workspace changed; this save was not sent.");
+      const response = await fetch(draftUrl(kind, variables.draftId), {
+        method: "PUT",
+        credentials: "include",
+        headers: { ...getTabContextHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ writingPerspective: variables.writingPerspective }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (getTabContextSnapshot() !== variables.expectedScope) throw new Error("Workspace changed; the previous workspace response was discarded.");
+      if (!response.ok) throw new Error(result.error || "Could not save this draft's writing perspective");
+      return result as { writingPerspective: WritingPerspective | null };
+    },
+    onSuccess: (result, variables) => {
+      queryClient.setQueryData(draftQueryKey(variables.expectedScope, kind, variables.draftId), result);
+    },
+  });
+  const loaded = !!draftId && query.isSuccess;
+  return {
+    scope,
+    saved: loaded ? query.data!.writingPerspective : null,
+    loaded,
+    isLoading: !!draftId && query.isLoading,
+    loadError: query.isError ? (query.error as Error).message : null,
+    save: (writingPerspective: WritingPerspective | null) =>
+      draftId ? save.mutateAsync({ writingPerspective, expectedScope: scope, draftId }) : Promise.reject(new Error("Save the draft first")),
+    isSaving: save.isPending,
+  };
+}
+
+/**
+ * Generation choice plus an optional saved choice for one draft. "Use…default"
+ * resolves as: saved draft choice, then account/brand defaults (server-side).
+ */
+export function DraftWritingPerspectiveControl({
+  kind, draftId, value, onChange, social = false, id,
+}: {
+  kind: DraftWritingPerspectiveKind;
+  draftId?: string | null;
+  value: WritingPerspectiveSelection;
+  onChange: (value: WritingPerspectiveSelection) => void;
+  social?: boolean;
+  id: string;
+}) {
+  const saved = useSavedDraftWritingPerspective(kind, draftId);
+  const [message, setMessage] = useState<{ key: string; text: string; error?: boolean } | null>(null);
+  const messageKey = `${saved.scope}:${kind}:${draftId ?? ""}`;
+  const shownMessage = message?.key === messageKey ? message : null;
+  const savedValue = saved.saved;
+  const inheritLabel = savedValue
+    ? `Use saved draft choice (${writingPerspectiveLabel(savedValue)})`
+    : undefined;
+  const run = async (next: WritingPerspective | null) => {
+    const key = messageKey;
+    setMessage(null);
+    try {
+      await saved.save(next);
+      if (getTabContextSnapshot() !== saved.scope) return;
+      // The saved choice now drives "Use saved draft choice"; drop the local one.
+      onChange("brand_default");
+      setMessage({ key, text: next ? "Saved for this draft" : "Cleared — this draft inherits the defaults again" });
+    } catch (error: any) {
+      setMessage({ key, text: error.message, error: true });
+    }
+  };
+  return (
+    <div className="grid gap-1.5">
+      <WritingPerspectiveSelect id={id} social={social} value={value} onChange={onChange} defaultLabel={inheritLabel} />
+      {draftId ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid={`${id}-saved`}>
+          {saved.isLoading ? <span>Loading saved choice…</span>
+            : saved.loadError ? <span role="alert" className="text-destructive">{saved.loadError}</span>
+            : <span data-testid={`${id}-saved-status`}>
+                {savedValue
+                  ? <>Saved for this draft: <strong className="font-medium text-foreground">{writingPerspectiveLabel(savedValue)}</strong></>
+                  : social ? "No saved choice for this draft; it inherits the account / brand default."
+                  : "No saved choice for this draft; it inherits the brand default."}
+              </span>}
+          {saved.loaded && value !== "brand_default" && value !== savedValue && (
+            <Button type="button" variant="link" className="h-auto p-0 text-xs" disabled={saved.isSaving}
+              onClick={() => run(value as WritingPerspective)} data-testid={`${id}-save`}>
+              Remember for this draft
+            </Button>
+          )}
+          {saved.loaded && savedValue && (
+            <Button type="button" variant="link" className="h-auto p-0 text-xs" disabled={saved.isSaving}
+              onClick={() => run(null)} data-testid={`${id}-clear`}>
+              Clear saved choice
+            </Button>
+          )}
+          {shownMessage && (
+            <span role={shownMessage.error ? "alert" : "status"} className={shownMessage.error ? "text-destructive" : undefined}>
+              {shownMessage.text}
+            </span>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
 }

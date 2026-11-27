@@ -43,7 +43,7 @@ import WebsiteMcpImportDialog from "@/components/marketing/WebsiteMcpImportDialo
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import { CatalogBatchImportDialog } from "@/components/marketing/CatalogBatchImportDialog";
 import { RegenerateSelectedSummaries } from "@/components/marketing/RegenerateSelectedSummaries";
-import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
+import { DraftWritingPerspectiveControl, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import { selectionForContext, toggleSelectedId } from "@/components/marketing/catalog-selection";
 
 interface ContentAsset {
@@ -2452,7 +2452,9 @@ export default function ContentLibraryPage() {
                       </Button>
                     </div>
                     <div className="max-w-sm mb-2">
-                      <WritingPerspectiveSelect
+                      <DraftWritingPerspectiveControl
+                        kind="asset"
+                        draftId={detailAsset?.id}
                         id="summary-writing-perspective"
                         value={summaryWritingPerspective.value}
                         onChange={summaryWritingPerspective.setValue}

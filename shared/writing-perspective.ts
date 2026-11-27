@@ -15,6 +15,17 @@ export function parseWritingPerspectiveSelection(value: unknown): WritingPerspec
 export const writingPerspectiveSettingsRequest = z.object({
   writingPerspective: writingPerspectiveSchema.nullable(),
 }).strict();
+/** Draft kinds that can remember their own perspective. */
+export const DRAFT_WRITING_PERSPECTIVE_KINDS = ["asset", "post", "email"] as const;
+export type DraftWritingPerspectiveKind = typeof DRAFT_WRITING_PERSPECTIVE_KINDS[number];
+export const draftWritingPerspectiveKindSchema = z.enum(DRAFT_WRITING_PERSPECTIVE_KINDS);
+/** null clears the saved choice so the draft inherits again. */
+export const draftWritingPerspectiveRequest = z.object({
+  writingPerspective: writingPerspectiveSchema.nullable(),
+}).strict();
+export function writingPerspectiveLabel(value: WritingPerspective): string {
+  return WRITING_PERSPECTIVE_OPTIONS.find(o => o.value === value)?.label ?? value;
+}
 export const WRITING_PERSPECTIVE_OPTIONS: { value: WritingPerspective; label: string; description: string }[] = [
   {value:"first_person_individual",label:"First person (I / my)",description:"Speak as an individual, such as an artist or personal brand."},
   {value:"first_person_company",label:"First person (we / our)",description:"Speak on behalf of a company or team."},
@@ -27,13 +38,18 @@ export interface AccountWritingPerspective {
   useBrandWritingPerspective?: boolean;
 }
 
-/** Explicit piece choice > existing account choice > brand > legacy guidance. */
+/**
+ * Explicit generation choice > saved draft choice > existing account choice >
+ * brand > legacy guidance.
+ */
 export function resolveWritingPerspective(input: {
   selection?: WritingPerspectiveSelection;
+  draftOverride?: WritingPerspective | null;
   brandDefault?: WritingPerspective | null;
   accountProfile?: AccountWritingPerspective | null;
 }): WritingPerspective | null {
   if (input.selection && input.selection !== "brand_default") return input.selection;
+  if (input.draftOverride) return input.draftOverride;
   const account = input.accountProfile;
   if (account && !account.useBrandWritingPerspective) {
     return account.person === "third" ? "third_person"

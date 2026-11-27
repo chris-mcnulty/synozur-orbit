@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
-import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
+import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import {
   Mail,
   Lock,
@@ -157,6 +157,8 @@ interface SavedEmailSummary {
   fontFamily?: string | null;
   campaignId?: string | null;
   stage?: string;
+  callToAction?: string | null;
+  recipientContext?: string | null;
 }
 
 interface SavedEmail extends SavedEmailSummary {
@@ -551,6 +553,12 @@ export default function EmailNewslettersPage() {
   const [editAssetSearch, setEditAssetSearch] = useState("");
   const [editMode, setEditMode] = useState<"visual" | "source">("visual");
   const editableRef = useRef<HTMLDivElement>(null);
+  // Generation-local choice for regenerating the open email; its saved choice
+  // lives on the email itself and is loaded by DraftWritingPerspectiveControl.
+  const editEmailWritingPerspective = useGenerationWritingPerspective(editingEmail?.id ?? "no-email");
+  const [regeneratingEmailId, setRegeneratingEmailId] = useState<string | null>(null);
+  const editingEmailIdRef = useRef<string | null>(null);
+  editingEmailIdRef.current = editingEmail?.id ?? null;
   // A/B test editing state
   const [abEnabled, setAbEnabled] = useState(false);
   const [abSplit, setAbSplit] = useState(20);
@@ -1144,6 +1152,40 @@ export default function EmailNewslettersPage() {
       return () => cancelAnimationFrame(raf);
     }
   }, [editingEmail?.id, editMode, editBody]);
+
+  // Regenerate the open email from its sources. Fills the editor only; nothing
+  // is saved until the user clicks Save Changes.
+  const handleRegenerateEditingEmail = async () => {
+    if (!editingEmail) return;
+    const context = captureActionContext();
+    const email = editingEmail;
+    const isCurrent = () => isActionContextCurrent(context) && editingEmailIdRef.current === email.id;
+    setRegeneratingEmailId(email.id);
+    try {
+      const data = await fetchJsonForContext("/api/email/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          emailId: email.id,
+          assetIds: [...editSourceAssetIds],
+          platform: email.platform || "outlook",
+          tone: email.tone || "professional",
+          callToAction: email.callToAction || undefined,
+          recipientContext: email.recipientContext || undefined,
+          writingPerspective: editEmailWritingPerspective.value,
+        }),
+      }, context);
+      if (!isCurrent()) return;
+      setEditSubject(data.subject);
+      setEditBody(email.platform === "hubspot-marketing" ? data.htmlBody : (data.textBody || data.htmlBody));
+      toast({ title: "Email regenerated", description: "Review the new draft, then save to keep it." });
+    } catch (err: any) {
+      if (isCurrent()) toast({ title: "Error", description: err.message, variant: "destructive" });
+    } finally {
+      setRegeneratingEmailId(current => current === email.id ? null : current);
+    }
+  };
 
   const updateEmailMutation = useMutation({
     mutationFn: async ({ emailId, subject, body, isHtml, sourceAssetIds, fontFamily, context }: { emailId: string; subject: string; body: string; isHtml: boolean; sourceAssetIds: string[]; fontFamily?: string | null; context: string }) => {
@@ -2328,6 +2370,39 @@ export default function EmailNewslettersPage() {
                 <Label>Subject</Label>
                 <Input value={editSubject} onChange={e => setEditSubject(e.target.value)} data-testid="input-edit-email-subject" />
               </div>
+              {editingEmail && (
+                <div className="rounded-md border p-3 space-y-2" data-testid="edit-email-perspective">
+                  <div className="max-w-sm">
+                    <DraftWritingPerspectiveControl
+                      kind="email"
+                      draftId={editingEmail.id}
+                      id="edit-email-writing-perspective"
+                      value={editEmailWritingPerspective.value}
+                      onChange={editEmailWritingPerspective.setValue}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5"
+                      disabled={regeneratingEmailId === editingEmail.id || editSourceAssetIds.length === 0}
+                      onClick={handleRegenerateEditingEmail}
+                      data-testid="button-regenerate-edit-email"
+                    >
+                      {regeneratingEmailId === editingEmail.id
+                        ? <><Loader2 className="w-3.5 h-3.5 animate-spin" />Regenerating...</>
+                        : <><Sparkles className="w-3.5 h-3.5" />Regenerate from sources</>}
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      {editSourceAssetIds.length === 0
+                        ? "Add source assets to regenerate this email."
+                        : "Replaces the subject and body in this editor. Nothing is saved until you click Save Changes."}
+                    </span>
+                  </div>
+                </div>
+              )}
               {editingEmail?.platform === "hubspot-marketing" && (
                 <div>
                   <Label>Body Font</Label>

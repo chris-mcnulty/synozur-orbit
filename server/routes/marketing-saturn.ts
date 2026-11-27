@@ -1624,9 +1624,20 @@ export function registerSaturnMarketingRoutes(app: Express) {
     (async () => {
       let processed = 0;
       let failed = 0;
-      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data});
+      // Each asset may carry its own saved perspective; build each context once.
+      const groundingContexts = new Map<string, Promise<string>>();
+      const groundingFor = (saved: typeof assetsToProcess[number]["writingPerspective"]) => {
+        const key = saved ?? "";
+        if (!groundingContexts.has(key)) {
+          groundingContexts.set(key, loadGroundingContext(ctx.tenantDomain, ctx.marketId, {
+            writingPerspective:perspective.data, draftWritingPerspective:saved,
+          }));
+        }
+        return groundingContexts.get(key)!;
+      };
       for (const asset of assetsToProcess) {
         try {
+          const groundingContext = await groundingFor(asset.writingPerspective);
           const summary = await generateContentSummary(
             asset.title,
             asset.description || "",
@@ -1670,7 +1681,9 @@ export function registerSaturnMarketingRoutes(app: Express) {
     if (!asset) return res.status(404).json({ error: "Content asset not found" });
 
     try {
-      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data});
+      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId, {
+        writingPerspective:perspective.data, draftWritingPerspective:asset.writingPerspective,
+      });
       const summary = await generateContentSummary(
         asset.title,
         asset.description || "",
@@ -1681,8 +1694,13 @@ export function registerSaturnMarketingRoutes(app: Express) {
 
       const [updated] = await db.update(contentAssets)
         .set({ aiSummary: summary, updatedAt: new Date() })
-        .where(eq(contentAssets.id, asset.id))
+        .where(and(
+          eq(contentAssets.id, asset.id),
+          eq(contentAssets.tenantDomain, ctx.tenantDomain),
+          eq(contentAssets.marketId, ctx.marketId),
+        ))
         .returning();
+      if (!updated) return res.status(404).json({ error: "Content asset not found" });
 
       res.json({ aiSummary: updated.aiSummary });
     } catch (err: any) {
@@ -4863,7 +4881,25 @@ Return ONLY a valid JSON object (no markdown fences) with:
     if (!perspective.success) return res.status(400).json({error:"Choose a valid writing perspective"});
     if (!await guardManualAction(req, res, "aiEmailGen")) return;
     const ctx = await getRequestContext(req);
-    const { campaignId, assetIds, instructions, platform, tone, callToAction, recipientContext, personaIds, wrapLinks } = req.body;
+    const { campaignId, assetIds, instructions, platform, tone, callToAction, recipientContext, personaIds, wrapLinks, emailId } = req.body;
+
+    // Regenerating a saved email reuses that email's saved perspective. The
+    // saved email itself is never modified here; the caller decides what to save.
+    let draftWritingPerspective: typeof generatedEmails.$inferSelect["writingPerspective"] = null;
+    if (emailId !== undefined) {
+      if (typeof emailId !== "string" || !emailId.trim() || emailId.length > 200) {
+        return res.status(400).json({ error: "Invalid email" });
+      }
+      const [savedEmail] = await db.select({ writingPerspective: generatedEmails.writingPerspective })
+        .from(generatedEmails)
+        .where(and(
+          eq(generatedEmails.id, emailId),
+          eq(generatedEmails.tenantDomain, ctx.tenantDomain),
+          eq(generatedEmails.marketId, ctx.marketId),
+        ));
+      if (!savedEmail) return res.status(404).json({ error: "Email not found" });
+      draftWritingPerspective = savedEmail.writingPerspective;
+    }
 
     const platformKey = platform || "outlook";
     const toneKey = tone || "professional";
@@ -4951,7 +4987,7 @@ VISUAL DESIGN RULES:
       : [];
 
     const [groundingContext, strategicCtx] = await Promise.all([
-      loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data}),
+      loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data, draftWritingPerspective}),
       loadStrategicContext(ctx.tenantDomain, ctx.marketId),
     ]);
     const strategicContext = formatStrategicContextForPrompt(strategicCtx);
