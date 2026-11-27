@@ -10,6 +10,7 @@ description: Hard-won rules for SendGrid/HubSpot email HTML — images, tracking
 - **Never add `background-color:inherit !important` dark-mode CSS.** It wipes `td bgcolor` on CTA buttons/stat cards → invisible buttons. Use `color-scheme: light` meta only; also `hardenCtaButtons` copies td bgcolor onto the anchor inline style.
 - **AI email prompt must not generate About/sign-off/footer** — the platform appends the General Information section + compliance footer at send time; otherwise About appears twice.
 - **Header/logo selection:** logo = brand asset with "logo" in name or assetType logo (never "any image"); a brand asset named `*header*` becomes the full-width prebuilt header image via HEADER_RULE in marketing-saturn.ts.
+- **Email preview isolation:** App-wide navigation/link styling must not override email HTML colors, including in the contenteditable editor. **Why:** A global important inherit rule made white CTA text appear dark in preview. **How to apply:** Verify computed browser colors, not just the HTML; enforce readable button contrast independently of model instructions.
 - **CAN-SPAM:** `tenants.mailing_address` (migration 0079) injected into HTML+text footers; editable in Settings → Branding. Sends are not yet blocked when empty (follow-up task exists).
 
 ## HTML export portability

@@ -1926,7 +1926,7 @@ export default function EmailNewslettersPage() {
                 </div>
                 {previewEmail.platform === "hubspot-marketing" ? (
                   <div
-                    className="border rounded bg-card text-card-foreground text-sm overflow-y-auto"
+                    className="email-html-surface border rounded bg-card text-card-foreground text-sm overflow-y-auto"
                     style={{ maxHeight: "600px" }}
                     dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewEmail.htmlBody) }}
                     data-testid="preview-email-html"
@@ -2480,7 +2480,7 @@ export default function EmailNewslettersPage() {
                         ref={editableRef}
                         contentEditable
                         suppressContentEditableWarning
-                        className="border rounded bg-card text-sm overflow-y-auto focus:outline-none focus:ring-2 focus:ring-ring p-1"
+                        className="email-html-surface border rounded bg-card text-sm overflow-y-auto focus:outline-none focus:ring-2 focus:ring-ring p-1"
                         style={{ minHeight: "300px", maxHeight: "55vh" }}
                         data-testid="visual-edit-email"
                       />

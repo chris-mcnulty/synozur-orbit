@@ -4949,7 +4949,7 @@ REQUIRED SECTIONS (adapt based on content):
 3. **Opening Paragraph**: Jump straight into 2-3 context-setting paragraphs. Do NOT include a greeting like "Hi there" or "Dear Reader" — the email platform handles greetings separately in its pre-HTML section.
 4. **Key Stats / Data Cards**: If stats exist, use a SINGLE-ROW table with 2-3 <td> cells, each with percentage widths (e.g. width="33%"). Each cell: use Brand Secondary Color as background, border-radius:8px, centered large bold number and label in white. Do NOT use fixed pixel widths on stat cells.
 5. **Key Points**: Present 3-5 highlights as styled paragraphs with bold titles (use Brand Primary Color for bold text) and descriptions.
-6. **Primary CTA Button**: Render as a centered <table> with a single <td bgcolor="BRAND_PRIMARY_COLOR" style="border-radius:6px;text-align:center"><a href="URL" style="display:inline-block;padding:14px 32px;color:#ffffff;font-weight:bold;text-decoration:none;font-family:Arial,sans-serif;font-size:16px">Button Text</a></td>. Do NOT use [CTA_BUTTON] placeholders.
+6. **Primary CTA Button**: Render as a centered <table> with a single <td bgcolor="BRAND_PRIMARY_COLOR" style="border-radius:6px;text-align:center"><a href="URL" style="display:inline-block;padding:14px 32px;background-color:BRAND_PRIMARY_COLOR;color:#ffffff;font-weight:bold;text-decoration:none;font-family:Arial,sans-serif;font-size:16px">Button Text</a></td>. Use white text on dark backgrounds and black text on light backgrounds, with at least 4.5:1 contrast. Never use dark text on a dark button or light text on a light button. Do NOT use [CTA_BUTTON] placeholders.
 7. **Secondary Content**: If multiple assets, add another section. IMPORTANT: Do NOT place images and text side by side in a 2-column layout. Each image must occupy its own full-width <tr><td style="padding:0"> row; its accompanying text goes in a separate <tr><td style="padding:24px 32px"> below it. Never use width="50%" or width="33%" on image cells.
 8. **Ending**: End the email after the final content section or CTA. Do NOT include an "About [company]" section, company boilerplate paragraph, sign-off block, or footer of any kind — the platform automatically appends a configured "About" section and a compliance footer at send time, and adding your own creates duplicates.
 
@@ -4959,7 +4959,7 @@ VISUAL DESIGN RULES:
 - Typography: font-family:Arial,sans-serif throughout, headings 22-26px, body text MUST use explicit font-size:16px on every <td> and <p> element (NEVER below 16px — 15px and 14px are NOT permitted), line-height:1.6. Every text-bearing <td> must carry an explicit style="font-size:16px;..." — do not rely on inherited sizes.
 - IMPORTANT: Use the Brand Primary Color for heading text, header backgrounds, and CTA button backgrounds. Use Brand Secondary Color for accent elements (stat cards, highlights, secondary buttons). Do NOT fall back to navy (#0a2540) or generic blue when brand colors are provided.
 - Body text: #333 for primary body, #555 for secondary/lighter text
-- LOGO_RULE (see Company & Brand Identity section for whether a logo URL is available)`,
+- Follow the Header rule above exclusively for logo placement; never add a second logo below a prebuilt header.`,
       "hubspot-1to1": `Generate a personal, conversational email suitable for HubSpot 1:1 Sales Email.
 - Do NOT use any HTML tags.
 - Write as if one person is emailing another directly.
@@ -5068,12 +5068,12 @@ VISUAL DESIGN RULES:
     brandContext += `\nBrand Secondary Color: ${brandSecondary}`;
     brandContext += `\nIMPORTANT: Wherever the instructions say "BRAND_PRIMARY_COLOR", use ${brandPrimary}. Wherever they say "BRAND_SECONDARY_COLOR" or "Brand Secondary Color", use ${brandSecondary}. Use these exact hex values in bgcolor attributes, background-color styles, and color styles.`;
 
-    // Resolve LOGO_RULE in platformInstruction based on whether a logo URL is available
+    // The logo belongs only in the fallback header, never in an independent
+    // instruction that could contradict the prebuilt-header rule.
     const logoUrl = companyProfile?.logoUrl || logoAsset?.fileUrl || logoAsset?.url || (tenantRow as any)?.logoUrl || "";
     const resolvedLogoRule = logoUrl
       ? `Include the company logo image in the header as <img src="${logoUrl}" style="height:40px;width:auto;display:block;margin-bottom:8px;border:0" alt="Logo">.`
       : `Do NOT include any <img> element for a logo or icon in the header — no logo URL has been provided. Use only text (company name, headline, subheading) in the header.`;
-    platformInstruction = platformInstruction.replace(/LOGO_RULE/g, resolvedLogoRule);
 
     // HEADER_RULE: prefer the tenant's prebuilt email header image (a brand
     // asset whose name contains "header") over an AI-composed colored banner.
@@ -5229,6 +5229,7 @@ Structure your response using these exact delimiters:
       // One consistent typeface throughout — AI output otherwise mixes
       // Georgia/'Helvetica Neue'/system stacks between rows.
       emailBody = normalizeFontFamily(emailBody);
+      emailBody = hardenCtaButtons(emailBody);
     }
 
     const coachingTipsMap: Record<string, string[]> = {
@@ -5343,7 +5344,7 @@ Structure your response using these exact delimiters:
       recipientContext: recipientContext || null,
       subject,
       previewText,
-      htmlBody: htmlBody || "",
+      htmlBody: hardenCtaButtons(htmlBody || ""),
       textBody,
       subjectLineSuggestions: subjectLineSuggestions || null,
       coachingTips: coachingTips || null,
@@ -5389,7 +5390,7 @@ Structure your response using these exact delimiters:
     const { subject, htmlBody, textBody, status, label, sourceAssetIds, scheduledAt, fontFamily } = req.body;
     const updates: Record<string, any> = { updatedAt: new Date() };
     if (subject !== undefined) updates.subject = subject;
-    if (htmlBody !== undefined) updates.htmlBody = htmlBody;
+    if (htmlBody !== undefined) updates.htmlBody = hardenCtaButtons(htmlBody);
     if (textBody !== undefined) updates.textBody = textBody;
     if (status !== undefined) updates.status = status;
     if (label !== undefined) updates.label = label || null;
@@ -5768,7 +5769,7 @@ Structure your response using these exact delimiters:
       return res.status(400).json({ error: "Provide an HTML body under 2 MB." });
     }
     try {
-      const fragment = await prepareEmailImages(req.body.htmlBody, `${req.protocol}://${req.get("host")}`, ctx.tenantDomain, true);
+      const fragment = await prepareEmailImages(hardenCtaButtons(req.body.htmlBody), `${req.protocol}://${req.get("host")}`, ctx.tenantDomain, true);
       return res.json({ fragment });
     } catch {
       return res.status(422).json({ error: "An embedded image could not be prepared. Check that it belongs to this tenant, is an image under 10 MB, and is still available." });
@@ -5816,6 +5817,7 @@ Structure your response using these exact delimiters:
     const fontWarning = getFontWarning(emailFontFamily);
     body = enforceMinimumFontSize(body);
     body = normalizeFontFamily(body, fontStack);
+    body = hardenCtaButtons(body);
     // Exports are pasted into external editors (HubSpot/Wix) whose readers
     // fetch images from the public internet: publish private images and
     // absolutize relative srcs, then harden CTA button backgrounds — same
@@ -5826,7 +5828,6 @@ Structure your response using these exact delimiters:
       console.warn("[export-html] image preparation failed:", err);
       return res.status(422).json({ error: "An embedded image could not be prepared. Check that it belongs to this tenant, is an image under 10 MB, and is still available." });
     }
-    body = hardenCtaButtons(body);
     // Build @font-face / @import CSS for the chosen body font so the full
     // document export renders in Apple Mail, iOS Mail, etc. The font URLs must
     // be absolute so email clients can fetch them from outside the app.

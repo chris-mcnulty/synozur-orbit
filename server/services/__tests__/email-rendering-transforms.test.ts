@@ -218,7 +218,7 @@ describe("hardenCtaButtons", () => {
   it("handles anchor with no existing style attribute — adds style from scratch", () => {
     const html = `<td bgcolor="#333"><a href="https://example.com">Plain CTA</a></td>`;
     const out = hardenCtaButtons(html);
-    assert.ok(out.includes('style="background-color:#333;border-radius:6px"'), `got: ${out}`);
+    assert.ok(out.includes('style="background-color:#333;border-radius:6px;color:#ffffff"'), `got: ${out}`);
   });
 
   it("does NOT alter anchors that are not inside a bgcolor td", () => {
