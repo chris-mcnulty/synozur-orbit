@@ -114,6 +114,7 @@ import {
   SOCIAL_POST_NO_SLOP_RULES,
 } from "../services/social-post-writing-quality";
 import { ensureSocialCopyQuality, SocialCopyQualityError } from "../services/social-copy-quality";
+import { applyPlatformRules, buildFallbackVariants, buildSocialPostPrompt, CONTENT_ANGLES, extractJsonVariants, finalizeSocialCopy, getPlatformGuide, mergeCampaignHashtags, trackSocialPostLinks } from "../services/social-post-engine";
 import { registerCatalogRoutes } from "./marketing-catalog";
 import { registerNewsletterReadRoutes } from "./newsletter-management";
 import { canonicalCatalogUrl, mergeAssetTags, normalizeTopics } from "@shared/catalog";
@@ -6207,118 +6208,6 @@ Return ONLY a valid JSON array (no markdown fences, no explanation) of 3 objects
 
 // ─── async post generation ───────────────────────────────────────────────────
 
-function isValidVariant(v: any): boolean {
-  if (!v || typeof v !== "object") return false;
-  if (typeof v.content !== "string" || v.content.trim().length === 0) return false;
-  return true;
-}
-
-function normalizeVariant(v: any): { content: string; hashtags: string[]; imagePrompt: string } {
-  return {
-    content: (v.content as string).trim(),
-    hashtags: Array.isArray(v.hashtags)
-      ? v.hashtags.filter((h: any) => typeof h === "string")
-      : [],
-    imagePrompt: typeof v.imagePrompt === "string" ? v.imagePrompt : "",
-  };
-}
-
-function extractJsonVariants(raw: string): any[] {
-  let cleaned = raw
-    .replace(/```(?:json)?\s*\n?/gi, "")
-    .replace(/```\s*/g, "")
-    .trim();
-
-  const strategies: Array<() => any[]> = [
-    () => {
-      const arrMatch = cleaned.match(/\[[\s\S]*\]/);
-      if (!arrMatch) throw new Error("no array");
-      return JSON.parse(arrMatch[0]);
-    },
-    () => {
-      const objects: any[] = [];
-      const objRegex = /\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g;
-      let m;
-      while ((m = objRegex.exec(cleaned)) !== null) {
-        try {
-          const parsed = JSON.parse(m[0]);
-          if (parsed.content) objects.push(parsed);
-        } catch {}
-      }
-      if (objects.length === 0) throw new Error("no objects");
-      return objects;
-    },
-    () => {
-      const singleObj = cleaned.match(/\{[\s\S]*\}/);
-      if (!singleObj) throw new Error("no object");
-      const parsed = JSON.parse(singleObj[0]);
-      if (Array.isArray(parsed)) return parsed;
-      return [parsed];
-    },
-  ];
-
-  for (const strategy of strategies) {
-    try {
-      const result = strategy();
-      const items = Array.isArray(result) ? result : [result];
-      const validated = items.filter(isValidVariant).map(normalizeVariant);
-      if (validated.length > 0) return validated;
-    } catch {}
-  }
-
-  throw new Error("All extraction strategies failed");
-}
-
-function buildFallbackVariants(raw: string): any[] {
-  const contentRegex = /"content"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
-  const blocks: any[] = [];
-  let m;
-  while ((m = contentRegex.exec(raw)) !== null) {
-    try {
-      const content = JSON.parse(`"${m[1]}"`);
-      if (content.trim().length >= 10) {
-        blocks.push({ content: content.trim(), hashtags: [], imagePrompt: "" });
-      }
-    } catch {}
-  }
-  if (blocks.length > 0) return blocks;
-
-  const cleanedText = raw
-    .replace(/```(?:json)?\s*\n?/gi, "")
-    .replace(/```\s*/g, "")
-    .replace(/[\[\]{}"]/g, " ")
-    .replace(/,\s*$/gm, "")
-    .replace(/^\s*"?\w+"\s*:\s*/gm, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-
-  if (cleanedText.length >= 10) {
-    return [{ content: cleanedText, hashtags: [], imagePrompt: "" }];
-  }
-
-  return [{ content: "Post generation failed — please try again.", hashtags: [], imagePrompt: "" }];
-}
-
-/**
- * Distinct creative angles used to ensure each generated post takes a meaningfully
- * different approach. The generator rotates through these so consecutive scheduled
- * days never reuse the same hook, structure, or rhetorical device.
- */
-const CONTENT_ANGLES: { name: string; directive: string }[] = [
-  { name: "concrete observation",        directive: "Lead with a specific observation from the source. State it plainly; do not use a question or a generalization." },
-  { name: "surprising statistic",        directive: "Lead with a specific, surprising statistic or data point that anchors the reader's attention." },
-  { name: "short story / anecdote",      directive: "Tell a short, concrete story or anecdote (2-3 sentences) that illustrates the theme through a real situation." },
-  { name: "informed point of view",      directive: "State a well-supported point of view based on the supplied material. Never call it a hot take or set it up as contrarian." },
-  { name: "practical tradeoff",          directive: "Explain a concrete choice, what changed, and the practical consequence. Do not frame it as a binary contrast." },
-  { name: "specific recommendation",    directive: "Give one precise recommendation and the reason it works. State it directly; do not use 'Here's how' or 'Did you know'." },
-  { name: "behind-the-scenes",           directive: "Pull back the curtain — show the process, the decision, or the work behind the result." },
-  { name: "trend commentary",            directive: "Explain a current industry shift through a specific implication for the reader. Avoid vague trend commentary." },
-  { name: "concrete outcome",            directive: "Describe a useful outcome in concrete terms: who benefits, what changes, and why it matters." },
-  { name: "step-by-step breakdown",      directive: "Lay out 3 concrete steps or principles as a short numbered or bullet-style list inside the body." },
-  { name: "case comparison",             directive: "Compare two specific approaches using facts from the source. Explain the relevant difference without a binary 'not X, but Y' construction." },
-  { name: "insight-led explanation",     directive: "Lead with a concise, original observation and explain the evidence or mechanism behind it. Do not invent a quote." },
-];
-
 /**
  * Determine how many unique text variants to generate per platform so that each
  * scheduled day gets a meaningfully different post.
@@ -6691,53 +6580,18 @@ async function generatePostsAsync(
       pool: ContextPool,
       batchAngles: { name: string; directive: string }[],
       usedOpenings: string[],
-    ): string => {
-      const batchSize = batchAngles.length;
-      const anglesBlock = batchAngles
-        .map((a, i) => `Variant ${i + 1} — ANGLE: "${a.name}". ${a.directive}`)
-        .join("\n");
-      const avoidBlock = usedOpenings.length > 0
-        ? `\n\n## Already-used openings — do NOT reuse, paraphrase, or echo these first lines:\n${usedOpenings.map((o, i) => `${i + 1}. "${o}"`).join("\n")}`
-        : "";
-      return `You are an expert social media copywriter. Generate ${batchSize} variant ${account.platform} post${batchSize > 1 ? "s" : ""} for the account "${account.accountName}" based on the following ${pool.thematic ? "campaign theme brief" : "content"}.
-
-CRITICAL ANTI-REPETITION RULES — follow strictly:
-- Each variant MUST commit to its assigned ANGLE below. Do NOT blend angles.
-- Each variant MUST have a completely distinct opening hook (first sentence). Do not reuse the same words, questions, statistics, or phrasing across variants.
-- Vary sentence structure, rhythm, and rhetorical device across variants.
-- Do NOT start two variants with the same word, the same phrase, or the same sentence pattern.
-
-NO-AI-SLOP REQUIREMENTS — follow strictly:
-- ${SOCIAL_POST_NO_SLOP_RULES}
-
-ASSIGNED ANGLES (one per variant, in order):
-${anglesBlock}${avoidBlock}
-
-GENERAL RULES:
-1. ${pool.thematic ? "The brief below is the creative starting point — rewrite and adapt it into compelling social copy. Do NOT copy it verbatim. Bring your own angle, voice, and structure." : "Strip and ignore all non-editorial material from the source content: copyright notices, cookie banners, navigation menus, headers/footers, newsletter signup forms, boilerplate \"About Us\", social sharing button text, comment sections. Only use the actual article substance and key messages."}
-2. ${account.platform === "instagram" ? "Do not include any URL or tracking redirect in the caption. Source URLs below are references only, not text to publish." : pool.sourceUrl ? `Include the reference URL ONCE in the post body with a clear CTA (e.g. "Learn more: ${pool.sourceUrl}"). NEVER include the URL more than once.` : "Do NOT fabricate or include any URLs unless they appear in the brief below."}
-3. Do NOT include hashtags inline in the post content — put them only in the "hashtags" array field.
-4. Hashtags must be single words or camelCase compound words only (e.g. "DigitalTransformation", not "Digital Transformation"). No spaces, no # symbol, no special characters.
-5. ${account.platform === "twitter" || account.platform === "x" ? "Twitter/X posts have a HARD 280 weighted-character limit for the body, two separating newlines, and hashtags combined. Each URL counts as 23 characters. Aim for a body around 190 characters to leave room for 2-3 short hashtags; 190 is a drafting target, not a separate limit. Never end on a partial clause." : "Follow the platform length guidelines below."}
-6. Write clean, professional copy. No placeholder text, no "[insert link]" or similar instructions.
-7. ${briefOnlyMode
-  ? "CAMPAIGN-ONLY FACT CONTRACT: The Campaign mission, Campaign content briefs, and campaign theme/content asset below are the ONLY factual sources. Do not introduce outside facts, statistics, examples, products, industries, research, or claims from prior knowledge. Persona and platform guidance may shape audience and style only; they are not factual sources."
-  : "Use supplied context carefully and never invent unsupported facts or statistics."}
-
-${campaignMissionContext ? `${campaignMissionContext}\n\n` : ""}${briefsContext ? `${briefsContext}\n\n` : ""}${foundingSignalsContext ? `${foundingSignalsContext}\n\n` : ""}${groundingContext ? `## Brand & Marketing Guidelines\n${groundingContext}\n\n` : ""}${strategicContext ? `${strategicContext}\n\n` : ""}${personaContext ? `${personaContext}\n\n` : ""}${pool.context}
-
-## Platform Guidelines
-${getPlatformGuide(account.platform)}
-
-${accountEditorialGuide(account.accountName)}
-${accountPerspectiveInstruction}
-Only use an assigned angle when supported by the source. If it requires missing statistics, stories, or facts, use a concrete source-supported observation instead.
-
-Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSize} object${batchSize > 1 ? "s" : ""}, each with:
-- "content": string (the post body — ${account.platform === "instagram" ? "no URLs or tracking links" : "include the source URL naturally if one was provided"}, no inline hashtags)
-- "hashtags": string[] (${account.platform === "twitter" ? "2-3 short, relevant hashtags" : "3-5 relevant hashtags"}, each a single camelCase word, no # prefix)
-- "imagePrompt": string (a suggested image description for this post)`;
-    };
+    ): string => buildSocialPostPrompt({
+      account, pool, angles: batchAngles, usedOpenings,
+      factContract: briefOnlyMode
+        ? "CAMPAIGN-ONLY FACT CONTRACT: The Campaign mission, Campaign content briefs, and campaign theme/content asset below are the ONLY factual sources. Do not introduce outside facts, statistics, examples, products, industries, research, or claims from prior knowledge. Persona and platform guidance may shape audience and style only; they are not factual sources."
+        : "Use supplied context carefully and never invent unsupported facts or statistics.",
+      contextSections: [
+        campaignMissionContext, briefsContext, foundingSignalsContext,
+        groundingContext ? `## Brand & Marketing Guidelines\n${groundingContext}` : "",
+        strategicContext, personaContext,
+      ],
+      perspectiveInstruction: accountPerspectiveInstruction,
+    });
 
     // Helper: accept parsed AI variants into the account's variant list.
     // Returns how many were accepted.
@@ -6763,19 +6617,9 @@ Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSi
           console.warn(`[Saturn] Rejecting near-duplicate variant for ${account.platform}`);
           continue;
         }
-        let hashtags: string[] = (p.hashtags ?? [])
-          .map((h: string) => h.replace(/^#/, "").replace(/\s+/g, "").trim())
-          .filter((h: string) => h.length > 0 && h.length < 50);
-        if (campaignAlwaysHashtags.length > 0) {
-          const existing = new Set(hashtags.map(h => h.toLowerCase()));
-          for (const ah of campaignAlwaysHashtags) {
-            if (!existing.has(ah.toLowerCase())) hashtags.push(ah);
-          }
-        }
-        const adapted = applyPlatformRules(postContent, account.platform, hashtags, { deferLengthCheck: true });
-        adapted.content = await ensureSocialCopyQuality({
-          content: adapted.content, platform: account.platform, tenantDomain,
-          hashtags: adapted.hashtags,
+        const adapted = await finalizeSocialCopy({
+          content: postContent, platform: account.platform, tenantDomain,
+          hashtags: mergeCampaignHashtags(p.hashtags, campaignAlwaysHashtags),
           assertActive: ensureNotAborted,
         });
         cleanedVariantsForAccount.push({
@@ -7090,25 +6934,14 @@ Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSi
       const [lockedCampaign] = await tx.select({ rotationPlan: campaigns.rotationPlan }).from(campaigns).where(eq(campaigns.id, campaignId)).for("update");
       if (lockedCampaign?.rotationPlan) throw new Error("This campaign now uses a saved daily rotation; use its generation controls.");
       if (wrapOpts.wrapLinks && wrapOpts.ownerUserId && rowsToInsert.length > 0) {
-        const utmCampaign = slugifyForUtm(campaignRow?.name, "campaign");
         let wrappedCount = 0;
         for (const row of rowsToInsert) {
           ensureNotAborted();
           if (!row.content) continue;
-          const platformSource = row.platform || "social";
-          const wrapped = await wrapOutboundLinksInText(row.content, {
-            tenantDomain,
-            marketId,
-            campaignId,
+          const wrapped = await trackSocialPostLinks(row.content, {
+            tenantDomain, marketId, campaignId, campaignName: campaignRow?.name, platform: row.platform,
             userId: wrapOpts.ownerUserId,
-            utm: {
-              source: platformSource,
-              medium: "social",
-              campaign: utmCampaign,
-            },
-            source: "post-wrap",
             redirectBase: { protocol: wrapOpts.redirectProtocol, host: wrapOpts.redirectHost },
-            label: `${platformSource} · ${campaignRow?.name ?? "campaign"}`,
           }, { signal, database: tx, failOnInsertError: true });
           ensureNotAborted();
           if (wrapped.createdSlugs.length > 0) {
@@ -7160,80 +6993,3 @@ Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSi
   }
 }
 
-function getPlatformGuide(platform: string): string {
-  const guides: Record<string, string> = {
-    linkedin: "Professional tone. 150-300 words. Include a clear value proposition and a call to action. Use line breaks for readability. Include the source URL once as a call-to-action link — never repeat it.",
-    twitter: "HARD LIMIT: 280 characters TOTAL for content + hashtags combined. Keep post body under 180 characters to leave room for hashtags and a URL. One punchy sentence + URL. NEVER duplicate the URL. Do NOT write long-form content. Count characters carefully.",
-    instagram: INSTAGRAM_EDITORIAL_GUIDE,
-    facebook: "Friendly and informative. 100-250 words. End with a plain CTA, not a rhetorical question. Include the source URL once — never repeat it.",
-  };
-  return guides[platform] ?? "Professional and engaging. Clear call to action.";
-}
-
-function deduplicateUrls(text: string): string {
-  const urlPattern = /https?:\/\/\S+/g;
-  const urls = text.match(urlPattern);
-  if (!urls || urls.length <= 1) return text;
-  const seen = new Set<string>();
-  return text.replace(urlPattern, (match) => {
-    const normalized = match.replace(/\/+$/, "").toLowerCase();
-    if (seen.has(normalized)) return "";
-    seen.add(normalized);
-    return match;
-  }).replace(/\s{2,}/g, " ").trim();
-}
-
-function applyPlatformRules(text: string, platform: string, hashtags?: string[], opts: { deferLengthCheck?: boolean } = {}): { content: string; hashtags: string[] } {
-  let tags = hashtags ?? [];
-  text = socialCaptionForDelivery(platform, text);
-  text = deduplicateUrls(text);
-
-  // Generated copy gets a fact-preserving repair against the actual delivery
-  // length instead of being truncated before the quality check can inspect it.
-  if ((platform === "twitter" || platform === "x") && !opts.deferLengthCheck) {
-    const hashtagLine = tags.map(h => `#${h}`).join(" ");
-    const totalLen = text.length + (hashtagLine ? hashtagLine.length + 1 : 0);
-
-    if (totalLen > 280) {
-      const urlMatch = text.match(/https?:\/\/\S+/);
-      const url = urlMatch ? urlMatch[0] : "";
-      const textWithoutUrl = url ? text.replace(url, "").trim() : text;
-
-      const fitWithHashtags = (body: string, ht: string[], u: string): string | null => {
-        const htLine = ht.map(h => `#${h}`).join(" ");
-        const parts = [body, u, htLine].filter(Boolean);
-        const combined = parts.join(u && htLine ? " " : u ? " " : "\n");
-        const total = body.length + (u ? u.length + 1 : 0) + (htLine ? htLine.length + 1 : 0);
-        return total <= 280 ? combined : null;
-      };
-
-      const maxBodyForFull = 280 - (url ? url.length + 1 : 0) - (hashtagLine ? hashtagLine.length + 1 : 0);
-      if (maxBodyForFull >= 40) {
-        const trimmed = textWithoutUrl.substring(0, maxBodyForFull).replace(/[,.\s]+\S*$/, "").trim();
-        text = [trimmed, url].filter(Boolean).join(" ");
-      } else {
-        const reducedTags = tags.slice(0, 2);
-        const reducedLine = reducedTags.map(h => `#${h}`).join(" ");
-        const maxBodyReduced = 280 - (url ? url.length + 1 : 0) - (reducedLine ? reducedLine.length + 1 : 0);
-        if (maxBodyReduced >= 40) {
-          const trimmed = textWithoutUrl.substring(0, maxBodyReduced).replace(/[,.\s]+\S*$/, "").trim();
-          text = [trimmed, url].filter(Boolean).join(" ");
-          tags = reducedTags;
-        } else {
-          tags = [];
-          const maxBody = 280 - (url ? url.length + 1 : 0);
-          if (maxBody >= 30) {
-            const trimmed = textWithoutUrl.substring(0, maxBody).replace(/[,.\s]+\S*$/, "").trim();
-            text = [trimmed, url].filter(Boolean).join(" ");
-          } else {
-            text = text.substring(0, 280);
-          }
-        }
-      }
-    }
-  } else {
-    text = deduplicateUrls(text);
-  }
-
-  return { content: text, hashtags: tags };
-}

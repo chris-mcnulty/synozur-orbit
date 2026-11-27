@@ -64,6 +64,7 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
   afterAll(async () => {
     if (!db) return;
     await db.delete(schema.marketingAuditLog).where(eq(schema.marketingAuditLog.tenantDomain, domain));
+    await db.delete(schema.marketingLinks).where(eq(schema.marketingLinks.tenantDomain, domain));
     await db.delete(schema.campaigns).where(eq(schema.campaigns.tenantDomain, domain));
     await db.delete(schema.catalogImports).where(eq(schema.catalogImports.tenantDomain, domain));
     await db.delete(schema.contentAssets).where(eq(schema.contentAssets.tenantDomain, domain));
@@ -81,11 +82,18 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     const [campaign] = await db.insert(schema.campaigns).values({ tenantDomain: domain, marketId, createdBy: userId, name: "Gas stations collection" }).returning();
     return campaign.id;
   }
+  let lastChunks = 0;
+  /** Runs queued chunks, including follow-ups the worker chains under the same claim. */
+  async function drain() {
+    let chunks = 0;
+    while (mocks.queued.length) { await mocks.queued.shift()!(new AbortController().signal); chunks++; }
+    return chunks;
+  }
+  /** One editor click: a single generate request, then every chained chunk runs to completion. */
   async function batch(id: string) {
     const response = await request(app).post(`/api/campaigns/${id}/rotation/generate`).send({});
     expect(response.status).toBe(202);
-    const work = mocks.queued.shift()!;
-    await work(new AbortController().signal);
+    lastChunks = await drain();
     return (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
   }
   it("requires authoring rights and keeps bulk classification scoped and non-destructive", async () => {
@@ -135,7 +143,7 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     mocks.ctx.marketId = otherMarket;
     expect((await request(app).get(`/api/catalog-imports/${id}`)).status).toBe(404);
   });
-  it("persists a balanced plan, generates bounded batches, retries missing slots and confirms draft dates only", async () => {
+  it("persists a balanced plan, fills it in one click, retries only failed slots and confirms draft dates only", async () => {
     const id = await newCampaign();
     const response = await request(app).post(`/api/campaigns/${id}/rotation`).send(planInput());
     expect(response.status).toBe(200);
@@ -143,14 +151,23 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     const plan = response.body.plan;
     expect((await request(app).get(`/api/campaigns/${id}/rotation`)).body.plan).toEqual(plan);
     expect((await request(app).post(`/api/campaigns/${id}/rotation/confirm`)).status).toBe(409);
+    // Fail one slot in the second chunk: the run continues past it and records it.
+    for (let i = 0; i < 11; i++) mocks.complete.mockResolvedValueOnce({ text: "A source-grounded artwork caption." });
     mocks.complete.mockRejectedValueOnce(new Error("Temporary model failure"));
     const first = await batch(id);
-    expect(first.slots.filter((s: any) => s.postId)).toHaveLength(9);
-    expect(first.slots.filter((s: any) => s.status === "failed")).toHaveLength(1);
+    expect(lastChunks).toBeGreaterThan(1);
+    expect(first.running).toBe(false);
+    expect(first.slots.filter((s: any) => s.postId)).toHaveLength(23);
+    const failedSlots = first.slots.filter((s: any) => s.status === "failed");
+    expect(failedSlots).toHaveLength(1);
+    expect(failedSlots[0].error).toContain("Temporary model failure");
+    expect((await request(app).post(`/api/campaigns/${id}/rotation/confirm`)).status).toBe(409);
     expect((await request(app).post(`/api/campaigns/${id}/rotation/reshuffle`)).status).toBe(409);
-    await batch(id); const last = await batch(id);
+    mocks.complete.mockClear();
+    const last = await batch(id);
+    expect(mocks.complete).toHaveBeenCalledTimes(1);
+    expect(last.slots.find((s: any) => s.id === failedSlots[0].id)).toMatchObject({ status: "generated", postId: failedSlots[0].id });
     expect(last.slots.filter((s: any) => s.postId)).toHaveLength(24);
-    expect(mocks.complete).toHaveBeenCalledTimes(25);
     const posts = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id));
     expect(posts).toHaveLength(24);
     for (const post of posts) {
@@ -176,6 +193,49 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     mocks.ctx.marketId = otherMarket;
     expect((await request(app).get(`/api/campaigns/${id}/rotation`)).status).toBe(404);
   });
+  it("writes rotation captions with Orbit's shared social engine, tracked UTM links and the account's angles", async () => {
+    const [cascadia] = await db.insert(schema.socialAccounts).values({ tenantDomain: domain, marketId, createdBy: userId, platform: "linkedin", accountName: "Cascadia Oceanic", status: "active" }).returning();
+    const id = await newCampaign();
+    await db.update(schema.campaigns).set({ alwaysHashtags: ["CascadiaPrints"] }).where(eq(schema.campaigns.id, id));
+    expect((await request(app).post(`/api/campaigns/${id}/rotation`).send({ ...planInput(), numberOfDays: 2, accountIds: [accounts[0], cascadia.id] })).status).toBe(200);
+    mocks.complete.mockResolvedValue({ text: JSON.stringify([{ content: "A source-grounded artwork caption about light. https://wrong.example", hashtags: ["Seascape"], imagePrompt: "unused" }]) });
+    expect((await request(app).post(`/api/campaigns/${id}/rotation/generate`).send({ trackLinks: true })).status).toBe(202);
+    await drain();
+    const prompts = mocks.complete.mock.calls.map(call => String(call[1]));
+    expect(prompts).toHaveLength(4);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("NO-AI-SLOP REQUIREMENTS");
+      expect(prompt).toContain("Platform Guidelines");
+      expect(prompt).toContain("ITEM-ONLY FACT CONTRACT");
+      expect(prompt).toContain("Publishing identity voice");
+      // Strict source-only: no strategic, persona, brief or founding-signal sections.
+      for (const excluded of ["Brand & Marketing Guidelines", "Campaign content briefs", "Persona", "Founding"]) expect(prompt).not.toContain(excluded);
+    }
+    const cascadiaPrompts = prompts.filter(p => p.includes('account "Cascadia Oceanic"'));
+    expect(cascadiaPrompts).toHaveLength(2);
+    expect(cascadiaPrompts.every(p => p.includes("Cascadia Oceanic editorial profile"))).toBe(true);
+    expect(cascadiaPrompts.some(p => /ANGLE: "(look closely|documented creative choice|place and context|physical work|another way of seeing)"/.test(p))).toBe(true);
+    const posts = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id));
+    expect(posts).toHaveLength(4);
+    const links = await db.select().from(schema.marketingLinks).where(eq(schema.marketingLinks.campaignId, id));
+    for (const post of posts) {
+      expect(post.content).not.toContain("wrong.example");
+      expect(post.hashtags).toEqual(expect.arrayContaining(["Seascape", "CascadiaPrints"]));
+      if (post.platform === "instagram") { expect(post.content).not.toMatch(/https?:|\/r\//); expect(post.linkUrl).toBe(post.sourceUrl); continue; }
+      const link = links.find(l => post.content!.includes(`/r/${l.slug}`));
+      expect(link).toBeTruthy();
+      expect(post.linkUrl).toContain(`/r/${link!.slug}`);
+      expect(link!.destinationUrl.startsWith(post.sourceUrl!)).toBe(true);
+      expect(link!.destinationUrl).toContain("utm_source=linkedin");
+      expect(link!.destinationUrl).toContain("utm_medium=social");
+      expect(link!.destinationUrl).toContain("utm_campaign=gas-stations-collection");
+    }
+    expect(links).toHaveLength(2);
+    await db.delete(schema.marketingLinks).where(eq(schema.marketingLinks.campaignId, id));
+    await db.delete(schema.campaigns).where(eq(schema.campaigns.id, id));
+    await db.delete(schema.socialAccounts).where(eq(schema.socialAccounts.id, cascadia.id));
+  });
+
   it("rejects out-of-scope assets/accounts and preserves already claimed or scheduled drafts", async () => {
     const id = await newCampaign();
     mocks.ctx.marketId = otherMarket;
@@ -240,22 +300,111 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     if (!confirmed) expect((await request(app).post(`/api/campaigns/${id}/rotation/confirm`)).status).toBe(200);
     expect(mocks.complete).toHaveBeenCalledTimes(3);
   });
-  it("generates a 151-day single-print collection in bounded resumable batches without truncation", async () => {
+  it("generates a 151-day single-print collection from one click without truncation", async () => {
     const id = await newCampaign();
     const saved = await request(app).post(`/api/campaigns/${id}/rotation`).send({
       ...planInput(), assetIds: [assets[0]], accountIds: [accounts[0]], numberOfDays: 151,
     });
     expect(saved.status).toBe(200);
     expect(saved.body.slots).toHaveLength(151);
-    for (let index = 0; index < 16; index++) {
-      const state = await batch(id);
-      expect(state.slots.filter((s: any) => s.postId)).toHaveLength(Math.min(151, (index + 1) * 10));
-    }
+    const state = await batch(id);
+    expect(lastChunks).toBe(16);
+    expect(state.running).toBe(false);
+    expect(state.slots.filter((s: any) => s.postId)).toHaveLength(151);
     const posts = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id));
     expect(posts).toHaveLength(151);
     expect(posts.every(p => p.sourceAssetId === assets[0] && p.status === "draft" && !p.scheduledDate)).toBe(true);
     await batch(id);
     expect(mocks.complete).toHaveBeenCalledTimes(151);
+    expect((await request(app).post(`/api/campaigns/${id}/rotation/confirm`)).status).toBe(200);
+  }, 60000);
+  it("cancels a whole-plan run mid-way: no posts after the cancel, completed drafts kept, resume fills the rest", async () => {
+    const id = await newCampaign();
+    await request(app).post(`/api/campaigns/${id}/rotation`).send(planInput());
+    let finish!: (value: any) => void;
+    let entered!: () => void;
+    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+    for (let i = 0; i < 12; i++) mocks.complete.mockResolvedValueOnce({ text: "A source-grounded artwork caption." });
+    mocks.complete.mockImplementationOnce(() => { entered(); return new Promise(resolve => { finish = resolve; }); });
+    expect((await request(app).post(`/api/campaigns/${id}/rotation/generate`).send({})).status).toBe(202);
+    await mocks.queued.shift()!(new AbortController().signal);
+    expect(mocks.queued).toHaveLength(1);
+    const mid = (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
+    expect(mid.running).toBe(true);
+    expect(mid.progress).toMatchObject({ total: 24, processed: 10 });
+    const running = mocks.queued.shift()!(new AbortController().signal);
+    await enteredPromise;
+    expect((await request(app).post(`/api/campaigns/${id}/rotation/cancel`)).status).toBe(200);
+    await expect(running).rejects.toThrow("cancelled");
+    finish({ text: "Late caption" });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(mocks.queued).toHaveLength(0);
+    const after = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id));
+    expect(after).toHaveLength(12);
+    const stopped = (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
+    expect(stopped.running).toBe(false);
+    expect(stopped.slots.some((s: any) => s.status === "generating")).toBe(false);
+    const resumed = await batch(id);
+    expect(resumed.slots.every((s: any) => s.status === "generated" && s.postId)).toBe(true);
+    expect(await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id))).toHaveLength(24);
+  }, 30000);
+  it("keeps the claim while a chained chunk waits behind other queued work longer than the lease", async () => {
+    const timing = (await import("../../services/catalog-rotation")).rotationTiming;
+    const saved = { ...timing };
+    Object.assign(timing, { leaseMs: 400, queueHeartbeatMs: 50 });
+    try {
+      const id = await newCampaign();
+      await request(app).post(`/api/campaigns/${id}/rotation`).send(planInput());
+      expect((await request(app).post(`/api/campaigns/${id}/rotation/generate`).send({})).status).toBe(202);
+      // Initial queue wait, then a handoff wait, each well past the lease.
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      expect((await request(app).get(`/api/campaigns/${id}/rotation`)).body.running).toBe(true);
+      await mocks.queued.shift()!(new AbortController().signal);
+      expect(mocks.queued).toHaveLength(1);
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      const waiting = (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
+      expect(waiting.running).toBe(true);
+      expect(waiting.progress).toMatchObject({ total: 24, processed: 10 });
+      await drain();
+      const done = (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
+      expect(done.running).toBe(false);
+      expect(done.slots.every((s: any) => s.status === "generated" && s.postId)).toBe(true);
+    } finally { Object.assign(timing, saved); }
+  }, 30000);
+  it("chains early instead of hitting the chunk deadline when healthy generation is slow", async () => {
+    const timing = (await import("../../services/catalog-rotation")).rotationTiming;
+    const saved = { ...timing };
+    Object.assign(timing, { chunkBudgetMs: 150 });
+    try {
+      const id = await newCampaign();
+      await request(app).post(`/api/campaigns/${id}/rotation`).send(planInput());
+      mocks.complete.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ text: "A slow but healthy caption." }), 60)));
+      const state = await batch(id);
+      expect(lastChunks).toBeGreaterThan(3);
+      expect(state.running).toBe(false);
+      expect(state.slots.every((s: any) => s.status === "generated" && s.postId)).toBe(true);
+      expect(mocks.complete).toHaveBeenCalledTimes(24);
+    } finally { Object.assign(timing, saved); }
+  }, 30000);
+  it("releases a stalled run whose lease expired so the editor can retry, and keeps a progressing lease alive", async () => {
+    const id = await newCampaign();
+    await request(app).post(`/api/campaigns/${id}/rotation`).send(planInput());
+    expect((await request(app).post(`/api/campaigns/${id}/rotation/generate`).send({})).status).toBe(202);
+    const [claimed] = await db.select().from(schema.campaigns).where(eq(schema.campaigns.id, id));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await mocks.queued.shift()!(new AbortController().signal);
+    const [renewed] = await db.select().from(schema.campaigns).where(eq(schema.campaigns.id, id));
+    expect(renewed.rotationRunToken).toBe(claimed.rotationRunToken);
+    expect(renewed.rotationRunExpiresAt!.getTime()).toBeGreaterThan(claimed.rotationRunExpiresAt!.getTime());
+    // Simulate a stall: the lease lapses before the chained chunk makes progress.
+    await db.update(schema.campaigns).set({ rotationRunExpiresAt: new Date(Date.now() - 1000) }).where(eq(schema.campaigns.id, id));
+    const snapshot = (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
+    expect(snapshot.running).toBe(false);
+    await expect(mocks.queued.shift()!(new AbortController().signal)).rejects.toThrow(/cancelled|expired/);
+    expect(mocks.queued).toHaveLength(0);
+    expect(await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id))).toHaveLength(10);
+    const resumed = await batch(id);
+    expect(resumed.slots.filter((s: any) => s.postId)).toHaveLength(24);
   }, 30000);
   it("cancels in-flight AI before persistence and resumes without duplicating completed slots", async () => {
     const id = await newCampaign();

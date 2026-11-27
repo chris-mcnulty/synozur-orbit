@@ -16,7 +16,7 @@ type Account = { id: string; platform: string; accountName: string; status?: str
 type Day = { date: string; scheduledAt: string; assetId: string };
 type Slot = { id: string; date: string; assetId: string; socialAccountId: string; scheduledAt: string; status: "pending" | "generating" | "generated" | "failed"; postId?: string; error?: string };
 type Plan = { id: string; seed: string; startDate: string; numberOfDays: number; postingTime: string; timeZone: string; includeSaturday: boolean; includeSunday: boolean; assetIds: string[]; accountIds: string[]; confirmed: boolean; days: Day[]; uncoveredAssetIds: string[] };
-type Rotation = { plan: Plan | null; slots: Slot[]; running: boolean };
+type Rotation = { plan: Plan | null; slots: Slot[]; running: boolean; progress?: { total: number; processed: number; failed: number } | null };
 
 async function request(path: string, method = "GET", body?: unknown) {
   const expectedContext = getTabContextSnapshot();
@@ -49,6 +49,8 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
   const [includeSaturday, setIncludeSaturday] = useState(!!initial?.includeSaturday);
   const [includeSunday, setIncludeSunday] = useState(!!initial?.includeSunday);
   const [scopeAtMount] = useState(context);
+  // Same Orbit tracked links (UTM-tagged redirects) as campaign post generation. Instagram captions never carry links.
+  const [trackLinks, setTrackLinks] = useState(true);
   const initializedAssets = useRef(false);
   const initializedAccounts = useRef(false);
   const eligibleAssets = useMemo(() => assets.filter(a => a.status !== "archived" && !!a.url && !!a.leadImageUrl), [assets]);
@@ -104,6 +106,9 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
   }, [campaignId, generated, plan?.confirmed, data?.running, context, scopeAtMount, qc]);
   const total = data?.slots.length ? data.slots.length : (plan?.days.length ?? 0) * (plan?.accountIds.length ?? 0);
   const missing = Math.max(0, total - generated);
+  const run = data?.running ? data.progress : null;
+  const runLabel = run && run.total ? `Writing ${Math.min(run.total, run.processed + 1)} of ${run.total}…` : "Writing drafts…";
+  const generateLabel = failed ? `Retry missing (${missing})` : generated ? `Generate remaining ${missing}` : `Generate all ${missing} drafts`;
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const toggle = (list: string[], set: (v: string[]) => void, id: string) => set(list.includes(id) ? list.filter(x => x !== id) : [...list, id]);
@@ -147,18 +152,26 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
               setAssetIds([...plan.assetIds]); setAccountIds([...plan.accountIds]); setStartDate(plan.startDate); setNumberOfDays(plan.numberOfDays);
               setPostingTime(plan.postingTime); setTimeZone(plan.timeZone); setIncludeSaturday(plan.includeSaturday); setIncludeSunday(plan.includeSunday); setConfigure(true);
             }}>Edit plan</Button>}
-            {data?.running ? <Button size="sm" variant="destructive" onClick={() => mutation.mutate({ path: "/cancel", method: "POST" })}><StopCircle className="mr-1.5 h-4 w-4" />Cancel batch</Button> : <Button size="sm" onClick={() => mutation.mutate({ path: "/generate", method: "POST" })} disabled={!missing || mutation.isPending}><WandSparkles className="mr-1.5 h-4 w-4" />{failed ? "Retry missing" : generated ? "Continue batch" : "Generate drafts"}</Button>}
+            {data?.running ? <Button size="sm" variant="destructive" onClick={() => mutation.mutate({ path: "/cancel", method: "POST" })}><StopCircle className="mr-1.5 h-4 w-4" />Cancel batch</Button> : <Button size="sm" onClick={() => mutation.mutate({ path: "/generate", method: "POST", body: { trackLinks } })} disabled={!missing || mutation.isPending}><WandSparkles className="mr-1.5 h-4 w-4" />{generateLabel}</Button>}
+            {!data?.running && missing > 0 && <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Wrap purchase links in Orbit tracked links with UTM tags. Instagram captions never include links."><Switch checked={trackLinks} onCheckedChange={setTrackLinks} aria-label="Track links with UTM tags" />Track links (UTM)</label>}
             {generated > 0 && !plan.confirmed && <Button size="sm" variant="secondary" onClick={() => mutation.mutate({ path: "/confirm", method: "POST" })} disabled={mutation.isPending || generated < total} title={generated < total ? "Generate every planned slot before confirming dates." : "Set planned dates on generated drafts only."}><CheckCircle2 className="mr-1.5 h-4 w-4" />Confirm draft dates</Button>}
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-md bg-muted/50 p-3"><p className="text-xs text-muted-foreground">Generated</p><p className="text-xl font-semibold">{generated}<span className="text-sm font-normal text-muted-foreground"> / {total}</span></p></div>
           <div className="rounded-md bg-muted/50 p-3"><p className="text-xs text-muted-foreground">Failed / missing</p><p className="text-xl font-semibold">{failed} / {missing}</p></div>
-          <div className="rounded-md bg-muted/50 p-3"><p className="text-xs text-muted-foreground">Run state</p><p className="text-sm font-medium">{data?.running ? "Generating bounded batch…" : plan.confirmed ? "Confirmed for review" : "Saved preview"}</p></div>
+          <div className="rounded-md bg-muted/50 p-3"><p className="text-xs text-muted-foreground">Run state</p><p className="flex items-center gap-1.5 text-sm font-medium" aria-live="polite">{data?.running ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />{runLabel}</> : plan.confirmed ? "Confirmed for review" : failed ? `${failed} failed · retry to fill them` : "Saved preview"}</p>{data?.running && run?.failed ? <p className="text-xs text-destructive">{run.failed} failed so far; the run continues.</p> : null}</div>
         </div>
         <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={total ? Math.round(generated / total * 100) : 0} aria-valuemin={0} aria-valuemax={100} aria-label="Rotation draft generation progress">
           <div className="h-full rounded-full bg-primary" style={{ width: `${total ? Math.round(generated / total * 100) : 0}%` }} />
         </div>
+        {!data?.running && failed > 0 && <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+          <p className="font-medium text-destructive">{failed} planned {failed === 1 ? "draft" : "drafts"} could not be written. Retry missing regenerates only these.</p>
+          <ul className="mt-1.5 max-h-32 space-y-0.5 overflow-y-auto text-xs text-muted-foreground">{(data?.slots ?? []).filter(slot => slot.status === "failed").map(slot => {
+            const account = accountById.get(slot.socialAccountId);
+            return <li key={slot.id}><span className="font-mono">{slot.date}</span> · {account?.platform || "Account"} · {account?.accountName || slot.socialAccountId}{slot.error ? ` — ${slot.error}` : ""}</li>;
+          })}</ul>
+        </div>}
         {plan.uncoveredAssetIds.length > 0 && <div className="flex gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" /><span>Not featured in this shorter run: {plan.uncoveredAssetIds.map(id => assetById.get(id)?.title || id).join(", ")}</span></div>}
         <div className="max-h-[420px] overflow-auto rounded-lg border">
           <div className="divide-y">{plan.days.map(day => {
@@ -180,7 +193,7 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
             </div>;
           })}</div>
         </div>
-        <p className="text-xs text-muted-foreground">Preview dates do not change any post until confirmed. Confirmation only sets planned dates on generated drafts; it never approves or publishes.</p>
+        <p className="text-xs text-muted-foreground">One click writes every planned draft; you can cancel at any time. Preview dates do not change any post until confirmed. Confirmation only sets planned dates on generated drafts; it never approves or publishes.</p>
       </>}
     </CardContent>
   </Card>;
