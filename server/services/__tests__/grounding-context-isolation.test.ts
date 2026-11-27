@@ -16,7 +16,6 @@ vi.mock("../../db", () => ({
 vi.mock("../writing-perspective", () => ({
   resolveTenantWritingPerspective: vi.fn(async () => null),
 }));
-
 vi.mock("../ai-provider", () => ({ completeForFeature: vi.fn() }));
 vi.mock("../headless-crawler", () => ({
   fetchPageHeadless: vi.fn(),

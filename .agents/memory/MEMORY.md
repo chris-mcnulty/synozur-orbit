@@ -110,3 +110,4 @@
 - [Competitor suggestion relevance](competitor-suggestion-relevance.md) — CRM deals do not establish competition; recommendations need active-market relevance.
 - [Context-switch action isolation](context-action-isolation.md) — storage-derived keys do not subscribe parents; discard drafts and reject queued old-scope actions on switches.
 - [Publishing Bundle diagnostics](publishing-bundle-diagnostics.md) — a Bundle-stage attempt may be absent from build history; ask for the UI stage before treating older successful builds as current.
+- [Rotation generation runs](rotation-run-chaining.md) — one click chains chunks under one claim; captions MUST use the shared social post engine, never a separate prompt.

@@ -6,8 +6,7 @@ import { getRequestContext } from "../context";
 import { campaignAssets, campaignRotationSlots, campaignSocialAccounts, campaigns, contentAssets, generatedPosts, socialAccounts } from "@shared/schema";
 import { buildRotation, rotationInputSchema, type RotationPlan } from "@shared/catalog";
 import { catalogAssert, catalogError, catalogScope, requireCatalogWrite, type CatalogContext, type CatalogGuard } from "./marketing-catalog";
-import { generateRotationBatch, reconcileMissingRotationSlots, releaseRotationRun, ROTATION_BATCH_TIMEOUT } from "../services/catalog-rotation";
-import { enqueue } from "../services/job-queue";
+import { enqueueRotationChunk, reconcileMissingRotationSlots, releaseRotationRun, rotationRunProgress, rotationTiming } from "../services/catalog-rotation";
 import { guardManualAction } from "./helpers";
 
 async function loadCampaign(id: string, ctx: CatalogContext) {
@@ -23,7 +22,7 @@ async function snapshot(id: string, ctx: CatalogContext) {
   }
   await reconcileMissingRotationSlots(id);
   const slots = await db.select().from(campaignRotationSlots).where(eq(campaignRotationSlots.campaignId, id)).orderBy(campaignRotationSlots.date, campaignRotationSlots.socialAccountId);
-  return { plan: campaign.rotationPlan, slots, running: !!campaign.rotationRunToken };
+  return { plan: campaign.rotationPlan, slots, running: !!campaign.rotationRunToken, progress: rotationRunProgress(campaign.rotationRunToken) };
 }
 async function savePlan(id: string, ctx: CatalogContext, plan: RotationPlan) {
   await db.transaction(async tx => {
@@ -85,12 +84,15 @@ export function registerRotationRoutes(app: Express, guard: CatalogGuard) {
       if (!await guardManualAction(req, res, "aiPostGen")) return;
       await snapshot(req.params.id, ctx);
       const token = randomUUID();
-      const claimed = await db.update(campaigns).set({ rotationRunToken: token, rotationRunExpiresAt: new Date(Date.now() + ROTATION_BATCH_TIMEOUT) })
+      const claimed = await db.update(campaigns).set({ rotationRunToken: token, rotationRunExpiresAt: new Date(Date.now() + rotationTiming.leaseMs) })
         .where(and(eq(campaigns.id, req.params.id), catalogScope(campaigns, ctx), isNull(campaigns.rotationRunToken), isNotNull(campaigns.rotationPlan))).returning();
       catalogAssert(claimed.length, "A rotation batch is already running or no plan exists", 409);
-      void enqueue("analysis", "Generate catalog rotation drafts", (signal, progress) => generateRotationBatch(req.params.id, ctx.tenantDomain, ctx.marketId, token, signal, progress),
-        { timeoutMs: ROTATION_BATCH_TIMEOUT, maxRetries: 0, ctx: { tenantDomain: ctx.tenantDomain, targetId: req.params.id } })
-        .catch(async error => { console.error("[Rotation batch]", error.message); await releaseRotationRun(req.params.id, token); });
+      // One click fills the whole plan: chunks chain under this claim until every open slot is attempted.
+      void enqueueRotationChunk(req.params.id, ctx.tenantDomain, ctx.marketId, token, {
+        // Same opt-in Orbit tracked links (UTM-tagged redirects) as campaign post generation.
+        trackLinks: req.body?.trackLinks === true, userId: ctx.userId,
+        redirectBase: { protocol: req.protocol, host: req.get("host") || undefined },
+      });
       res.status(202).json(await snapshot(req.params.id, ctx));
     } catch (error) { catalogError(res, error); }
   });
