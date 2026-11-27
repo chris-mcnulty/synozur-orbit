@@ -8,3 +8,11 @@ Cascadia social copy should invite viewers to look closely at the artwork, rathe
 **Why:** The user supplied feedback that Cascadia's generated posts felt like catalog entries and explicitly approved fixing Instagram behavior and introducing a Cascadia-specific editorial profile. The feedback's anecdotes, elapsed-year claims, and growth targets are not independently verified facts.
 
 **How to apply:** Keep brand guidance isolated to the publishing identity, never activate it because a source mentions Cascadia. Do not invent artist experiences or substitute generated imagery for actual artworks. Keep Instagram URLs as source metadata, not caption copy; export and delivery paths must not reinsert them. Do not claim a bio destination has been verified when it has not.
+
+## Narrative perspective
+
+Cascadia communications should often use the artist's first-person voice; Synozur communications should usually use third person. These are brand-specific defaults, not absolute rules for every asset or message.
+
+**Why:** The user explicitly distinguished Cascadia as a personal brand from Synozur when discussing AI asset summaries, social posts and emails.
+
+**How to apply:** Keep personal “I/my” distinct from company “we/our” and third-person brand references. Preserve deliberate per-message exceptions and source attribution; first person must never invent the artist's experiences or turn somebody else's work into the speaker's.
