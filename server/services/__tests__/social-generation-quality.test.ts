@@ -6,7 +6,10 @@ vi.mock("../strategic-context", () => ({
   formatStrategicContextForPrompt: vi.fn().mockReturnValue("Brand style only."),
   formatPersonaContextForPrompt: vi.fn().mockReturnValue(""),
 }));
-vi.mock("../db", () => ({ db: {} }));
+vi.mock("../../db", () => ({ db: {} }));
+vi.mock("../writing-perspective", () => ({
+  resolveTenantWritingPerspective:vi.fn().mockResolvedValue("first_person_individual"),
+}));
 
 import { completeForFeature } from "../ai-provider";
 import { generateInterviewSocialPosts } from "../brief-interview-service";
@@ -34,6 +37,7 @@ describe("social generation quality integration", () => {
     expect(posts).toEqual([{ platform: "linkedin", content: good }]);
     expect(ai).toHaveBeenCalledTimes(2);
     expect(ai.mock.calls[0][2]?.systemPrompt).toContain("binary contrasts");
+    expect(ai.mock.calls[0][2]?.systemPrompt).toContain("first-person singular");
   });
 
   it("reports a concept failure instead of returning an empty list", async () => {

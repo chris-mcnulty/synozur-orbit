@@ -1,7 +1,7 @@
 - [Ask Orbit evidence contract](ask-orbit-evidence-contract.md) — exact excerpts are deliberate: source IDs alone cannot validate model-authored factual paraphrases.
-- [Catalog collection boundaries](catalog-collection-boundaries.md) — campaigns promote any explicitly selected product set, such as gas stations; subjects are not a fixed taxonomy.
+- [Catalog collection boundaries](catalog-collection-boundaries.md) — any selected product set; shared catalog/rotation wording stays neutral, never artwork/print for all tenants.
 - [CSV inventory and permission](csv-import-permission-boundary.md) — accepting never-subscribed inventory is not opt-in; saved ready splits do not override historical delivery risks.
-- [Feature visual consistency](feature-visual-consistency.md) — Ask Orbit and other in-app features should match Orbit's shared styling without changing workflows.
+- [Feature visual consistency](feature-visual-consistency.md) — match shared styling; niche features get quiet entry points, never standing cards or duplicate controls on shared pages.
 - [Unused social post cleanup](unused-social-post-cleanup.md) — include approved unscheduled leftovers; cleanup stays batch-visible and protects scheduled and attempted delivery.
 - [Outreach draft boundaries](outreach-draft-boundaries.md) — refusals and sender clarification questions are operator-only, never prospect email drafts.
 - [Personal workspace views](personal-workspace-view-boundaries.md) — browser-local preferences are distinct from audience segments; never restore editor or action state.

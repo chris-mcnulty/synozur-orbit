@@ -29,10 +29,12 @@ async function request(path: string, method = "GET", body?: unknown) {
   return response.status === 204 ? null : response.json().catch(() => null);
 }
 
-export function CampaignRotationPlanner({ campaignId, assets, accounts, initial, autoOpen }: {
+export function CampaignRotationPlanner({ campaignId, assets, accounts, initial, autoOpen, onCancelSetup }: {
   campaignId: string; assets: Asset[]; accounts: Account[];
   initial?: { startDate?: string; numberOfDays?: number; includeSaturday?: boolean; includeSunday?: boolean };
   autoOpen?: boolean;
+  /** Lets a campaign without a plan close the setup form instead of showing a standing card. */
+  onCancelSetup?: () => void;
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -110,17 +112,17 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
   return <Card className="overflow-hidden border-primary/25">
     <CardHeader className="bg-primary/[0.035]">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><CardTitle className="flex items-center gap-2 text-lg"><CalendarClock className="h-5 w-5 text-primary" /> Daily print rotation</CardTitle><CardDescription className="mt-1">One featured artwork each eligible day. Every selected account gets its own platform-ready draft.</CardDescription></div>
+        <div><CardTitle className="flex items-center gap-2 text-lg"><CalendarClock className="h-5 w-5 text-primary" /> Daily rotation</CardTitle><CardDescription className="mt-1">One featured item each eligible day. Every selected account gets its own platform-ready draft.</CardDescription></div>
         {plan && <Badge variant={plan.confirmed ? "secondary" : "outline"}>{plan.confirmed ? "Dates confirmed" : "Preview only"}</Badge>}
       </div>
     </CardHeader>
     <CardContent className="space-y-4 pt-5">
       {isError && <div className="flex items-center justify-between rounded-md border border-destructive/30 p-3 text-sm"><span className="text-destructive">Could not load the saved rotation.</span><Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button></div>}
       {!plan && !configure ? <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm text-muted-foreground">Promote a catalog of prints with a saved daily artwork order and a separate review draft for each active account.</p>
+        <p className="max-w-2xl text-sm text-muted-foreground">Promote a set of assets, such as products or event sessions, with a saved daily order and a separate review draft for each active account.</p>
         <Button variant="outline" onClick={() => setConfigure(true)}>Set up daily rotation</Button>
       </div> : !plan || configure ? <>
-        <p className="text-sm text-muted-foreground">Choose the catalog set and accounts for this bounded run. The saved order stays fixed until you deliberately reshuffle it.</p>
+        <p className="text-sm text-muted-foreground">Choose the items and accounts for this bounded run. The saved order stays fixed until you deliberately reshuffle it.</p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div><Label>First posting date</Label><Input type="date" min={today} value={startDate} onChange={e => setStartDate(e.target.value)} /></div>
           <div><Label>Eligible days · 1–365</Label><Input type="number" min={1} max={365} value={numberOfDays} onChange={e => setNumberOfDays(Number(e.target.value))} /></div>
@@ -132,10 +134,10 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
           <label className="flex items-center gap-2 text-sm"><Switch checked={includeSunday} onCheckedChange={setIncludeSunday} />Include Sunday</label>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Artwork · {assetIds.length} selected</legend><div className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">{eligibleAssets.map(asset => <label key={asset.id} className="flex cursor-pointer items-center gap-2 rounded p-1.5 hover:bg-muted"><input type="checkbox" checked={assetIds.includes(asset.id)} onChange={() => toggle(assetIds, setAssetIds, asset.id)} className="accent-primary" /><img src={asset.leadImageUrl} alt="" className="h-8 w-10 rounded object-cover" /><span className="text-sm">{asset.title}</span></label>)}{!eligibleAssets.length && <p className="p-2 text-xs text-muted-foreground">No eligible catalog items yet. Each print needs an active asset, a landing-page URL, and reviewed artwork.</p>}{assets.some(a => a.status !== "archived" && (!a.url || !a.leadImageUrl)) && <p className="px-2 text-[11px] text-amber-700">Items without both a purchase-page URL and artwork cannot be scheduled in this rotation.</p>}</div></fieldset>
+          <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Featured items · {assetIds.length} selected</legend><div className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">{eligibleAssets.map(asset => <label key={asset.id} className="flex cursor-pointer items-center gap-2 rounded p-1.5 hover:bg-muted"><input type="checkbox" checked={assetIds.includes(asset.id)} onChange={() => toggle(assetIds, setAssetIds, asset.id)} className="accent-primary" /><img src={asset.leadImageUrl} alt="" className="h-8 w-10 rounded object-cover" /><span className="text-sm">{asset.title}</span></label>)}{!eligibleAssets.length && <p className="p-2 text-xs text-muted-foreground">No eligible items yet. Each item needs an active asset, a landing-page URL, and an image.</p>}{assets.some(a => a.status !== "archived" && (!a.url || !a.leadImageUrl)) && <p className="px-2 text-[11px] text-amber-700">Items without both a landing-page URL and an image cannot be scheduled in this rotation.</p>}</div></fieldset>
           <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Publishing accounts · {accountIds.length} selected</legend><div className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">{eligibleAccounts.map(account => <label key={account.id} className="flex cursor-pointer items-center gap-2 rounded p-2 hover:bg-muted"><input type="checkbox" checked={accountIds.includes(account.id)} onChange={() => toggle(accountIds, setAccountIds, account.id)} className="accent-primary" /><Badge variant="outline">{account.platform}</Badge><span className="text-sm">{account.accountName}</span></label>)}{!eligibleAccounts.length && <p className="p-2 text-xs text-muted-foreground">No active campaign accounts are available for this rotation.</p>}</div></fieldset>
         </div>
-        <div className="flex flex-wrap justify-between gap-2 border-t pt-3"><p className="text-xs text-muted-foreground">Expected drafts: {numberOfDays * accountIds.length} · eligible day count is bounded by weekdays/weekends above.{startDate && startDate < today ? " Choose a future date so generated drafts can be confirmed." : ""}</p><div className="flex gap-2">{plan && <Button variant="ghost" onClick={() => setConfigure(false)}>Cancel</Button>}<Button onClick={savePlan} disabled={mutation.isPending || !assetIds.length || !accountIds.length || !startDate || startDate < today || !timeZone.trim() || numberOfDays < 1 || numberOfDays > 365}>{mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save rotation</Button></div></div>
+        <div className="flex flex-wrap justify-between gap-2 border-t pt-3"><p className="text-xs text-muted-foreground">Expected drafts: {numberOfDays * accountIds.length} · eligible day count is bounded by weekdays/weekends above.{startDate && startDate < today ? " Choose a future date so generated drafts can be confirmed." : ""}</p><div className="flex gap-2">{(plan || onCancelSetup) && <Button variant="ghost" onClick={() => plan ? setConfigure(false) : onCancelSetup?.()}>Cancel</Button>}<Button onClick={savePlan} disabled={mutation.isPending || !assetIds.length || !accountIds.length || !startDate || startDate < today || !timeZone.trim() || numberOfDays < 1 || numberOfDays > 365}>{mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save rotation</Button></div></div>
       </> : <>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">{plan.numberOfDays} publishing days · {plan.accountIds.length} accounts · {total} posts · {plan.postingTime} {plan.timeZone}</p>
@@ -165,7 +167,7 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
             return <div key={`${day.date}-${day.assetId}`} className="grid gap-2 p-3 sm:grid-cols-[100px_1fr]">
               <div><p className="font-mono text-xs">{day.date}</p><p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }).format(new Date(`${day.date}T12:00:00Z`))} · {plan.postingTime} {plan.timeZone}</p></div>
               <div className="space-y-2">
-                <div className="flex items-center gap-3">{asset?.leadImageUrl ? <img src={asset.leadImageUrl} alt={`Artwork: ${asset.title}`} className="h-12 w-16 rounded object-cover" /> : <div className="flex h-12 w-16 items-center justify-center rounded bg-muted"><ImageIcon className="h-4 w-4 text-muted-foreground" /></div>}<div><p className="text-sm font-medium">{asset?.title || "Catalog artwork"}</p>{asset?.url ? <a className="text-xs text-primary hover:underline" href={asset.url} target="_blank" rel="noreferrer">Open purchase page</a> : <p className="text-xs text-muted-foreground">Landing page unavailable</p>}</div></div>
+                <div className="flex items-center gap-3">{asset?.leadImageUrl ? <img src={asset.leadImageUrl} alt={asset.title ? `Image: ${asset.title}` : "Featured item image"} className="h-12 w-16 rounded object-cover" /> : <div className="flex h-12 w-16 items-center justify-center rounded bg-muted"><ImageIcon className="h-4 w-4 text-muted-foreground" /></div>}<div><p className="text-sm font-medium">{asset?.title || "Featured item"}</p>{asset?.url ? <a className="text-xs text-primary hover:underline" href={asset.url} target="_blank" rel="noreferrer">Open landing page</a> : <p className="text-xs text-muted-foreground">Landing page unavailable</p>}</div></div>
                 <div className="flex flex-wrap gap-1.5">{plan.accountIds.map(accountId => {
                   const account = accountById.get(accountId); const slot = daySlots.find(s => s.socialAccountId === accountId);
                   const postHref = slot?.postId ? itemDeepLinkHref({ itemType: "social", itemId: slot.postId, campaignId }) : undefined;

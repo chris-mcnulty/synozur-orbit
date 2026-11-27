@@ -66,6 +66,7 @@ import { registerExecutiveSummaryRoutes } from "./routes/executive-summary";
 import { registerMarketingWorkflowRoutes } from "./routes/marketing-workflows";
 import { registerAskOrbitRoutes } from "./routes/ask-orbit";
 import { registerWinLossRoutes } from "./routes/win-loss";
+import { registerWritingPerspectiveRoutes } from "./routes/writing-perspective";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -75,6 +76,7 @@ export async function registerRoutes(
   registerEntraRoutes(app);
   registerGoogleRoutes(app);
   registerSaturnMarketingRoutes(app);
+  registerWritingPerspectiveRoutes(app);
   // Register marketing-links BEFORE the Vite/static catch-all so /r/:slug
   // resolves to the redirect handler instead of the SPA HTML.
   registerMarketingLinksRoutes(app);

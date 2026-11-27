@@ -1,6 +1,9 @@
 import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide, isCascadiaAccount, CASCADIA_CONTENT_ANGLES, socialCaptionForDelivery } from "../services/social-editorial-policy";
 import { unusedSocialPostsWhere } from "../services/unused-social-posts";
 import { deleteSocialPost, POST_DELETE_PUBLISH_CONFLICT } from "../services/delete-social-post";
+import { writingPerspectiveSelectionSchema, writingPerspectiveInstruction, type WritingPerspectiveSelection } from "@shared/writing-perspective";
+import { resolveTenantWritingPerspective } from "../services/writing-perspective";
+import { fetchVoiceProfile } from "../services/voice-service";
 /**
  * Saturn Marketing Integration Routes
  *
@@ -1579,6 +1582,8 @@ export function registerSaturnMarketingRoutes(app: Express) {
 
   app.post("/api/content-assets/generate-summaries", async (req, res) => {
     if (!await guardFeature(req, res, "contentLibrary")) return;
+    const perspective = writingPerspectiveSelectionSchema.optional().safeParse(req.body?.writingPerspective);
+    if (!perspective.success) return res.status(400).json({error:"Choose a valid writing perspective"});
     if (!await guardManualAction(req, res, "aiResearch")) return;
     const ctx = await getRequestContext(req);
 
@@ -1618,7 +1623,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
     (async () => {
       let processed = 0;
       let failed = 0;
-      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId);
+      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data});
       for (const asset of assetsToProcess) {
         try {
           const summary = await generateContentSummary(
@@ -1651,6 +1656,8 @@ export function registerSaturnMarketingRoutes(app: Express) {
 
   app.post("/api/content-assets/:id/generate-summary", async (req, res) => {
     if (!await guardFeature(req, res, "contentLibrary")) return;
+    const perspective = writingPerspectiveSelectionSchema.optional().safeParse(req.body?.writingPerspective);
+    if (!perspective.success) return res.status(400).json({error:"Choose a valid writing perspective"});
     const ctx = await getRequestContext(req);
 
     const [asset] = await db.select().from(contentAssets)
@@ -1662,7 +1669,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
     if (!asset) return res.status(404).json({ error: "Content asset not found" });
 
     try {
-      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId);
+      const groundingContext = await loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data});
       const summary = await generateContentSummary(
         asset.title,
         asset.description || "",
@@ -2401,6 +2408,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
       tenantDomain: account.tenantDomain,
       person: account.authorMode === "organization" ? "third" : "first",
       authorPerspective: account.authorMode === "organization" ? "brand" : "individual",
+      useBrandWritingPerspective: true,
       toneAttributes: null,
       styleGuidance: null,
       forbiddenPhrases: null,
@@ -2425,6 +2433,11 @@ export function registerSaturnMarketingRoutes(app: Express) {
     const profile = await loadVoiceProfile(account.id);
 
     const body = req.body ?? {};
+    if (body.useBrandWritingPerspective !== undefined && typeof body.useBrandWritingPerspective !== "boolean") {
+      return res.status(400).json({error:"Use brand writing perspective must be true or false"});
+    }
+    const useBrandWritingPerspective = body.useBrandWritingPerspective
+      ?? profile?.useBrandWritingPerspective ?? false;
     const person = (VOICE_PERSON_OPTIONS as readonly string[]).includes(body.person)
       ? body.person : (profile?.person ?? (account.authorMode === "organization" ? "third" : "first"));
     const authorPerspective = (VOICE_AUTHOR_PERSPECTIVES as readonly string[]).includes(body.authorPerspective)
@@ -2502,6 +2515,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
       tenantDomain: ctx.tenantDomain,
       person,
       authorPerspective,
+      useBrandWritingPerspective,
       toneAttributes,
       styleGuidance: typeof body.styleGuidance === "string"
         ? body.styleGuidance.slice(0, 4000)
@@ -4187,6 +4201,9 @@ export function registerSaturnMarketingRoutes(app: Express) {
 
         if (aiPolish) {
           try {
+            const accountPerspective = await resolveTenantWritingPerspective(
+              ctx.tenantDomain, undefined, await fetchVoiceProfile(account.id),
+            );
             const platformGuide = getPlatformGuide(account.platform);
             const polishPrompt = `You are an expert social media copywriter. Adapt the following post text for ${account.platform} (account: "${account.accountName}").
 
@@ -4202,6 +4219,7 @@ ${accountEditorialGuide(account.accountName)}
 
 ${groundingContext ? `## Brand Guidelines\n${groundingContext}\n\n` : ""}## Platform Guidelines
 ${platformGuide}
+${writingPerspectiveInstruction(accountPerspective)}
 
 ## Original Post Text
 ${baseText}
@@ -4411,6 +4429,8 @@ Return ONLY a valid JSON object (no markdown fences) with:
 
   app.post("/api/campaigns/:id/generate-posts", async (req, res) => {
     if (!await guardFeature(req, res, "socialPosts")) return;
+    const perspective = writingPerspectiveSelectionSchema.optional().safeParse(req.body?.writingPerspective);
+    if (!perspective.success) return res.status(400).json({error:"Choose a valid writing perspective"});
     const rotationCtx = await getRequestContext(req);
     const [rotationCampaign] = await db.select({ plan: campaigns.rotationPlan }).from(campaigns).where(and(eq(campaigns.id, req.params.id), eq(campaigns.tenantDomain, rotationCtx.tenantDomain), eq(campaigns.marketId, rotationCtx.marketId)));
     if (rotationCampaign?.plan) return res.status(409).json({ error: "Use the saved daily rotation to generate missing slots without changing the plan." });
@@ -4579,7 +4599,7 @@ Return ONLY a valid JSON object (no markdown fences) with:
           personaIds,
           useThematicMode ? thematicBrief : "",
           useThematicMode ? thematicUrl : "",
-          { wrapLinks, ownerUserId, redirectProtocol: reqProtocol, redirectHost: reqHost, includeAssetLeadImages, variantsPerPlatform, sourceBriefId: sourceBriefId ?? undefined, sourceBriefContentAsset: sourceBriefContentAsset ?? undefined, accountIds: accountIds.length > 0 ? accountIds : undefined, onePostPerAsset },
+          { wrapLinks, ownerUserId, redirectProtocol: reqProtocol, redirectHost: reqHost, includeAssetLeadImages, variantsPerPlatform, sourceBriefId: sourceBriefId ?? undefined, sourceBriefContentAsset: sourceBriefContentAsset ?? undefined, accountIds: accountIds.length > 0 ? accountIds : undefined, onePostPerAsset, writingPerspective:perspective.data },
           reportProgress,
           signal,
         ),
@@ -4838,6 +4858,8 @@ Return ONLY a valid JSON object (no markdown fences) with:
 
   app.post("/api/email/generate", async (req, res) => {
     if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const perspective = writingPerspectiveSelectionSchema.optional().safeParse(req.body?.writingPerspective);
+    if (!perspective.success) return res.status(400).json({error:"Choose a valid writing perspective"});
     if (!await guardManualAction(req, res, "aiEmailGen")) return;
     const ctx = await getRequestContext(req);
     const { campaignId, assetIds, instructions, platform, tone, callToAction, recipientContext, personaIds, wrapLinks } = req.body;
@@ -4928,7 +4950,7 @@ VISUAL DESIGN RULES:
       : [];
 
     const [groundingContext, strategicCtx] = await Promise.all([
-      loadGroundingContext(ctx.tenantDomain, ctx.marketId),
+      loadGroundingContext(ctx.tenantDomain, ctx.marketId, {writingPerspective:perspective.data}),
       loadStrategicContext(ctx.tenantDomain, ctx.marketId),
     ]);
     const strategicContext = formatStrategicContextForPrompt(strategicCtx);
@@ -6343,7 +6365,7 @@ async function generatePostsAsync(
   personaIds: string[] = [],
   thematicBrief: string = "",
   thematicUrl: string = "",
-  wrapOpts: { wrapLinks?: boolean; ownerUserId?: string; redirectProtocol?: string; redirectHost?: string; includeAssetLeadImages?: boolean; variantsPerPlatform?: number | null; sourceBriefId?: string; sourceBriefContentAsset?: typeof contentAssets.$inferSelect; accountIds?: string[]; onePostPerAsset?: boolean } = {},
+  wrapOpts: { wrapLinks?: boolean; ownerUserId?: string; redirectProtocol?: string; redirectHost?: string; includeAssetLeadImages?: boolean; variantsPerPlatform?: number | null; sourceBriefId?: string; sourceBriefContentAsset?: typeof contentAssets.$inferSelect; accountIds?: string[]; onePostPerAsset?: boolean; writingPerspective?:WritingPerspectiveSelection } = {},
   reportProgress?: (patch: { phase?: string; percent?: number; currentItem?: number; totalItems?: number; currentItemName?: string }) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -6663,6 +6685,7 @@ async function generatePostsAsync(
 
     // (Coverage is computed post-truncation from persisted rows below.)
 
+    let accountPerspectiveInstruction = "";
     // Helper: build the AI prompt for a given pool + batch of angles.
     const buildGenerationPrompt = (
       pool: ContextPool,
@@ -6707,6 +6730,7 @@ ${campaignMissionContext ? `${campaignMissionContext}\n\n` : ""}${briefsContext 
 ${getPlatformGuide(account.platform)}
 
 ${accountEditorialGuide(account.accountName)}
+${accountPerspectiveInstruction}
 Only use an assigned angle when supported by the source. If it requires missing statistics, stories, or facts, use a concrete source-supported observation instead.
 
 Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSize} object${batchSize > 1 ? "s" : ""}, each with:
@@ -6775,6 +6799,9 @@ Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSi
     for (const acct of platformTargets) {
       ensureNotAborted();
       account = acct;
+      accountPerspectiveInstruction = writingPerspectiveInstruction(await resolveTenantWritingPerspective(
+        tenantDomain, wrapOpts.writingPerspective, await fetchVoiceProfile(account.id),
+      ));
       const contentAngles = isCascadiaAccount(account.accountName) ? CASCADIA_CONTENT_ANGLES : CONTENT_ANGLES;
       platformIdx++;
       const platformPct = 15 + Math.round((platformIdx - 1) / platformTargets.length * 75);

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import {
   Mail,
   Lock,
@@ -521,6 +522,9 @@ export default function EmailNewslettersPage() {
     : ""
   );
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const emailWritingPerspective = useGenerationWritingPerspective(
+    selectedAssetIds.slice().sort().join(",") || "no-assets",
+  );
   const [generatingEmail, setGeneratingEmail] = useState(false);
   const [previewEmail, setPreviewEmail] = useState<PreviewEmail | null>(null);
   const [coachingTipsOpen, setCoachingTipsOpen] = useState(false);
@@ -1205,6 +1209,7 @@ export default function EmailNewslettersPage() {
       personaIds: selectedPersonaIds.length > 0 ? [...selectedPersonaIds] : undefined,
       wrapLinks: wrapEmailLinks,
       fontFamily: emailFontFamily !== "Arial" ? emailFontFamily : undefined,
+      writingPerspective: emailWritingPerspective.value,
     };
     setGeneratingEmail(true);
     try {
@@ -1735,7 +1740,14 @@ export default function EmailNewslettersPage() {
                 </p>
               </div>
             </label>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="w-full max-w-sm">
+                <WritingPerspectiveSelect
+                  id="email-writing-perspective"
+                  value={emailWritingPerspective.value}
+                  onChange={emailWritingPerspective.setValue}
+                />
+              </div>
               <Button
                 onClick={handleGenerateEmail}
                 disabled={generatingEmail || selectedAssetIds.length === 0}

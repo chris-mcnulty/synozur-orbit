@@ -9,6 +9,8 @@
 import { type ContentAsset } from "@shared/schema";
 import { loadStrategicContext, formatStrategicContextForPrompt } from "./strategic-context";
 import { completeForFeature } from "./ai-provider";
+import { resolveTenantWritingPerspective } from "./writing-perspective";
+import { writingPerspectiveInstruction } from "@shared/writing-perspective";
 import { ensureSocialCopyQuality } from "./social-copy-quality";
 import { SOCIAL_POST_NO_SLOP_RULES } from "./social-post-writing-quality";
 import {
@@ -91,7 +93,7 @@ export async function repurposeAsset(params: RepurposeParams): Promise<Repurpose
 
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: asset.tenantDomain,
-    systemPrompt: `${SYSTEM_PROMPT}\n\nEditorial rules:\n- ${SOCIAL_POST_NO_SLOP_RULES}`,
+    systemPrompt: `${SYSTEM_PROMPT}\n\nEditorial rules:\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(asset.tenantDomain))}`,
     maxTokens: 6000,
   });
 
@@ -174,7 +176,7 @@ Respond with exactly these three sections and nothing else:
 
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: asset.tenantDomain,
-    systemPrompt: LONGFORM_SYSTEM_PROMPT,
+    systemPrompt: `${LONGFORM_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(asset.tenantDomain))}`,
     maxTokens: 8192,
   });
 
@@ -293,7 +295,7 @@ export async function repurposeMultiFormat(
       const prompt = buildFormatPrompt(def, count, strategicBlock, asset.title, sourceBody);
       const result = await completeForFeature("marketing_tasks", prompt, {
         tenantDomain: asset.tenantDomain,
-        systemPrompt: MULTIFORMAT_SYSTEM_PROMPT,
+        systemPrompt: `${MULTIFORMAT_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(asset.tenantDomain))}`,
         maxTokens: 8192,
       });
       let items: GeneratedRepurposeItem[];

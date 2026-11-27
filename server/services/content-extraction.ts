@@ -182,7 +182,10 @@ function extractLeadImage($: cheerio.CheerioAPI, baseUrl: string): string | null
   return null;
 }
 
-async function loadGroundingContext(tenantDomain: string, marketId?: string): Promise<string> {
+async function loadGroundingContext(
+  tenantDomain: string, marketId?: string,
+  options: { writingPerspective?: import("@shared/writing-perspective").WritingPerspectiveSelection } = {},
+): Promise<string> {
   const tiers: string[] = [];
 
   // Never automatically mix application-wide global documents into tenant
@@ -214,6 +217,11 @@ async function loadGroundingContext(tenantDomain: string, marketId?: string): Pr
     }
   }
 
+  const { resolveTenantWritingPerspective } = await import("./writing-perspective");
+  const { writingPerspectiveInstruction } = await import("@shared/writing-perspective");
+  const perspective = await resolveTenantWritingPerspective(tenantDomain, options.writingPerspective);
+  const instruction = writingPerspectiveInstruction(perspective);
+  if (instruction) tiers.push(instruction);
   return tiers.join("\n\n");
 }
 

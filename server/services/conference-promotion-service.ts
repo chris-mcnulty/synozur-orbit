@@ -1504,7 +1504,11 @@ export async function generateCopyVariants(opts: {
 }): Promise<string[]> {
   const { platform, conf, session, variantCount } = opts;
 
-  let systemPrompt: string | undefined;
+  const { resolveTenantWritingPerspective } = await import("./writing-perspective");
+  const { writingPerspectiveInstruction } = await import("@shared/writing-perspective");
+  let systemPrompt: string | undefined = writingPerspectiveInstruction(
+    await resolveTenantWritingPerspective(opts.tenantDomain),
+  ) || undefined;
   if (opts.socialAccountId) {
     try {
       const [account] = await db
@@ -1513,7 +1517,8 @@ export async function generateCopyVariants(opts: {
         .where(and(eq(socialAccounts.id, opts.socialAccountId), eq(socialAccounts.tenantDomain, opts.tenantDomain)));
       if (account) {
         const profile = await fetchVoiceProfile(opts.socialAccountId);
-        systemPrompt = buildSystemPrompt({ account, profile, persona: null, frameworks: [], platform });
+        const writingPerspective = await resolveTenantWritingPerspective(opts.tenantDomain, undefined, profile);
+        systemPrompt = buildSystemPrompt({ account, profile, persona: null, frameworks: [], platform, writingPerspective });
       }
     } catch {
       // fall back to no voice profile

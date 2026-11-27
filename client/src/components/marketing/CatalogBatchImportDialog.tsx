@@ -115,8 +115,8 @@ export function CatalogBatchImportDialog({ open, onOpenChange }: { open: boolean
         return { id: row.id, title: draft.title?.trim() || "", description: draft.description || "", leadImageUrl: draft.leadImageUrl || "", content: draft.content || "", topics: draft.topics.split(",").map(x => x.trim()).filter(Boolean), imageConfirmed: draft.imageConfirmed };
       });
       if (rows.some(r => !r.title)) throw new Error("Every selected row needs a title.");
-      if (rows.some(r => !r.leadImageUrl.trim())) throw new Error("Add the correct print artwork image for every row before importing.");
-      if (rows.some(r => !r.imageConfirmed)) throw new Error("Confirm the artwork for each row before importing.");
+      if (rows.some(r => !r.leadImageUrl.trim())) throw new Error("Add the correct image for every row before importing.");
+      if (rows.some(r => !r.imageConfirmed)) throw new Error("Confirm the image for each row before importing.");
       const known = new Set(knownTopics.map(topic => topic.toLocaleLowerCase()));
       const topics = Array.from(new Set([
         ...sharedTopics.split(",").map(value => value.trim()),
@@ -142,7 +142,7 @@ export function CatalogBatchImportDialog({ open, onOpenChange }: { open: boolean
       qc.invalidateQueries({ queryKey: ["/api/content-assets"] });
       qc.invalidateQueries({ queryKey: ["/api/content-topic-tags"] });
       qc.setQueryData(["/api/catalog-imports", contextSnapshot, jobId], result);
-      toast({ title: "Catalog assets imported", description: "Your reviewed pages are now in Digital/Web Assets." });
+      toast({ title: "Pages imported", description: "Your reviewed pages are now in Digital/Web Assets." });
       // Keep failed/pending pages visible and retryable after importing the ready rows.
       if (result.rows.some(row => !["imported", "duplicate"].includes(row.status))) return;
       setJobId(""); setDrafts({}); setSharedTopics(""); onOpenChange(false);
@@ -160,11 +160,11 @@ export function CatalogBatchImportDialog({ open, onOpenChange }: { open: boolean
   return <Dialog open={open} onOpenChange={close}>
     <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2"><Upload className="h-5 w-5 text-primary" /> Import catalog pages</DialogTitle>
-        <DialogDescription>Extract public landing pages, review every artwork choice, then save each print as a Digital/Web Asset.</DialogDescription>
+        <DialogTitle className="flex items-center gap-2"><Upload className="h-5 w-5 text-primary" /> Import landing pages</DialogTitle>
+        <DialogDescription>Extract public landing pages, review each image choice, then save each page as a Digital/Web Asset.</DialogDescription>
       </DialogHeader>
       {!jobId ? <div className="space-y-4">
-        <div><Label>Landing-page URLs · up to 100</Label><Textarea rows={7} value={rawUrls} onChange={e => setRawUrls(e.target.value)} placeholder={"https://catalog.example/print-one\nhttps://catalog.example/print-two"} />
+        <div><Label>Landing-page URLs · up to 100</Label><Textarea rows={7} value={rawUrls} onChange={e => setRawUrls(e.target.value)} placeholder={"https://example.com/item-one\nhttps://example.com/item-two"} />
           <div className="mt-1 flex justify-between text-xs text-muted-foreground"><span>One URL per line. Repeated URLs are de-duplicated.</span><span>{urls.length} / 100</span></div></div>
         <Button onClick={() => importMutation.mutate()} disabled={!urls.length || urls.length > 100 || importMutation.isPending}>
           {importMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Upload className="h-4 w-4 mr-2" />}Extract pages
@@ -174,7 +174,7 @@ export function CatalogBatchImportDialog({ open, onOpenChange }: { open: boolean
           <p className="text-sm font-medium">Review queue <span className="text-muted-foreground font-normal">· {finishedRows}/{job?.rows.length ?? 0} resolved</span></p>
           {failedRows.length > 0 && <Button size="sm" variant="outline" onClick={() => retryMutation.mutate(failedRows.map(row => row.id))} disabled={retryMutation.isPending}><RotateCcw className="h-4 w-4 mr-2" />Retry {failedRows.length} failed</Button>}
         </div>
-        <div><Label>Shared topics</Label><Input value={sharedTopics} onChange={e => setSharedTopics(e.target.value)} placeholder="Product, Summer collection" /><p className="mt-1 text-xs text-muted-foreground">Comma-separated topics added to every imported print.</p></div>
+        <div><Label>Shared topics</Label><Input value={sharedTopics} onChange={e => setSharedTopics(e.target.value)} placeholder="Product, Summer collection" /><p className="mt-1 text-xs text-muted-foreground">Comma-separated topics added to every imported page.</p></div>
         <div className="space-y-3">
           {(job?.rows ?? []).map(row => {
             const draft = drafts[row.id] ?? row as RowDraft;
@@ -184,16 +184,16 @@ export function CatalogBatchImportDialog({ open, onOpenChange }: { open: boolean
                 <Badge variant={row.status === "ready" ? "secondary" : row.status === "failed" ? "destructive" : "outline"}>{row.status}</Badge>
               </div>
               {row.status === "failed" && <div className="flex items-center justify-between text-sm text-destructive"><span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{row.error || "Extraction failed"}</span><Button size="sm" variant="ghost" onClick={() => retryMutation.mutate([row.id])}><RotateCcw className="h-4 w-4 mr-1" />Retry</Button></div>}
-              {row.status === "duplicate" && <p className="text-xs text-muted-foreground">Already exists in this catalog. It will not be overwritten.</p>}
+              {row.status === "duplicate" && <p className="text-xs text-muted-foreground">Already exists in Digital/Web Assets. It will not be overwritten.</p>}
               {row.status === "pending" || row.status === "extracting" ? <div className="h-16 animate-pulse rounded bg-muted" /> : null}
               {row.status === "ready" && <>
-                {draft.leadImageUrl ? <img src={draft.leadImageUrl} alt="Artwork preview" className="max-h-64 w-full rounded-md object-contain bg-muted/30" /> : <div className="flex h-28 items-center justify-center gap-2 rounded-md border border-dashed text-xs text-muted-foreground"><ImageIcon className="h-4 w-4" />No artwork found — add the print image URL below</div>}
+                {draft.leadImageUrl ? <img src={draft.leadImageUrl} alt="Image preview" className="max-h-64 w-full rounded-md object-contain bg-muted/30" /> : <div className="flex h-28 items-center justify-center gap-2 rounded-md border border-dashed text-xs text-muted-foreground"><ImageIcon className="h-4 w-4" />No image found — add the image URL below</div>}
                 {row.imageWarning && <p className="text-xs text-amber-700 flex gap-2"><AlertTriangle className="h-4 w-4 shrink-0" />{row.imageWarning}</p>}
-                <div className="grid gap-3 sm:grid-cols-2"><div><Label>Print title</Label><Input value={draft.title || ""} onChange={e => update(row.id, { title: e.target.value })} /></div>
-                  <div><Label>Artwork image URL</Label><Input value={draft.leadImageUrl || ""} onChange={e => update(row.id, { leadImageUrl: e.target.value, imageConfirmed: false })} placeholder="Use the print artwork, not the site logo" /></div></div>
-                <Label className="flex items-center gap-2 text-xs font-normal"><input type="checkbox" disabled={!draft.leadImageUrl?.trim()} checked={draft.imageConfirmed} onChange={e => update(row.id, { imageConfirmed: e.target.checked })} />I reviewed this artwork for this print. Do not import with an unverified image.</Label>
+                <div className="grid gap-3 sm:grid-cols-2"><div><Label>Title</Label><Input value={draft.title || ""} onChange={e => update(row.id, { title: e.target.value })} /></div>
+                  <div><Label>Image URL</Label><Input value={draft.leadImageUrl || ""} onChange={e => update(row.id, { leadImageUrl: e.target.value, imageConfirmed: false })} placeholder="Use the item image, not the site logo" /></div></div>
+                <Label className="flex items-center gap-2 text-xs font-normal"><input type="checkbox" disabled={!draft.leadImageUrl?.trim()} checked={draft.imageConfirmed} onChange={e => update(row.id, { imageConfirmed: e.target.checked })} />I reviewed this image for this page. Do not import with an unverified image.</Label>
                 <Textarea rows={2} value={draft.description || ""} onChange={e => update(row.id, { description: e.target.value })} placeholder="Description" />
-                <Input value={draft.topics} onChange={e => update(row.id, { topics: e.target.value })} placeholder="Per-print topics, comma separated" />
+                <Input value={draft.topics} onChange={e => update(row.id, { topics: e.target.value })} placeholder="Per-page topics, comma separated" />
                 {draft.content && <details><summary className="cursor-pointer text-xs text-muted-foreground">Extracted page text · editable</summary><Textarea className="mt-2 text-xs" rows={5} value={draft.content} onChange={e => update(row.id, { content: e.target.value })} /></details>}
               </>}
             </section>;

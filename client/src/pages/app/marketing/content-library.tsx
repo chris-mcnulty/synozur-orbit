@@ -43,6 +43,7 @@ import WebsiteMcpImportDialog from "@/components/marketing/WebsiteMcpImportDialo
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import { CatalogBatchImportDialog } from "@/components/marketing/CatalogBatchImportDialog";
 import { RegenerateSelectedSummaries } from "@/components/marketing/RegenerateSelectedSummaries";
+import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import { selectionForContext, toggleSelectedId } from "@/components/marketing/catalog-selection";
 
 interface ContentAsset {
@@ -137,6 +138,7 @@ export default function ContentLibraryPage() {
   const [manageCategoriesOpen, setManageCategoriesOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [detailAsset, setDetailAsset] = useState<ContentAsset | null>(null);
+  const summaryWritingPerspective = useGenerationWritingPerspective(detailAsset?.id ?? "no-asset");
   const [repurposeTarget, setRepurposeTarget] = useState<{ id: string; title?: string } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState({
@@ -225,6 +227,9 @@ export default function ContentLibraryPage() {
     setAssetPage(1);
   }, [debouncedAssetSearch, statusTab, ASSETS_PAGE_SIZE, categoryFilter, sourceFilter, assetTypeFilter, solutionAreaFilter, sortBy, topicFilter, tagMatch]);
   useEffect(() => {
+    setGeneratingSummary(false);
+  }, [detailAsset?.id]);
+  useEffect(() => {
     const previousContext = selectionContextRef.current;
     setSelectedAssetIds(ids => selectionForContext(ids, previousContext, contextSnapshot));
     selectionContextRef.current = contextSnapshot;
@@ -233,6 +238,7 @@ export default function ContentLibraryPage() {
       setAddOpen(false);
       setEditOpen(false);
       setDetailAsset(null);
+      setGeneratingSummary(false);
       activeEditAssetIdRef.current = null;
       setCatalogImportOpen(false);
       resetForm();
@@ -862,25 +868,36 @@ export default function ContentLibraryPage() {
 
   const handleGenerateSummary = async () => {
     if (!detailAsset) return;
+    const actionContext = contextSnapshot;
+    const assetId = detailAsset.id;
+    const writingPerspective = summaryWritingPerspective.value;
+    const isCurrentAction = () =>
+      getTabContextSnapshot() === actionContext && activeEditAssetIdRef.current === assetId;
+    if (!isCurrentAction()) return;
     setGeneratingSummary(true);
     try {
-      const r = await fetch(`/api/content-assets/${detailAsset.id}/generate-summary`, {
+      const r = await fetch(`/api/content-assets/${assetId}/generate-summary`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
+        body: JSON.stringify({ writingPerspective }),
       });
       if (!r.ok) {
-        const data = await r.json();
+        const data = await r.json().catch(() => ({}));
+        if (!isCurrentAction()) return;
         throw new Error(data.error || "Failed to generate summary");
       }
       const data = await r.json();
+      if (!isCurrentAction()) return;
       setEditForm(f => ({ ...f, aiSummary: data.aiSummary }));
       queryClient.invalidateQueries({ queryKey: ["/api/content-assets"] });
       toast({ title: "AI summary generated" });
     } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+      if (isCurrentAction()) {
+        toast({ title: "Error", description: err.message, variant: "destructive" });
+      }
     } finally {
-      setGeneratingSummary(false);
+      if (isCurrentAction()) setGeneratingSummary(false);
     }
   };
 
@@ -1811,7 +1828,7 @@ export default function ContentLibraryPage() {
                 </DialogContent>
               </Dialog>
               <Button variant="outline" onClick={() => setCatalogImportOpen(true)} data-testid="button-catalog-batch-import">
-                <Upload className="w-4 h-4 mr-1.5" /> Import catalog
+                <Upload className="w-4 h-4 mr-1.5" /> Import pages
               </Button>
             </div>
           </div>
@@ -2433,6 +2450,13 @@ export default function ContentLibraryPage() {
                           <><Sparkles className="w-3.5 h-3.5 mr-1" /> {editForm.aiSummary ? "Regenerate" : "Generate"} Summary</>
                         )}
                       </Button>
+                    </div>
+                    <div className="max-w-sm mb-2">
+                      <WritingPerspectiveSelect
+                        id="summary-writing-perspective"
+                        value={summaryWritingPerspective.value}
+                        onChange={summaryWritingPerspective.setValue}
+                      />
                     </div>
                     <Textarea value={editForm.aiSummary} onChange={e => setEditForm(f => ({ ...f, aiSummary: e.target.value }))} rows={6} placeholder={generatingSummary ? "Generating AI summary..." : "Click 'Generate Summary' to create an AI-powered summary for this asset"} data-testid="input-edit-content-ai-summary" />
                   </div>

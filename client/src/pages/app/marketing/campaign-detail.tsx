@@ -374,6 +374,8 @@ export default function CampaignDetailPage() {
   const [, navigate] = useLocation();
   const searchStr = useSearch();
   const [activeTab, setActiveTab] = useState<CampaignTab>(() => tabFromHash(window.location.hash));
+  const [rotationSetupOpen, setRotationSetupOpen] = useState(false);
+  useEffect(() => { setRotationSetupOpen(false); }, [id]);
   const [fsOpen, setFsOpen] = useState(false);
   // Post editing now happens in the shared SocialPostEditor dialog.
   const [sharedEditorPostId, setSharedEditorPostId] = useState<string | null>(null);
@@ -2602,7 +2604,9 @@ export default function CampaignDetailPage() {
           </div>
         </div>
 
-        {campaign && <CampaignRotationPlanner
+        {/* Rotation campaigns are driven by their saved plan, so it leads the page.
+            Other campaigns only see a quiet entry point on the Social Posts tab. */}
+        {campaign && rotationMode && <CampaignRotationPlanner
           campaignId={id}
           assets={campaign.assets.map(ref => allAssets.find(asset => asset.id === ref.assetId)).filter((asset): asset is ContentAsset => !!asset).map(asset => ({ id: asset.id, title: asset.title, leadImageUrl: asset.leadImageUrl, url: asset.url, status: asset.status }))}
           accounts={campaign.socialAccounts.map(ref => allSocialAccounts.find(account => account.id === ref.socialAccountId)).filter((account): account is SocialAccount => !!account).map(account => ({ id: account.id, platform: account.platform, accountName: account.accountName, status: account.status }))}
@@ -3480,6 +3484,14 @@ export default function CampaignDetailPage() {
 
           {/* Social Posts */}
           <TabsContent value="posts" className="space-y-4">
+            {campaign && !rotationMode && rotationSetupOpen && <CampaignRotationPlanner
+          campaignId={id}
+          assets={campaign.assets.map(ref => allAssets.find(asset => asset.id === ref.assetId)).filter((asset): asset is ContentAsset => !!asset).map(asset => ({ id: asset.id, title: asset.title, leadImageUrl: asset.leadImageUrl, url: asset.url, status: asset.status }))}
+          accounts={campaign.socialAccounts.map(ref => allSocialAccounts.find(account => account.id === ref.socialAccountId)).filter((account): account is SocialAccount => !!account).map(account => ({ id: account.id, platform: account.platform, accountName: account.accountName, status: account.status }))}
+          initial={{ startDate: campaign.startDate, numberOfDays: campaign.numberOfDays, includeSaturday: campaign.includeSaturday, includeSunday: campaign.includeSunday }}
+          autoOpen
+          onCancelSetup={() => setRotationSetupOpen(false)}
+        />}
             <div className="flex items-center gap-3">
               {!rotationMode && <Button
                 onClick={() => { setGenerateDialogAccountIds(loadSavedAccountIds(id)); setGenerateMode(campaign && campaign.assets.length > 0 ? "asset" : "thematic"); setGenerateDialogOpen(true); }}
@@ -3488,6 +3500,15 @@ export default function CampaignDetailPage() {
                 data-testid="button-generate-posts"
               >
                 {isGenerating ? <><Loader2 className="w-4 h-4 animate-spin" />{postsGenLabel}</> : <><Sparkles className="w-4 h-4" />Generate Posts</>}
+              </Button>}
+              {!rotationMode && !rotationSetupOpen && posts.length === 0 && <Button
+                variant="ghost"
+                onClick={() => setRotationSetupOpen(true)}
+                className="gap-2 text-muted-foreground"
+                title="Feature one selected asset per day, with a review draft for each account"
+                data-testid="button-setup-daily-rotation"
+              >
+                <CalendarDays className="w-4 h-4" />Daily rotation
               </Button>}
               <Button
                 variant="outline"

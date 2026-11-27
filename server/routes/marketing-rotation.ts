@@ -33,7 +33,7 @@ async function savePlan(id: string, ctx: CatalogContext, plan: RotationPlan) {
     const [post] = await tx.select({ id: generatedPosts.id }).from(generatedPosts).where(eq(generatedPosts.campaignId, id)).limit(1);
     catalogAssert(!post, "A rotation can only be defined or reshuffled before this campaign has posts. Create a new campaign to change a generated plan.", 409);
     const assets = await tx.select().from(contentAssets).where(and(catalogScope(contentAssets, ctx), inArray(contentAssets.id, plan.assetIds))).for("share");
-    catalogAssert(assets.length === plan.assetIds.length && assets.every(a => a.status !== "archived" && a.url && a.leadImageUrl), "Every selected print must be active, in this market, and have a purchase page and artwork image");
+    catalogAssert(assets.length === plan.assetIds.length && assets.every(a => a.status !== "archived" && a.url && a.leadImageUrl), "Every selected item must be active, in this market, and have a landing-page URL and image");
     const accounts = await tx.select().from(socialAccounts).where(and(catalogScope(socialAccounts, ctx), inArray(socialAccounts.id, plan.accountIds))).for("share");
     catalogAssert(accounts.length === plan.accountIds.length && accounts.every(a => a.status === "active" && ["linkedin", "twitter", "instagram", "facebook"].includes(a.platform)), "Select active publishing accounts in this market");
     await tx.delete(campaignRotationSlots).where(eq(campaignRotationSlots.campaignId, id));
