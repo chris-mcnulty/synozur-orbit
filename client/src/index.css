@@ -332,7 +332,8 @@
   body {
     @apply font-sans antialiased bg-background text-foreground;
   }
-  a, a:link, a:visited, a:hover, a:active {
+  /* Email markup supplies its own inline link colors, including CTA contrast. */
+  a:not(:where(.email-html-surface *)) {
     color: inherit !important;
     text-decoration: none !important;
     -webkit-tap-highlight-color: transparent;

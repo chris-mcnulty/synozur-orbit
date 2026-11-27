@@ -20,6 +20,7 @@
 
 import { createHmac, createVerify, randomBytes } from "crypto";
 import sgMail from "@sendgrid/mail";
+import { repairEmailVisuals } from "./email-visual-safety";
 import { secureEmailBaseUrl } from "./email-public-origin";
 import { resolveEmailSenderIdentity } from "./email-sender-identity";
 import { constrainEmailImages } from "./email-image-layout";
@@ -564,21 +565,7 @@ function injectTextFooter(text: string, unsubUrl: string, prefsUrl: string, mail
  * background-color so the button survives even if the cell styling is lost.
  */
 export function hardenCtaButtons(html: string): string {
-  return html.replace(
-    /(<td[^>]*bgcolor=("|')(#[0-9a-fA-F]{3,8})\2[^>]*>\s*)<a\b([^>]*)>/gi,
-    (full, tdPart, _q, color, anchorAttrs) => {
-      if (/background(-color)?\s*:/i.test(anchorAttrs)) return full;
-      let newAttrs: string;
-      const styleMatch = anchorAttrs.match(/style=("|')([^"']*)\1/i);
-      if (styleMatch) {
-        const augmented = `${styleMatch[2].replace(/;?\s*$/, "")};background-color:${color};border-radius:6px`;
-        newAttrs = anchorAttrs.replace(styleMatch[0], `style=${styleMatch[1]}${augmented}${styleMatch[1]}`);
-      } else {
-        newAttrs = `${anchorAttrs} style="background-color:${color};border-radius:6px"`;
-      }
-      return `${tdPart}<a${newAttrs}>`;
-    },
-  );
+  return repairEmailVisuals(html);
 }
 
 /**
@@ -1635,8 +1622,8 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
     effectiveHtmlBody = normalizeFontFamily(effectiveHtmlBody, buildFontStack((email as any).fontFamily));
     // Recipients fetch images from outside the app: publish private object
     // images and absolutize relative srcs, then harden CTA button styling.
-    effectiveHtmlBody = await prepareEmailImages(effectiveHtmlBody, baseUrl, tenantDomain);
     effectiveHtmlBody = hardenCtaButtons(effectiveHtmlBody);
+    effectiveHtmlBody = await prepareEmailImages(effectiveHtmlBody, baseUrl, tenantDomain);
   }
 
   // ── Correct recipientCount to reflect actual cohort size ─────────────────
