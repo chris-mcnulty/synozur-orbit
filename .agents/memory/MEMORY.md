@@ -16,7 +16,6 @@
 - [Event promotion identity](event-promotion-identity.md) — shared Visual Assets, not a separate event library; webinars need no sessions/logo; image variety must not control post volume.
 - [Conference ABM context](conference-abm-context.md) — meeting development uses relationship roles, event goals, confirmed presence and sessions, with shared Event Promotion context.
 - [Conference calendar consent](conference-calendar-delivery.md) — bookings never authorize external invites; reviewed delivery and cancellation use the connected organizer, with no resend on uncertain outcomes.
-// hint: Logic changed on both sides. Requires understanding intent of each change.
 - [Bleu Trail angles-first pattern](bleu-trail-signal-ai.md) — Bleu Trail = github.com/chris-mcnulty/signal-ai; user wants facts→angles→format ideation; angle = one hook string, strategy fields optional.
 - [Prompt-grounded generation contract](prompt-grounded-generation.md) — "prompt is the only fact source" means NO strategic context or voice profile in prompts, HMAC-sign client round-trips, tests must prove exclusion.
 - [Content library = url-fronted source assets](content-library-source-vs-drafts.md) — Digital/Web Assets library shows only content_assets with url/fileUrl; content-only drafts excluded by design.
@@ -111,3 +110,4 @@
 - [Context-switch action isolation](context-action-isolation.md) — storage-derived keys do not subscribe parents; discard drafts and reject queued old-scope actions on switches.
 - [Publishing Bundle diagnostics](publishing-bundle-diagnostics.md) — a Bundle-stage attempt may be absent from build history; ask for the UI stage before treating older successful builds as current.
 - [Rotation generation runs](rotation-run-chaining.md) — one click chains chunks under one claim; captions MUST use the shared social post engine, never a separate prompt.
+- [Draft writing perspective](draft-writing-perspective.md) — explicit choice > saved draft > account > brand; saved only via its own route, never rewrites copy.

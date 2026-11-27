@@ -26,7 +26,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
+import { DraftWritingPerspectiveControl, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import { getTabContextSnapshot } from "@/lib/tabContext";
 
 type FrameworkRefKind = "long_form" | "grounding" | "global";
@@ -286,7 +286,9 @@ export default function AIRewritePanel({
       </div>
 
       <div className="max-w-sm">
-        <WritingPerspectiveSelect
+        <DraftWritingPerspectiveControl
+          kind="post"
+          draftId={postId}
           id={`rewrite-perspective-${socialAccountId}`}
           social
           value={writingPerspective.value}

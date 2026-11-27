@@ -2721,6 +2721,8 @@ export const contentAssets = pgTable("content_assets", {
   // CTA/best posting window) for snippets produced by the batch repurposer.
   repurposeMeta: jsonb("repurpose_meta").$type<RepurposeMeta>(),
   tags: jsonb("tags").$type<{ seasons?: string[]; locations?: string[]; topics?: string[] }>(),
+  // Saved per-draft writing perspective; NULL inherits account/brand defaults.
+  writingPerspective: text("writing_perspective").$type<import("./writing-perspective").WritingPerspective>(),
   status: text("status").notNull().default("active"),
   capturedViaExtension: boolean("captured_via_extension").notNull().default(false),
   createdBy: varchar("created_by").notNull().references(() => users.id),
@@ -2750,6 +2752,8 @@ export const contentAssetsRelations = relations(contentAssets, ({ one, many }) =
 
 export const insertContentAssetSchema = createInsertSchema(contentAssets).omit({
   id: true, createdAt: true, updatedAt: true,
+  // Saved only through the explicit draft writing-perspective route.
+  writingPerspective: true,
 });
 export type ContentAsset = typeof contentAssets.$inferSelect;
 export type InsertContentAsset = z.infer<typeof insertContentAssetSchema>;
@@ -3467,6 +3471,8 @@ export const generatedPosts = pgTable("generated_posts", {
   scheduledDate: timestamp("scheduled_date"),
   status: text("status").notNull().default("draft"), // draft, approved, exported, deleted, rejected, published, publish_failed
   editedContent: text("edited_content"), // User-edited version of the post
+  // Saved per-draft writing perspective; NULL inherits account/brand defaults.
+  writingPerspective: text("writing_perspective").$type<import("./writing-perspective").WritingPerspective>(),
   generationJobId: varchar("generation_job_id").references(() => scheduledJobRuns.id, { onDelete: "set null" }),
   // Task #97: direct social publishing
   publishedAt: timestamp("published_at"),
@@ -3539,6 +3545,8 @@ export const generatedPostsRelations = relations(generatedPosts, ({ one }) => ({
 
 export const insertGeneratedPostSchema = createInsertSchema(generatedPosts).omit({
   id: true, createdAt: true, updatedAt: true,
+  // Saved only through the explicit draft writing-perspective route.
+  writingPerspective: true,
 });
 export type GeneratedPost = typeof generatedPosts.$inferSelect;
 export type InsertGeneratedPost = z.infer<typeof insertGeneratedPostSchema>;
@@ -3596,6 +3604,8 @@ export const generatedEmails = pgTable("generated_emails", {
   // Per-email body font chosen in the composer. Stores the curated font value key
   // (e.g. "MetroNova", "AvenirNextLTPro", "Arial"). NULL = default Arial stack.
   fontFamily: text("font_family"),
+  // Saved per-draft writing perspective; NULL inherits account/brand defaults.
+  writingPerspective: text("writing_perspective").$type<import("./writing-perspective").WritingPerspective>(),
   createdBy: varchar("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -3621,6 +3631,8 @@ export const generatedEmailsRelations = relations(generatedEmails, ({ one }) => 
 
 export const insertGeneratedEmailSchema = createInsertSchema(generatedEmails).omit({
   id: true, createdAt: true, updatedAt: true,
+  // Saved only through the explicit draft writing-perspective route.
+  writingPerspective: true,
 });
 export type GeneratedEmail = typeof generatedEmails.$inferSelect;
 export type InsertGeneratedEmail = z.infer<typeof insertGeneratedEmailSchema>;

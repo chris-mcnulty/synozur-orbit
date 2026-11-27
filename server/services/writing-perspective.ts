@@ -18,9 +18,11 @@ export async function resolveTenantWritingPerspective(
   tenantDomain: string,
   selection?: WritingPerspectiveSelection,
   accountProfile?: AccountWritingPerspective | null,
+  draftOverride?: WritingPerspective | null,
 ): Promise<WritingPerspective | null> {
-  // Explicit choices and saved account choices need no tenant lookup.
+  // Explicit, saved-draft and saved account choices need no tenant lookup.
   if (selection && selection !== "brand_default") return selection;
+  if (draftOverride) return writingPerspectiveSchema.parse(draftOverride);
   if (accountProfile && !accountProfile.useBrandWritingPerspective) {
     return resolveWritingPerspective({accountProfile});
   }

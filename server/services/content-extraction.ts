@@ -184,7 +184,11 @@ function extractLeadImage($: cheerio.CheerioAPI, baseUrl: string): string | null
 
 async function loadGroundingContext(
   tenantDomain: string, marketId?: string,
-  options: { writingPerspective?: import("@shared/writing-perspective").WritingPerspectiveSelection } = {},
+  options: {
+    writingPerspective?: import("@shared/writing-perspective").WritingPerspectiveSelection;
+    /** The draft's saved choice; used only when no explicit generation choice is sent. */
+    draftWritingPerspective?: import("@shared/writing-perspective").WritingPerspective | null;
+  } = {},
 ): Promise<string> {
   const tiers: string[] = [];
 
@@ -219,7 +223,9 @@ async function loadGroundingContext(
 
   const { resolveTenantWritingPerspective } = await import("./writing-perspective");
   const { writingPerspectiveInstruction } = await import("@shared/writing-perspective");
-  const perspective = await resolveTenantWritingPerspective(tenantDomain, options.writingPerspective);
+  const perspective = await resolveTenantWritingPerspective(
+    tenantDomain, options.writingPerspective, undefined, options.draftWritingPerspective,
+  );
   const instruction = writingPerspectiveInstruction(perspective);
   if (instruction) tiers.push(instruction);
   return tiers.join("\n\n");

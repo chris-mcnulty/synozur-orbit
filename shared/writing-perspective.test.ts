@@ -9,6 +9,11 @@ describe("brand writing perspective", () => {
   it.each(WRITING_PERSPECTIVES)("gives explicit %s priority over account and brand", selection => {
     expect(resolveWritingPerspective({selection,brandDefault:"first_person_company",accountProfile:explicit})).toBe(selection);
   });
+  it("puts a saved draft choice after an explicit generation choice and before account and brand", () => {
+    expect(resolveWritingPerspective({selection:"third_person",draftOverride:"first_person_individual",accountProfile:explicit})).toBe("third_person");
+    expect(resolveWritingPerspective({selection:"brand_default",draftOverride:"first_person_individual",accountProfile:explicit,brandDefault:"first_person_company"})).toBe("first_person_individual");
+    expect(resolveWritingPerspective({draftOverride:null,brandDefault:"first_person_company"})).toBe("first_person_company");
+  });
   it("preserves an existing explicit account choice", () => {
     expect(resolveWritingPerspective({
       selection:"brand_default",brandDefault:"first_person_individual",accountProfile:explicit,
