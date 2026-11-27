@@ -69,6 +69,7 @@ function setup(status = "approved") {
     sendTrackClicks: true,
     sendExcludeActiveProspects: true,
     sendSenderIdentityId: "",
+    defaultSenderIdentity: undefined,
     sendSubscriptionTypeIds: [],
   };
 }

@@ -1215,16 +1215,18 @@ export default function SocialAccountsPage() {
                       <Badge className="mb-2">{platformLabel(account.platform)}</Badge>
                       <CardTitle className="text-base">{account.accountName}</CardTitle>
                     </div>
-                    <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
                       <Button
-                        variant="ghost"
-                        size="icon"
-                        className="opacity-0 group-hover:opacity-100 h-7 w-7 shrink-0"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-xs shrink-0"
                         onClick={() => setVoiceAccount(account)}
-                        title="Account voice"
+                        title="Voice settings"
+                        aria-label={`Voice settings for ${account.accountName}`}
                         data-testid={`button-voice-${account.id}`}
                       >
                         <Mic className="w-3.5 h-3.5" />
+                        Voice
                       </Button>
                       <SocialAccountEditButton
                         accountId={account.id}
@@ -1236,8 +1238,10 @@ export default function SocialAccountsPage() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="opacity-0 group-hover:opacity-100 h-7 w-7 shrink-0"
+                        className="h-7 w-7 shrink-0 text-muted-foreground opacity-60 hover:opacity-100 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
                         onClick={() => removeMutation.mutate(account.id)}
+                        title="Remove account"
+                        aria-label={`Remove ${account.accountName}`}
                         data-testid={`button-delete-account-${account.id}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
