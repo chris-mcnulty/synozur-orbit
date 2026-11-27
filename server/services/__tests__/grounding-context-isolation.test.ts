@@ -17,6 +17,8 @@ vi.mock("../writing-perspective", () => ({
   resolveTenantWritingPerspective: vi.fn(async () => null),
 }));
 vi.mock("../ai-provider", () => ({ completeForFeature: vi.fn() }));
+// Brand perspective lookup is a separate tenants query, not grounding documents.
+vi.mock("../writing-perspective", () => ({ resolveTenantWritingPerspective: vi.fn().mockResolvedValue(null) }));
 vi.mock("../headless-crawler", () => ({
   fetchPageHeadless: vi.fn(),
   isHeadlessAvailable: vi.fn(),

@@ -91,9 +91,10 @@ export async function repurposeAsset(params: RepurposeParams): Promise<Repurpose
     .filter(Boolean)
     .join("\n\n");
 
+  const writingPerspective = await resolveTenantWritingPerspective(asset.tenantDomain);
   const result = await completeForFeature("marketing_tasks", prompt, {
     tenantDomain: asset.tenantDomain,
-    systemPrompt: `${SYSTEM_PROMPT}\n\nEditorial rules:\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(asset.tenantDomain))}`,
+    systemPrompt: `${SYSTEM_PROMPT}\n\nEditorial rules:\n- ${SOCIAL_POST_NO_SLOP_RULES}\n\n${writingPerspectiveInstruction(writingPerspective)}`,
     maxTokens: 6000,
   });
 
@@ -101,7 +102,7 @@ export async function repurposeAsset(params: RepurposeParams): Promise<Repurpose
   for (const variant of variants) {
     variant.content = await ensureSocialCopyQuality({
       content: variant.content, platform: variant.platform, tenantDomain: asset.tenantDomain,
-      hashtags: variant.hashtags,
+      hashtags: variant.hashtags, writingPerspective,
     });
   }
   return {
@@ -290,12 +291,13 @@ export async function repurposeMultiFormat(
   });
   const sourceBody = (asset.content || asset.aiSummary || asset.description || "").slice(0, 10000);
 
+  const writingPerspective = await resolveTenantWritingPerspective(asset.tenantDomain);
   const settled = await Promise.allSettled(
     selections.map(async ({ def, count }) => {
       const prompt = buildFormatPrompt(def, count, strategicBlock, asset.title, sourceBody);
       const result = await completeForFeature("marketing_tasks", prompt, {
         tenantDomain: asset.tenantDomain,
-        systemPrompt: `${MULTIFORMAT_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(await resolveTenantWritingPerspective(asset.tenantDomain))}`,
+        systemPrompt: `${MULTIFORMAT_SYSTEM_PROMPT}\n\n${writingPerspectiveInstruction(writingPerspective)}`,
         maxTokens: 8192,
       });
       let items: GeneratedRepurposeItem[];
@@ -313,6 +315,8 @@ export async function repurposeMultiFormat(
         if (item.kind !== "post") continue;
         item.content = await ensureSocialCopyQuality({
           content: item.content, platform: item.platform, tenantDomain: asset.tenantDomain,
+          // Slide fragments are too sparse to judge narrator; check the caption.
+          writingPerspective,
         });
         for (const slide of item.slides ?? []) {
           slide.headline = await ensureSocialCopyQuality({

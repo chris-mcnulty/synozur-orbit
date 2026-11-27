@@ -202,7 +202,7 @@ async function runRewrite(opts: {
   const variants = parseVariants(result.text, body.variantCount ?? 3);
   for (let i = 0; i < variants.length; i++) {
     variants[i] = await ensureSocialCopyQuality({
-      content: variants[i], platform: account.platform, tenantDomain,
+      content: variants[i], platform: account.platform, tenantDomain, writingPerspective,
     });
   }
   return {

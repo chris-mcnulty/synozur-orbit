@@ -1505,10 +1505,9 @@ export async function generateCopyVariants(opts: {
   const { platform, conf, session, variantCount } = opts;
 
   const { resolveTenantWritingPerspective } = await import("./writing-perspective");
-  const { writingPerspectiveInstruction } = await import("@shared/writing-perspective");
-  let systemPrompt: string | undefined = writingPerspectiveInstruction(
-    await resolveTenantWritingPerspective(opts.tenantDomain),
-  ) || undefined;
+  const { writingPerspectiveInstruction, findWritingPerspectiveViolations } = await import("@shared/writing-perspective");
+  let resolvedPerspective = await resolveTenantWritingPerspective(opts.tenantDomain);
+  let systemPrompt: string | undefined = writingPerspectiveInstruction(resolvedPerspective) || undefined;
   if (opts.socialAccountId) {
     try {
       const [account] = await db
@@ -1519,6 +1518,7 @@ export async function generateCopyVariants(opts: {
         const profile = await fetchVoiceProfile(opts.socialAccountId);
         const writingPerspective = await resolveTenantWritingPerspective(opts.tenantDomain, undefined, profile);
         systemPrompt = buildSystemPrompt({ account, profile, persona: null, frameworks: [], platform, writingPerspective });
+        resolvedPerspective = writingPerspective;
       }
     } catch {
       // fall back to no voice profile
@@ -1561,6 +1561,20 @@ export async function generateCopyVariants(opts: {
     contextLines.push(`This is a MAIN EVENT registration promotion, with no separately confirmed sessions. Promote the saved event and registration link. Historical sessions or presenters in the brief are background, NOT this event's schedule. Prefer the event benefits and topics over that history. If historical session/speaker facts are needed, quote the complete saved factual sentence exactly, preserving its historical framing. Do not invent sessions, speakers, attendance, sponsorship, exhibiting, or physical meeting locations. A voice profile supplies tone, not event facts.`);
   }
 
+  // One effective narrator for the prompt, narrator rule, validation and retry:
+  // the resolved choice (account over brand) wins; with none, the organization speaks as "we".
+  const eventNarrator = resolvedPerspective ?? "first_person_company";
+  const narratorRule = eventNarrator === "third_person"
+    ? "- Write in third person: name the company or author, or say \"the team\". Never narrate as I, me, my, we, us, or our."
+    : eventNarrator === "first_person_individual"
+      ? "- Write as the individual named by this account, using I/me/my. Do not use corporate we/our for an individual, and do not invent attendance, plans, or experiences beyond the supplied context."
+      : "- Write from the ORGANIZATION's point of view, not an individual's. This is a company/brand page, so use \"we\"/\"our team\"/\"our\" (or name the company). Never use singular first person like \"I\", \"I'm\", \"I'll be\", or \"I'm going to\" — a company does not attend an event as \"I\".";
+  const narratorCorrection = {
+    third_person: "Narrate in third person (company or author name, or the team), never I/we, without inventing ownership or experiences.",
+    first_person_individual: "Narrate as the individual (I/my), never as a company we/our, without inventing ownership or experiences.",
+    first_person_company: "Narrate as the organization (we/our), never as a single I, without inventing ownership or experiences.",
+  }[eventNarrator];
+
   const prompt = `You are an expert B2B social media copywriter. Write ${variantCount} DISTINCT variations of a single ${platform} post.
 
 ${PLATFORM_GUIDE[platform] ?? PLATFORM_GUIDE.linkedin}
@@ -1569,7 +1583,7 @@ CONTEXT:
 ${contextLines.filter(Boolean).join("\n")}
 
 RULES:
-- Write from the ORGANIZATION's point of view, not an individual's. This is a company/brand page, so use "we"/"our team"/"our" (or name the company). Never use singular first person like "I", "I'm", "I'll be", or "I'm going to" — a company does not attend an event as "I".
+${narratorRule}
 - Each variation must take a clearly different angle (e.g. a question, a bold statement, a benefit-led hook, a "don't miss this" urgency angle).
 - Do NOT include hashtags inline — they are added separately.
 - Do not number the variations inside the text.
@@ -1595,7 +1609,9 @@ Return ONLY a valid JSON array of ${variantCount} strings, e.g. ["first post tex
     const candidates = variants.length > 0 ? variants.slice(0, variantCount) : [result.text.trim()];
     const safeBooth = conf.boothDetails?.trim() || candidates.every((text) => !hasUnconfirmedBoothClaim(text));
     const safeMainEvent = !opts.mainEventOnly || candidates.every(text => !hasInventedMainEventClaim(text, groundedContext));
-    if (safeBooth && safeMainEvent) {
+    // Conservative narrator check on new AI copy only; one regeneration, then explicit failure.
+    const safeNarrator = candidates.every(text => findWritingPerspectiveViolations(text, eventNarrator).length === 0);
+    if (safeBooth && safeMainEvent && safeNarrator) {
       const withLinks = opts.mainEventOnly && conf.website && platform !== "instagram"
         ? candidates.map(text => text.includes(conf.website!) ? text : `${text}\n\n${conf.website}`) : candidates;
       return withLinks.map(text => socialCaptionForDelivery(platform, text));
@@ -1603,12 +1619,16 @@ Return ONLY a valid JSON array of ${variantCount} strings, e.g. ["first post tex
     correction = [
       !safeBooth ? "Remove unconfirmed booth/exhibitor claims." : "",
       !safeMainEvent ? "Remove session, speaker, or attendance claims that are not complete factual sentences from the saved brief." : "",
+      !safeNarrator ? narratorCorrection : "",
     ].filter(Boolean).join(" ");
     // Log the failed rule, never the generated copy or potentially private brief.
     console.warn("[Conference] Copy grounding rejected", {
       conferenceId: conf.id, platform, attempt: attempt + 1,
-      boothClaim: !safeBooth, mainEventClaim: !safeMainEvent,
+      boothClaim: !safeBooth, mainEventClaim: !safeMainEvent, narratorMismatch: !safeNarrator,
     });
+  }
+  if (correction.startsWith("Narrate")) {
+    throw new Error("Event copy repeatedly switched narrator away from the chosen writing perspective. No new posts were saved; retry generation.");
   }
   throw new Error("Event copy repeatedly claimed an unconfirmed booth, session, speaker, or attendance. No new posts were saved; retry generation with the saved event details.");
 }

@@ -111,3 +111,4 @@
 - [Publishing Bundle diagnostics](publishing-bundle-diagnostics.md) — a Bundle-stage attempt may be absent from build history; ask for the UI stage before treating older successful builds as current.
 - [Rotation generation runs](rotation-run-chaining.md) — one click chains chunks under one claim; captions MUST use the shared social post engine, never a separate prompt.
 - [Draft writing perspective](draft-writing-perspective.md) — explicit choice > saved draft > account > brand; saved only via its own route, never rewrites copy.
+- [Narrator perspective check](narrator-perspective-check.md) — conservative I/we/third-person check on new AI copy only; repairs re-voice, never invent ownership.
