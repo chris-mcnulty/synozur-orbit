@@ -1659,6 +1659,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   const baseText = effectiveTextBody || "";
   let wrappedHtml = baseHtml;
   let wrappedText = baseText;
+  let orbitLinksTracked = false;
   if (marketId) {
     try {
       const wrapped = await wrapEmailLinks({
@@ -1673,6 +1674,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       });
       wrappedHtml = wrapped.html;
       wrappedText = wrapped.text;
+      orbitLinksTracked = true;
     } catch (err: any) {
       console.warn("[Email Sender] Link wrapping failed; sending unwrapped:", err?.message || err);
     }
@@ -1753,7 +1755,9 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
           // Per-send pixel + link tracking are configurable so privacy-first
           // sends can disable them without code changes.
           openTracking: { enable: trackOpens },
-          clickTracking: { enable: trackClicks, enableText: false },
+          // Orbit's HTTPS /r/ links already track clicks. SendGrid rewriting
+          // would add a second, HTTP-only branded-link hop that browsers flag.
+          clickTracking: { enable: trackClicks && !orbitLinksTracked, enableText: false },
           subscriptionTracking: { enable: false },
         },
       });

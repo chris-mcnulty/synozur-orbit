@@ -1372,6 +1372,7 @@ export default function EmailNewslettersPage() {
           subjectLineSuggestions: fullEmail.subjectLineSuggestions,
           coachingTips: fullEmail.coachingTips,
           sourceAssetIds: Array.isArray(fullEmail.sourceAssetIds) && fullEmail.sourceAssetIds.length > 0 ? fullEmail.sourceAssetIds : undefined,
+          fontFamily: fullEmail.fontFamily || undefined,
         }),
       }, context);
     },
@@ -1466,7 +1467,7 @@ export default function EmailNewslettersPage() {
 
   const PLATFORM_LABELS: Record<string, string> = {
     "outlook": "Outlook",
-    "hubspot-marketing": "HubSpot Marketing",
+    "hubspot-marketing": "Branded HTML",
     "hubspot-1to1": "HubSpot 1:1",
     "dynamics-365": "Dynamics 365",
   };
@@ -1522,7 +1523,7 @@ export default function EmailNewslettersPage() {
             <CardTitle className="text-base">Generate Email</CardTitle>
             <CardDescription>
               Select content assets and configure your email generation settings.{" "}
-              <span className="text-foreground/70">Not sure which platform to pick? <strong>HubSpot Marketing Email</strong> is the best choice for most bulk newsletters.</span>
+              <span className="text-foreground/70">Not sure which platform to pick? <strong>Branded HTML email</strong> is the best choice for most newsletters, whether you send from Orbit or copy into HubSpot.</span>
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -1644,14 +1645,14 @@ export default function EmailNewslettersPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="outlook">Outlook</SelectItem>
-                    <SelectItem value="hubspot-marketing">HubSpot Marketing Email</SelectItem>
+                    <SelectItem value="hubspot-marketing">Branded HTML email</SelectItem>
                     <SelectItem value="hubspot-1to1">HubSpot 1:1 Email</SelectItem>
                     <SelectItem value="dynamics-365">Dynamics 365 Customer Email</SelectItem>
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground mt-1" data-testid="text-platform-description">
                   {emailPlatform === "outlook" && "Plain-text or simple HTML — copy-paste into Outlook compose."}
-                  {emailPlatform === "hubspot-marketing" && "Branded HTML newsletter, rendered in HubSpot's email tool."}
+                  {emailPlatform === "hubspot-marketing" && "Branded HTML newsletter. Send it from Orbit or copy it into HubSpot."}
                   {emailPlatform === "hubspot-1to1" && "Short personal-style email sent one-to-one via HubSpot CRM."}
                   {emailPlatform === "dynamics-365" && "Customer email formatted for Dynamics 365 customer journeys."}
                 </p>
