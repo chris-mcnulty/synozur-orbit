@@ -24,6 +24,15 @@ export const importPermissionConfirmationRequest = z.object({
 }).strict();
 export type ImportPermissionConfirmationInput = z.infer<typeof importPermissionConfirmationRequest>;
 
+/** Current mailbox knowledge, not subscription consent or an external verification. */
+export const importMailboxConfirmationRequest = z.object({
+  mode: z.literal("confirm_known_mailbox"),
+  expectedEmail: z.string().trim().email().max(320).transform(s => s.toLowerCase()),
+  confirmed: z.literal(true),
+  note: z.string().trim().max(4000).optional(),
+}).strict();
+export type ImportMailboxConfirmationInput = z.infer<typeof importMailboxConfirmationRequest>;
+
 const importHoldLabels: Record<string, string> = {
   no_affirmative_permission: "Existing email permission needs confirmation",
   subscription_review: "Email permission needs review",
@@ -61,7 +70,7 @@ export interface ImportHoldReview {
   evidenceReference: string;
   evidenceSummary: string;
   evidenceObservedAt: string;
-  permissionBasis?: "new_permission" | "wix_entry_correction" | "wix_admin_confirmation";
+  permissionBasis?: "new_permission" | "wix_entry_correction" | "wix_admin_confirmation" | "admin_mailbox_confirmation";
   reviewedEmail: string;
   createdAt: string;
 }

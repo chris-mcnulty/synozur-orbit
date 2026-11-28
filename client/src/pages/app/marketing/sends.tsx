@@ -13,7 +13,7 @@ import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabCont
 import { Lock, Send, ListPlus, Users, Ban, Trash2, Plus, AlertTriangle, ChevronDown, ChevronRight, Download, Pencil, Check, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { format } from "date-fns";
 
 interface RecipientList {
@@ -142,6 +142,9 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
   const [createListOpen, setCreateListOpen] = useState(false);
   const [listForm, setListForm] = useState({ name: "", description: "" });
   const [recipientsForList, setRecipientsForList] = useState<RecipientList | null>(null);
+  const [listAction, setListAction] = useState<{ kind: "rename" | "delete"; list: RecipientList; context: string } | null>(null);
+  const [listNameDraft, setListNameDraft] = useState("");
+  const [listActionError, setListActionError] = useState("");
   const [bulkText, setBulkText] = useState("");
   const [singleEmail, setSingleEmail] = useState("");
   const [singleName, setSingleName] = useState("");
@@ -155,6 +158,9 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
     setCreateListOpen(false);
     setListForm({ name: "", description: "" });
     setRecipientsForList(null);
+    setListAction(null);
+    setListNameDraft("");
+    setListActionError("");
     setBulkText("");
     setSingleEmail("");
     setSingleName("");
@@ -291,13 +297,47 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
   const deleteListMutation = useMutation({
     mutationFn: async ({ id, context }: { id: string; context: string }) => {
       const r = await fetchForSendListContext(`/api/email-recipient-lists/${id}`, { method: "DELETE", credentials: "include" }, context);
-      if (!r.ok) throw new Error("Delete failed");
+      if (!r.ok) {
+        const error = await r.json().catch(() => ({}));
+        throw new Error(error.error || "Could not delete recipient list.");
+      }
+      return id;
     },
-    onSuccess: (_, variables) => {
+    onSuccess: (id, variables) => {
       if (getTabContextSnapshot() !== variables.context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
+      if (recipientsForList?.id === id) setRecipientsForList(null);
+      setListAction(null);
+      setListActionError("");
       toast({ title: "List deleted" });
     },
+    onError: (error: Error, variables) => { if (getTabContextSnapshot() === variables.context) setListActionError(error.message); },
+  });
+
+  const renameListMutation = useMutation({
+    mutationFn: async ({ id, name, context }: { id: string; name: string; context: string }) => {
+      const r = await fetchForSendListContext(`/api/email-recipient-lists/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ name }),
+      }, context);
+      if (!r.ok) {
+        const error = await readSendListJson<{ error?: string }>(r, context).catch((): { error?: string } => ({}));
+        throw new Error(error.error || "Could not rename recipient list.");
+      }
+      return { id, name };
+    },
+    onSuccess: (result, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
+      queryClient.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
+      if (recipientsForList?.id === result.id) setRecipientsForList(current => current ? { ...current, name: result.name } : current);
+      setListAction(null);
+      setListNameDraft("");
+      setListActionError("");
+      toast({ title: "Recipient list renamed" });
+    },
+    onError: (error: Error, variables) => { if (getTabContextSnapshot() === variables.context) setListActionError(error.message); },
   });
 
   const addRecipientsMutation = useMutation({
@@ -516,17 +556,12 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
                 {lists.map(l => (
                   <Card key={l.id} data-testid={`card-list-${l.id}`}>
                     <CardHeader className="pb-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <CardTitle className="text-base">{l.name}</CardTitle>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-destructive shrink-0"
-                          onClick={() => deleteListMutation.mutate({ id: l.id, context: getTabContextSnapshot() })}
-                          data-testid={`button-delete-list-${l.id}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                         <CardTitle className="min-w-0 break-words text-base">{l.name}</CardTitle>
+                         <div className="flex shrink-0 items-center gap-1">
+                           <Button variant="outline" size="sm" onClick={() => { setListAction({ kind: "rename", list: l, context: getTabContextSnapshot() }); setListNameDraft(l.name); setListActionError(""); }} data-testid={`button-rename-list-${l.id}`}><Pencil className="mr-1 h-3.5 w-3.5" />Rename</Button>
+                           <Button variant="ghost" size="sm" className="text-destructive" onClick={() => { setListAction({ kind: "delete", list: l, context: getTabContextSnapshot() }); setListActionError(""); }} data-testid={`button-delete-list-${l.id}`}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete</Button>
+                         </div>
                       </div>
                       {l.description && <CardDescription>{l.description}</CardDescription>}
                     </CardHeader>
@@ -541,6 +576,25 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
               </div>
             )}
           </TabsContent>
+
+          <Dialog open={!!listAction} onOpenChange={open => { if (!open && !deleteListMutation.isPending && !renameListMutation.isPending) { setListAction(null); setListNameDraft(""); setListActionError(""); } }}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{listAction?.kind === "rename" ? "Rename recipient list" : `Delete “${listAction?.list.name}”?`}</DialogTitle>
+                <DialogDescription>{listAction?.kind === "rename"
+                  ? "Renaming changes only the list name. Its recipients are unchanged and no campaign will be sent."
+                  : "Deleting this group removes its list entries, not Marketing Contacts, subscriptions, opt-outs, or past delivery records. This cannot be undone. Cancel or finish any upcoming or active email deliveries using this list first."}</DialogDescription>
+              </DialogHeader>
+              {listAction?.kind === "rename" && <div className="space-y-1.5"><Label htmlFor="rename-recipient-list-name">Name</Label><Input id="rename-recipient-list-name" value={listNameDraft} maxLength={200} onChange={event => setListNameDraft(event.target.value)} autoFocus /></div>}
+              {listActionError && <p role="alert" className="text-sm text-destructive">{listActionError}</p>}
+              <DialogFooter><Button variant="outline" disabled={deleteListMutation.isPending || renameListMutation.isPending} onClick={() => { setListAction(null); setListNameDraft(""); setListActionError(""); }}>Cancel</Button><Button variant={listAction?.kind === "delete" ? "destructive" : "default"} disabled={!listAction || deleteListMutation.isPending || renameListMutation.isPending || (listAction.kind === "rename" && !listNameDraft.trim())} onClick={() => {
+                if (!listAction) return;
+                const context = listAction.context;
+                if (listAction.kind === "rename") renameListMutation.mutate({ id: listAction.list.id, name: listNameDraft.trim(), context });
+                else deleteListMutation.mutate({ id: listAction.list.id, context });
+              }}>{deleteListMutation.isPending || renameListMutation.isPending ? "Saving…" : listAction?.kind === "rename" ? "Save name" : "Delete list"}</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <TabsContent value="suppressions" className="space-y-3 mt-4">
             <Card>

@@ -4,7 +4,7 @@ import { db } from "../db";
 import { classifyContactImport, summarizeContactImport, type ContactImportInput, type ImportDecision } from "@shared/contact-import";
 import {
   canReviewImportHolds, importHoldEvidenceType, importHoldReviewRequest,
-  importPermissionConfirmationRequest, importHoldLabel, type ImportHoldReviewInput,
+  importPermissionConfirmationRequest, importMailboxConfirmationRequest, importHoldLabel, type ImportHoldReviewInput,
 } from "@shared/contact-import-review";
 
 const previewKey = randomBytes(32); // Restart expires previews; never authorizes delivery.
@@ -125,10 +125,11 @@ export async function reviewImportedHold(
   const fail = (message: string, statusCode = 409): never => { throw Object.assign(new Error(message), { statusCode }); };
   if (!reviewer.id || !canReviewImportHolds(reviewer.role)) fail("Only domain or global admins may review import holds", 403);
   const confirmation = importPermissionConfirmationRequest.safeParse(body);
+  const mailboxConfirmation = importMailboxConfirmationRequest.safeParse(body);
   const parsed = importHoldReviewRequest.safeParse(body);
-  if (!confirmation.success && !parsed.success) fail(
+  if (!confirmation.success && !mailboxConfirmation.success && !parsed.success) fail(
     typeof body === "object" && body !== null && "mode" in body
-      ? "Confirm existing permission for the current email address. The optional note must be 4,000 characters or fewer."
+      ? "Confirm the current email address using the confirmation checkbox. The optional note must be 4,000 characters or fewer."
       : "Select one hold and provide a reason, evidence reference, summary, timestamp and current email", 400);
   const confirmedAt = new Date().toISOString();
   const input: ImportHoldReviewInput = confirmation.success ? {
@@ -141,6 +142,14 @@ export async function reviewImportedHold(
     evidenceSummary: "The administrator confirms this person already gave permission to receive marketing email at this address and Wix's never-subscribed status was incorrect.",
     // This is the attestation time, not a fabricated historical consent date.
     evidenceObservedAt: confirmedAt, expectedEmail: confirmation.data.expectedEmail,
+  } : mailboxConfirmation.success ? {
+    hold: "catch-all", decision: "release",
+    reason: "Administrator confirmed this is a known, working mailbox."
+      + (mailboxConfirmation.data.note ? ` Note: ${mailboxConfirmation.data.note}` : ""),
+    evidenceType: "delivery_risk_resolution",
+    evidenceReference: `Mailbox confirmation by ${reviewer.id}`,
+    evidenceSummary: "The administrator confirms this exact mailbox is known and working. This releases only the imported catch-all uncertainty; it is not email verification or marketing permission.",
+    evidenceObservedAt: confirmedAt, expectedEmail: mailboxConfirmation.data.expectedEmail,
   } : parsed.data!;
   if (input.evidenceType !== importHoldEvidenceType(input.hold)) fail("Evidence must address this specific hold", 400);
   return db.transaction(async tx => {
@@ -155,6 +164,9 @@ export async function reviewImportedHold(
     const email = ((contact.rows[0] as any).email || protection.email).trim().toLowerCase();
     if (email !== input.expectedEmail) fail("Contact email changed. Reload evidence before reviewing.");
     if (!protection.holds.includes(input.hold)) fail("This hold does not belong to the selected import", 400);
+    if (mailboxConfirmation.success && (protection.unsubscribed || email !== protection.email.trim().toLowerCase())) {
+      fail("Mailbox confirmation applies only to the original imported address without an imported unsubscribe", 400);
+    }
     const observed = Date.parse(input.evidenceObservedAt);
     const now = Date.now();
     const correction = input.permissionBasis === "wix_entry_correction";
@@ -173,7 +185,7 @@ export async function reviewImportedHold(
       if (!confirmation.success && (!Number.isFinite(observed) || observed <= 0 || observed > now || observed > importedAt)) {
         fail("Existing permission evidence must be dated on or before this import and not in the future", 400);
       }
-    } else if (observed > now || observed < now - 30 * 86400000 || observed <= importedAt) {
+    } else if (!mailboxConfirmation.success && (observed > now || observed < now - 30 * 86400000 || observed <= importedAt)) {
       fail("Evidence must be collected after import, within the last 30 days, and not in the future", 400);
     }
     const prior = await tx.execute(sql`SELECT id FROM contact_import_hold_reviews
@@ -188,9 +200,10 @@ export async function reviewImportedHold(
         ${input.reason},${input.evidenceType},${input.evidenceReference},${input.evidenceSummary},
         ${input.evidenceObservedAt}::timestamptz,${email},${JSON.stringify({
           ...protection,
-          reviewBasis: confirmation.success ? "wix_admin_confirmation" : input.permissionBasis ?? "new_permission",
+          reviewBasis: confirmation.success ? "wix_admin_confirmation" : mailboxConfirmation.success ? "admin_mailbox_confirmation" : input.permissionBasis ?? "new_permission",
           existingPermissionConfirmed: input.existingPermissionConfirmed === true,
           ...(confirmation.success ? { confirmationRecordedAt: confirmedAt, historicalPermissionDateProvided: false } : {}),
+          ...(mailboxConfirmation.success ? { confirmationRecordedAt: confirmedAt, externalVerificationPerformed: false } : {}),
         })}::jsonb)`);
     return { ok: true, id, decision: input.decision, remainingBlockers: await contactEmailRestrictions(tenant, contactId, tx) };
   });

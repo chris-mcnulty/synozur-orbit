@@ -68,6 +68,75 @@ describe.skipIf(!process.env.DATABASE_URL)("protected import real PostgreSQL per
   const confirmation = (extra: Record<string, unknown> = {}) => ({
     mode: "confirm_existing_permission", expectedEmail: "p@example.test", confirmed: true, ...extra,
   });
+  const mailboxConfirmation = (extra: Record<string, unknown> = {}) => ({
+    mode: "confirm_known_mailbox", expectedEmail: "p@example.test", confirmed: true, ...extra,
+  });
+  it("releases only catch-all with a truthful administrator attestation, without subscribing or sending", async () => {
+    const p = await held();
+    const before = Date.now();
+    const result = await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation({ note: "My working mailbox" }));
+    expect(result).toMatchObject({ ok: true, decision: "release" });
+    expect(result.remainingBlockers).toContain("Existing email permission needs confirmation");
+    expect(result.remainingBlockers).not.toContain("Address verification needed: catch-all domain");
+    expect((await importedDeliveryBlocks("a.test", ["p@example.test"])).size).toBe(1);
+    const evidence = (await contactImportEvidence("a.test", p.contact_id))[0];
+    expect(evidence.activeHolds).toEqual(["no_affirmative_permission"]);
+    expect(evidence.subscription).toBe("never_subscribed");
+    expect(evidence.reviews[0]).toMatchObject({ hold: "catch-all", permissionBasis: "admin_mailbox_confirmation", reviewerId: "admin" });
+    const saved = (await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows[0];
+    expect(saved.protection_snapshot).toMatchObject({ reviewBasis: "admin_mailbox_confirmation", externalVerificationPerformed: false });
+    expect(new Date(saved.evidence_observed_at).getTime()).toBeGreaterThanOrEqual(before);
+    expect(saved.reason).toContain("My working mailbox");
+    for (const table of ["email_suppressions", "email_subscription_preferences", "email_recipients"]) {
+      expect((await client.query(`SELECT * FROM pg_temp.${table}`)).rows).toHaveLength(0);
+    }
+    // Separately confirmed permission + separately confirmed mailbox clears
+    // those two holds, not a blanket exemption based on the email's owner.
+    await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, confirmation());
+    expect((await importedDeliveryBlocks("a.test", ["p@example.test"])).size).toBe(0);
+  });
+  it("preserves bounce, complaint, recovery, unsubscribe and category protections", async () => {
+    const p = await held({ "Last Activity": "Email campaign bounced" });
+    await client.query(`UPDATE pg_temp.marketing_contacts SET email_opt_out=true,email_opt_out_source='recovery_hold';
+      INSERT INTO pg_temp.email_suppressions(tenant_domain,email,reason) VALUES('a.test','p@example.test','spam'),('a.test','p@example.test','unsubscribe');
+      INSERT INTO pg_temp.email_subscription_preferences(tenant_domain,email,opted_out_at) VALUES('a.test','p@example.test',now())`);
+    const result = await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation());
+    expect(result.remainingBlockers).toEqual(expect.arrayContaining([
+      "A previous email bounced", "A spam complaint blocks sending", "Unsubscribed from marketing email",
+      "An existing recovery protection still requires review",
+      "Unsubscribed from one or more email categories; eligibility depends on the category you send",
+    ]));
+    expect((await importedDeliveryBlocks("a.test", ["p@example.test"])).size).toBe(1);
+    expect((await client.query("SELECT * FROM pg_temp.email_suppressions")).rows).toHaveLength(2);
+    expect((await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows).toHaveLength(1);
+    expect((await client.query("SELECT email_opt_out FROM pg_temp.marketing_contacts")).rows[0].email_opt_out).toBe(true);
+  });
+  it.each(["Standard User", "Analyst", "Consultant"])("rejects mailbox confirmation from %s", async role => {
+    const p = await held();
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, { id: "user", role }, mailboxConfirmation())).rejects.toMatchObject({ statusCode: 403 });
+  });
+  it.each([{ confirmed: false }, { hold: "historical_bounce" }, { reviewerId: "forged" }, { evidenceObservedAt: "2020-01-01" }, { note: "x".repeat(4001) }])("rejects forged or incomplete mailbox confirmation %j", async extra => {
+    const p = await held();
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation(extra))).rejects.toMatchObject({ statusCode: 400 });
+  });
+  it("requires an existing catch-all hold and the unchanged original address", async () => {
+    const p = await held({ ZB_Status: "valid" });
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation())).rejects.toMatchObject({ statusCode: 400 });
+    await client.query(`UPDATE pg_temp.contact_import_protections SET holds='["catch-all"]'::jsonb`);
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation({ expectedEmail: "wrong@example.test" }))).rejects.toMatchObject({ statusCode: 409 });
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='changed@example.test'");
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation({ expectedEmail: "changed@example.test" }))).rejects.toMatchObject({ statusCode: 400 });
+  });
+  it("rejects imported unsubscribes, wrong workspace, wrong contact and duplicate release", async () => {
+    const p = await held();
+    await expect(reviewImportedHold("b.test", p.contact_id, p.id, reviewer, mailboxConfirmation())).rejects.toMatchObject({ statusCode: 404 });
+    await expect(reviewImportedHold("a.test", "other", p.id, reviewer, mailboxConfirmation())).rejects.toMatchObject({ statusCode: 404 });
+    await client.query("UPDATE pg_temp.contact_import_protections SET unsubscribed=true");
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation())).rejects.toMatchObject({ statusCode: 400 });
+    await client.query("UPDATE pg_temp.contact_import_protections SET unsubscribed=false");
+    await reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation());
+    await expect(reviewImportedHold("a.test", p.contact_id, p.id, reviewer, mailboxConfirmation())).rejects.toMatchObject({ statusCode: 409 });
+  });
   it.each([undefined, "", " ", "CFM", "Wix status was incorrect"])("accepts a simple confirmation with optional note %j and records a truthful admin attestation", async note => {
     const p = await held({ZB_Status:"valid"});
     const before = Date.now();

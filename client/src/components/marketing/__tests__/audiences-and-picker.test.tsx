@@ -9,6 +9,8 @@ const runtime = vi.hoisted(() => ({
   listeners: [] as Array<() => void>,
   fetch: vi.fn(),
   legacyGroups: [] as Array<{ id: string; name: string }>,
+  role: "Domain Admin",
+  failSegmentRename: false,
 }));
 
 vi.mock("@/lib/tabContext", () => ({
@@ -24,6 +26,7 @@ vi.mock("@/pages/app/marketing/segments", () => ({
   SegmentDialog: ({ open }: { open: boolean }) => open ? <div role="dialog">Dynamic audience rule editor</div> : null,
 }));
 vi.mock("@/pages/app/marketing/sends", () => ({ default: () => <div>Existing recipient-list manager</div> }));
+vi.mock("@/lib/userContext", () => ({ useUser: () => ({ user: { role: runtime.role } }) }));
 
 import AudienceMembersPanel from "../AudienceMembersPanel";
 import ContactRecipientPicker from "../ContactRecipientPicker";
@@ -76,10 +79,16 @@ describe("unified audiences and recipient picker", () => {
     runtime.context = JSON.stringify(["tenant-a", "market-a"]);
     runtime.listeners = [];
     runtime.legacyGroups = [];
+    runtime.role = "Domain Admin";
+    runtime.failSegmentRename = false;
     runtime.fetch.mockReset().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (url === "/api/marketing-segments" && method === "GET") return response([rulesAudience, staticAudience]);
+      if (url === "/api/marketing-segments/rules-1" && method === "PATCH") return runtime.failSegmentRename
+        ? new Response(JSON.stringify({ error: "Name is unavailable." }), { status: 409, headers: { "Content-Type": "application/json" } })
+        : response({ ...rulesAudience, name: JSON.parse(String(init?.body)).name });
+      if (url === "/api/marketing-segments/static-1" && method === "DELETE") return new Response(null, { status: 204 });
       if (url === "/api/marketing-contacts/segments" && method === "GET") return response(runtime.legacyGroups);
       if (url.startsWith("/api/marketing-segments/") && url.includes("/members") && method === "GET") {
         return response({ members: memberRows, total: 2, page: 1, limit: 25 });
@@ -143,6 +152,67 @@ describe("unified audiences and recipient picker", () => {
       expect(call).toBeTruthy();
       expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ source: "static", name: "Newly saved" });
     });
+  });
+
+  it("renames a rule audience through the explicit, prefilled dialog", async () => {
+    mount(<AudienceMembersPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Opened newsletter/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const name = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(name.value).toBe("Opened newsletter");
+    const save = screen.getByRole("button", { name: "Save name" }) as HTMLButtonElement;
+    fireEvent.change(name, { target: { value: "   " } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: "  New title  " } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      const call = runtime.fetch.mock.calls.find(([url, init]) => String(url) === "/api/marketing-segments/rules-1" && init?.method === "PATCH");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ name: "New title" });
+    });
+  });
+
+  it("does not delete a static audience before confirmation and cancel makes no request", async () => {
+    mount(<AudienceMembersPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Launch group/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/removes its membership, not Marketing Contacts/)).toBeTruthy();
+    expect(runtime.fetch.mock.calls.some(([url, init]) => String(url) === "/api/marketing-segments/static-1" && init?.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(runtime.fetch.mock.calls.some(([url, init]) => String(url) === "/api/marketing-segments/static-1" && init?.method === "DELETE")).toBe(false);
+  });
+
+  it("deletes an audience only after confirmation and reports API failures without closing rename", async () => {
+    mount(<AudienceMembersPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Launch group/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete audience" }));
+    await waitFor(() => expect(runtime.fetch).toHaveBeenCalledWith(
+      "/api/marketing-segments/static-1",
+      expect.objectContaining({ method: "DELETE" }),
+    ));
+    runtime.failSegmentRename = true;
+    fireEvent.click(screen.getByRole("button", { name: /Opened newsletter/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect((await screen.findByText("Name is unavailable.")).textContent).toContain("Name is unavailable.");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("keeps mirrored audiences read-only and hides management actions for non-admins", async () => {
+    runtime.role = "Standard User";
+    runtime.fetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/marketing-segments" && (init?.method ?? "GET") === "GET") return response([{ id: "mirror", name: "Synced audience", source: "hubspot_list", memberCount: 1 }]);
+      if (url === "/api/marketing-contacts/segments") return response([]);
+      if (url.startsWith("/api/marketing-segments/mirror/members")) return response({ members: [], total: 0 });
+      throw new Error(`Unexpected mocked request: ${String(init?.method ?? "GET")} ${url}`);
+    });
+    mount(<AudienceMembersPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Synced audience/ }));
+    expect(await screen.findByText("Manage this audience in HubSpot.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
   it("shows earlier legacy contact groups inline only when data exists and keeps them collapsed", async () => {

@@ -10,11 +10,12 @@ import { Switch } from "@/components/ui/switch";
 import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { useToast } from "@/hooks/use-toast";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
+import { RotationScheduleDialog } from "./RotationScheduleDialog";
 
 type Asset = { id: string; title: string; leadImageUrl?: string; url?: string; status?: string };
 type Account = { id: string; platform: string; accountName: string; status?: string };
 type Day = { date: string; scheduledAt: string; assetId: string };
-type Slot = { id: string; date: string; assetId: string; socialAccountId: string; scheduledAt: string; status: "pending" | "generating" | "generated" | "failed"; postId?: string; error?: string };
+type Slot = { id: string; date: string; assetId: string; socialAccountId: string; scheduledAt: string; postScheduledDate?: string | null; status: "pending" | "generating" | "generated" | "failed"; postId?: string; error?: string };
 type Plan = { id: string; seed: string; startDate: string; numberOfDays: number; postingTime: string; timeZone: string; includeSaturday: boolean; includeSunday: boolean; assetIds: string[]; accountIds: string[]; confirmed: boolean; days: Day[]; uncoveredAssetIds: string[] };
 type Rotation = { plan: Plan | null; slots: Slot[]; running: boolean; progress?: { total: number; processed: number; failed: number } | null };
 
@@ -40,6 +41,7 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
   const qc = useQueryClient();
   const context = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
   const [configure, setConfigure] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [assetIds, setAssetIds] = useState<string[]>([]);
   const [accountIds, setAccountIds] = useState<string[]>([]);
   const [startDate, setStartDate] = useState(initial?.startDate?.slice(0, 10) || new Date().toISOString().slice(0, 10));
@@ -68,6 +70,7 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
   useEffect(() => {
     if (context !== scopeAtMount) {
       setAssetIds([]); setAccountIds([]); setConfigure(false);
+      setScheduleOpen(false);
     }
   }, [context, scopeAtMount]);
   const queryKey = ["/api/campaigns", campaignId, "rotation", context];
@@ -154,7 +157,7 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
             }}>Edit plan</Button>}
             {data?.running ? <Button size="sm" variant="destructive" onClick={() => mutation.mutate({ path: "/cancel", method: "POST" })}><StopCircle className="mr-1.5 h-4 w-4" />Cancel batch</Button> : <Button size="sm" onClick={() => mutation.mutate({ path: "/generate", method: "POST", body: { trackLinks } })} disabled={!missing || mutation.isPending}><WandSparkles className="mr-1.5 h-4 w-4" />{generateLabel}</Button>}
             {!data?.running && missing > 0 && <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Wrap purchase links in Orbit tracked links with UTM tags. Instagram captions never include links."><Switch checked={trackLinks} onCheckedChange={setTrackLinks} aria-label="Track links with UTM tags" />Track links (UTM)</label>}
-            {generated > 0 && !plan.confirmed && <Button size="sm" variant="secondary" onClick={() => mutation.mutate({ path: "/confirm", method: "POST" })} disabled={mutation.isPending || generated < total} title={generated < total ? "Generate every planned slot before confirming dates." : "Set planned dates on generated drafts only."}><CheckCircle2 className="mr-1.5 h-4 w-4" />Confirm draft dates</Button>}
+            {generated > 0 && <Button size="sm" variant="secondary" onClick={() => setScheduleOpen(true)} disabled={mutation.isPending || data?.running}><CheckCircle2 className="mr-1.5 h-4 w-4" />Review / apply dates</Button>}
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2">
@@ -178,14 +181,15 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
             const asset = assetById.get(day.assetId);
             const daySlots = (data?.slots ?? []).filter(slot => slot.date === day.date);
             return <div key={`${day.date}-${day.assetId}`} className="grid gap-2 p-3 sm:grid-cols-[100px_1fr]">
-              <div><p className="font-mono text-xs">{day.date}</p><p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }).format(new Date(`${day.date}T12:00:00Z`))} · {plan.postingTime} {plan.timeZone}</p></div>
+              <div><p className="text-[11px] text-muted-foreground">Planned date</p><p className="font-mono text-xs">{day.date}</p><p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }).format(new Date(`${day.date}T12:00:00Z`))} · {plan.postingTime} {plan.timeZone}</p></div>
               <div className="space-y-2">
                 <div className="flex items-center gap-3">{asset?.leadImageUrl ? <img src={asset.leadImageUrl} alt={asset.title ? `Image: ${asset.title}` : "Featured item image"} className="h-12 w-16 rounded object-cover" /> : <div className="flex h-12 w-16 items-center justify-center rounded bg-muted"><ImageIcon className="h-4 w-4 text-muted-foreground" /></div>}<div><p className="text-sm font-medium">{asset?.title || "Featured item"}</p>{asset?.url ? <a className="text-xs text-primary hover:underline" href={asset.url} target="_blank" rel="noreferrer">Open landing page</a> : <p className="text-xs text-muted-foreground">Landing page unavailable</p>}</div></div>
                 <div className="flex flex-wrap gap-1.5">{plan.accountIds.map(accountId => {
                   const account = accountById.get(accountId); const slot = daySlots.find(s => s.socialAccountId === accountId);
                   const postHref = slot?.postId ? itemDeepLinkHref({ itemType: "social", itemId: slot.postId, campaignId }) : undefined;
                   return <a key={accountId} href={postHref || "#rotation-preview"} onClick={e => { if (!postHref) e.preventDefault(); }} className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] hover:bg-muted">
-                    <span>{account?.platform || "Account"} · {account?.accountName || accountId}</span><Badge variant={slot?.status === "generated" ? "secondary" : slot?.status === "failed" ? "destructive" : "outline"}>{slot?.status || "planned"}</Badge>
+                    <span>{account?.platform || "Account"} · {account?.accountName || accountId}</span><Badge variant={slot?.status === "generated" ? "secondary" : slot?.status === "failed" ? "destructive" : "outline"}>{slot?.status === "generated" ? slot.postScheduledDate ? "dated" : "undated" : slot?.status || "planned"}</Badge>
+                    {slot?.postScheduledDate && <span title="Actual post schedule">{new Intl.DateTimeFormat(undefined, { timeZone: plan.timeZone, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(slot.postScheduledDate))}</span>}
                     {slot?.error && <span className="max-w-36 truncate text-destructive" title={slot.error}>{slot.error}</span>}
                   </a>;
                 })}</div>
@@ -193,8 +197,27 @@ export function CampaignRotationPlanner({ campaignId, assets, accounts, initial,
             </div>;
           })}</div>
         </div>
-        <p className="text-xs text-muted-foreground">One click writes every planned draft; you can cancel at any time. Preview dates do not change any post until confirmed. Confirmation only sets planned dates on generated drafts; it never approves or publishes.</p>
+        <p className="text-xs text-muted-foreground">Dates above are planned rotation dates, not proof that a post is scheduled. Review / apply dates schedules generated draft or approved posts for export, even with failed slots. It never approves or publishes posts.</p>
       </>}
     </CardContent>
+    {scheduleOpen && plan && <RotationScheduleDialog
+      key={`${campaignId}-${context}`}
+      plan={plan} slots={data?.slots ?? []} assets={assets} accounts={accounts}
+      onClose={() => setScheduleOpen(false)}
+      send={(path, body) => {
+        if (getTabContextSnapshot() !== scopeAtMount) throw new Error("Workspace changed. Reopen the campaign to continue.");
+        return request(`/api/campaigns/${campaignId}/rotation${path}`, "POST", body);
+      }}
+      onScheduled={async () => {
+        if (getTabContextSnapshot() !== scopeAtMount) return;
+        await Promise.all([
+          invalidate(),
+          qc.invalidateQueries({ queryKey: [`/api/campaigns/${campaignId}`] }),
+          qc.invalidateQueries({ queryKey: [`/api/campaigns/${campaignId}/generated-posts`] }),
+          qc.invalidateQueries({ queryKey: ["/api/generated-posts/calendar"] }),
+          qc.invalidateQueries({ queryKey: ["/api/marketing-calendar"] }),
+        ]);
+      }}
+    />}
   </Card>;
 }

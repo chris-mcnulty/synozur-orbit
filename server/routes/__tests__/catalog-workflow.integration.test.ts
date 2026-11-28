@@ -96,6 +96,80 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     lastChunks = await drain();
     return (await request(app).get(`/api/campaigns/${id}/rotation`)).body;
   }
+  it("recovers approved undated posts with a failed slot through reviewed dates, without rewriting or publishing", async () => {
+    const id = await newCampaign();
+    await request(app).post(`/api/campaigns/${id}/rotation`).send({ ...planInput(), startDate: "2026-01-01", numberOfDays: 2 });
+    const snapshot = await batch(id);
+    const failedSlot = snapshot.slots[0];
+    await db.delete(schema.generatedPosts).where(eq(schema.generatedPosts.id, failedSlot.postId));
+    await db.update(schema.campaignRotationSlots).set({ status: "failed", postId: null, error: "Fixture generation failure" }).where(eq(schema.campaignRotationSlots.id, failedSlot.id));
+    await db.update(schema.generatedPosts).set({ status: "approved" }).where(eq(schema.generatedPosts.campaignId, id));
+    const before = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id));
+    expect(before).toHaveLength(3);
+    const base = `/api/campaigns/${id}/rotation`;
+    expect((await request(app).post(`${base}/schedule-preview`).send({})).status).toBe(400);
+    const input = { startDate: "2027-03-15", postingTime: "09:30", timeZone: "America/Los_Angeles" };
+    const preview = await request(app).post(`${base}/schedule-preview`).send(input);
+    expect(preview.status).toBe(200);
+    expect(preview.body.rows).toHaveLength(3);
+    expect(preview.body.missing).toBe(1);
+    // Preview never writes a schedule.
+    expect((await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id))).every(p => !p.scheduledDate)).toBe(true);
+    expect((await request(app).post(`${base}/schedule`).send({ ...input, fingerprint: "stale" })).status).toBe(409);
+    // Tenant/market and write permissions also apply to the recovery endpoints.
+    mocks.ctx.marketId = otherMarket;
+    expect((await request(app).post(`${base}/schedule`).send({ ...input, fingerprint: preview.body.fingerprint })).status).toBe(404);
+    mocks.ctx.marketId = marketId;
+    mocks.ctx.userRole = "Standard User";
+    expect((await request(app).post(`${base}/schedule-preview`).send(input)).status).toBe(403);
+    mocks.ctx.userRole = "Analyst";
+    const applied = await request(app).post(`${base}/schedule`).send({ ...input, fingerprint: preview.body.fingerprint });
+    expect(applied.status).toBe(200);
+    expect(applied.body.scheduledCount).toBe(3);
+    const after = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id));
+    for (const post of after) {
+      expect(post.content).toBe(before.find(p => p.id === post.id)!.content);
+      expect(post.status).toBe("approved");
+      expect(post.scheduledDate).toBeInstanceOf(Date);
+      expect(post.deliveryMode).toBe("csv");
+      expect(post.publishedAt).toBeNull();
+    }
+    const { buildPostsCsv } = await import("../../services/posts-csv-export");
+    const csv = await buildPostsCsv({ posts: after, tenantDomain: domain, format: "socialpilot", tzOffset: 420 });
+    expect(csv).toContain("Mar 15, 2027 9:30 AM");
+    expect(csv).toContain("Mar 16, 2027 9:30 AM");
+    // Replaying the same commit cannot overwrite dates or schedule twice.
+    expect((await request(app).post(`${base}/schedule`).send({ ...input, fingerprint: preview.body.fingerprint })).status).not.toBe(200);
+    const result = (await request(app).get(base)).body;
+    expect(result.plan.days.map((d: any) => d.assetId)).toEqual(snapshot.plan.days.map((d: any) => d.assetId));
+    expect(result.slots.every((s: any) => s.planId === result.plan.id)).toBe(true);
+    // Retry only the missing slot; it inherits its reviewed date as a CSV draft.
+    await batch(id);
+    const [retried] = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.id, failedSlot.id));
+    expect(retried.status).toBe("draft");
+    expect(retried.scheduledDate).toBeInstanceOf(Date);
+    expect(retried.deliveryMode).toBe("csv");
+  }, 30000);
+  it("rejects a stale schedule review after a publisher claim and leaves protected posts unchanged", async () => {
+    const id = await newCampaign();
+    await request(app).post(`/api/campaigns/${id}/rotation`).send({ ...planInput(), numberOfDays: 2 });
+    await batch(id);
+    const base = `/api/campaigns/${id}/rotation`;
+    const preview = await request(app).post(`${base}/schedule-preview`).send({});
+    expect(preview.status).toBe(200);
+    const claimedId = preview.body.rows[0].postId;
+    await db.update(schema.generatedPosts).set({ publishClaimToken: "fixture-provider-claim" }).where(eq(schema.generatedPosts.id, claimedId));
+    expect((await request(app).post(`${base}/schedule`).send({ fingerprint: preview.body.fingerprint })).status).toBe(409);
+    expect((await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.campaignId, id))).every(p => !p.scheduledDate)).toBe(true);
+    const fresh = await request(app).post(`${base}/schedule-preview`).send({});
+    expect(fresh.body.rows).toHaveLength(3);
+    expect(fresh.body.protectedCount).toBe(1);
+    expect((await request(app).post(`${base}/schedule`).send({ fingerprint: fresh.body.fingerprint })).status).toBe(200);
+    const [protectedPost] = await db.select().from(schema.generatedPosts).where(eq(schema.generatedPosts.id, claimedId));
+    expect(protectedPost.scheduledDate).toBeNull();
+    expect(protectedPost.publishClaimToken).toBe("fixture-provider-claim");
+    expect(protectedPost.deliveryMode).toBeNull();
+  }, 30000);
   it("requires authoring rights and keeps bulk classification scoped and non-destructive", async () => {
     mocks.ctx.userRole = "Standard User";
     expect((await request(app).post("/api/content-topic-tags").send({ name: "Product" })).status).toBe(403);

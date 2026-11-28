@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import ContactProtectionSummary from "./ContactProtectionSummary";
+import ContactProtectionSummary, { contactEmailStatus } from "./ContactProtectionSummary";
 import type { ContactProtectionSummary as Summary } from "@shared/contact-protection-filters";
 
 afterEach(cleanup);
@@ -10,34 +10,47 @@ const empty: Summary = {
   activeHolds: [], releasedHolds: [], retainedHolds: [],
 };
 describe("contact row protection summary", () => {
-  it("never treats missing evidence or an absence of holds as permission", () => {
+  it("shows one neutral status instead of import evidence and review history", () => {
     render(<ContactProtectionSummary summary={empty} />);
-    expect(screen.getByText("No imported subscription evidence")).toBeTruthy();
-    expect(screen.getByText("No active import holds")).toBeTruthy();
-    expect(screen.getByText(/Evidence only · not permission to send/)).toBeTruthy();
+    expect(screen.getByText("No email holds")).toBeTruthy();
+    expect(screen.getByLabelText("Email status: No email holds").title).toContain("provider checks still apply");
+    expect(screen.queryByText(/Evidence only|Imported as|No imported subscription/)).toBeNull();
     expect(screen.queryByText(/sendable|eligible|ready to send/i)).toBeNull();
   });
-  it("keeps unsubscribe, historical subscription, active and reviewed holds distinct", () => {
+  it("prioritizes a real unsubscribe over historical imported statuses", () => {
     render(<ContactProtectionSummary summary={{
       ...empty, globallyUnsubscribed: true, sourceSubscriptions: ["subscribed","never_subscribed"],
       activeHolds: ["catch-all","historical_bounce"], retainedHolds: ["catch-all"],
       releasedHolds: ["no_affirmative_permission"],
     }} />);
-    for (const label of ["Globally unsubscribed","Imported as subscribed","Imported as never subscribed",
-      "Reviewed · retained: Catch-all address","Active hold: Historical bounce","Reviewed · released: No affirmative permission"]) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
+    expect(screen.getByText("Unsubscribed")).toBeTruthy();
+    expect(screen.getAllByLabelText(/Email status/)).toHaveLength(1);
+    expect(screen.queryByText(/Imported as|Reviewed/)).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByText("No active import holds")).toBeNull();
   });
   it("does not present a recovery hold as a genuine unsubscribe", () => {
     render(<ContactProtectionSummary summary={{ ...empty, recoveryHold: true }} />);
-    expect(screen.getByText("Recovery hold")).toBeTruthy();
-    expect(screen.queryByText("Globally unsubscribed")).toBeNull();
+    expect(screen.getByText("Email paused")).toBeTruthy();
+    expect(screen.queryByText("Unsubscribed")).toBeNull();
   });
   it("does not silently treat a missing projection as a clean status", () => {
     render(<ContactProtectionSummary />);
-    expect(screen.getByText(/Protection summary unavailable/)).toBeTruthy();
-    expect(screen.queryByText("No active import holds")).toBeNull();
+    expect(screen.getByText("Email status unavailable")).toBeTruthy();
+    expect(screen.queryByText("No email holds")).toBeNull();
+  });
+  it.each([
+    [["catch-all"], "Confirm mailbox"],
+    [["no_affirmative_permission", "catch-all"], "Permission needed"],
+    [["historical_bounce", "no_affirmative_permission"], "Email bounced"],
+    [["historical_complaint", "catch-all"], "Email blocked"],
+    [["invalid"], "Email blocked"],
+    [["unknown"], "Email needs review"],
+  ])("uses plain language for %j and retains all active reasons on demand", (holds, label) => {
+    const result = contactEmailStatus({ ...empty, activeHolds: holds });
+    expect(result.label).toBe(label);
+    expect(result.reason.length).toBeGreaterThan(0);
+  });
+  it("does not let old never-subscribed evidence override resolved holds", () => {
+    expect(contactEmailStatus({ ...empty, sourceSubscriptions: ["never_subscribed"], releasedHolds: ["no_affirmative_permission", "catch-all"] }).label).toBe("No email holds");
   });
 });

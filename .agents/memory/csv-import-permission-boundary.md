@@ -32,3 +32,9 @@ Import regression tests must exercise the same request-body limits as production
 **Why:** Repeating CSV column names in per-row JSON makes a modest original export substantially larger in transit. Tests with a higher parser limit passed while the production server rejected the untouched protected source before preview.
 
 **How to apply:** Test a representative full-width export through the shared production parsing boundary, retain protection columns, and verify oversized failures are understandable and occur before any writes.
+
+Known, working mailboxes may have their imported catch-all hold released by explicit administrator confirmation: one checkbox and an optional note, not a document reference or historical date.
+
+**Why:** On 2026-11-28 the user approved this narrow confirmation flow. A catch-all result expresses verification uncertainty, not proof of an invalid mailbox; confirming marketing permission separately must not imply address verification.
+
+**How to apply:** Limit the shortcut to the catch-all hold on the unchanged original address. Audit the administrator and current confirmation time, never claim external verification, and preserve permission, unsubscribe, bounce, complaint, recovery and provider/category restrictions independently. Do not send automatically.

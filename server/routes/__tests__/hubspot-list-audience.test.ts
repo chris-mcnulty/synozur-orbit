@@ -14,11 +14,14 @@
 import { describe, it, beforeEach, vi, expect } from "vitest";
 import express from "express";
 import request from "supertest";
+import { getTableName } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 
 // ── Hoisted mock state ────────────────────────────────────────────────────────
 
-const { dbQ, makeMockDb } = vi.hoisted(() => {
+const { dbQ, makeMockDb, audienceWrites } = vi.hoisted(() => {
   const dbQ: any[][] = [];
+  const audienceWrites: Array<{ table: any; values?: any; where?: any }> = [];
 
   function terminal(): any {
     const val = dbQ.shift() ?? [];
@@ -52,14 +55,23 @@ const { dbQ, makeMockDb } = vi.hoisted(() => {
     const db: any = {
       select: mkChain,
       insert: mkChain,
-      update: mkChain,
-      delete: () => ({ where: () => Promise.resolve([]) }),
+      update: (table: any) => ({
+        set: (values: any) => ({
+          where: (where: any) => {
+            audienceWrites.push({ table, values, where });
+            return terminal();
+          },
+        }),
+      }),
+      delete: (table: any) => ({
+        where: (where: any) => { audienceWrites.push({ table, where }); return terminal(); },
+      }),
       transaction: async (fn: any) => fn(db),
     };
     return db;
   }
 
-  return { dbQ, makeMockDb };
+  return { dbQ, makeMockDb, audienceWrites };
 });
 
 vi.mock("../../db", () => ({ db: makeMockDb() }));
@@ -127,10 +139,61 @@ function makeApp() {
 
 beforeEach(() => {
   dbQ.length = 0;
+  audienceWrites.length = 0;
   dispatchEmailSend.mockReset().mockResolvedValue({ sendId: "send-1", totalRecipients: 3 });
   listHubspotContactLists.mockReset();
   ensureHubspotListSegment.mockReset();
   enqueueHubspotListSegmentSync.mockReset().mockResolvedValue(3);
+});
+
+describe("recipient list rename and deletion", () => {
+  it("renames only the list with a tenant and current-market predicate", async () => {
+    dbQ.push([{ id: "list-1" }]);
+    const result = await request(makeApp()).patch("/api/email-recipient-lists/list-1")
+      .send({ name: "  New name  ", tenantDomain: "other.test", recipientCount: 0 });
+    expect(result.status).toBe(200);
+    expect(audienceWrites).toHaveLength(1);
+    expect(getTableName(audienceWrites[0].table)).toBe("email_recipient_lists");
+    expect(audienceWrites[0].values).toEqual({ name: "New name", updatedAt: expect.any(Date) });
+    const condition = new PgDialect().sqlToQuery(audienceWrites[0].where);
+    expect(condition.params).toContain("acme.example.com");
+    expect(condition.sql).toContain('"market_id" is null');
+  });
+  it.each(["", " ", 123, null, "x".repeat(201)])("rejects invalid list names: %j", async name => {
+    expect((await request(makeApp()).patch("/api/email-recipient-lists/list-1").send({ name })).status).toBe(400);
+    expect(audienceWrites).toHaveLength(0);
+  });
+  it("does not report success when renaming a missing or out-of-scope list", async () => {
+    dbQ.push([]);
+    expect((await request(makeApp()).patch("/api/email-recipient-lists/missing").send({ name: "New" })).status).toBe(404);
+  });
+  it("returns not found without deleting an out-of-scope list", async () => {
+    dbQ.push([]);
+    expect((await request(makeApp()).delete("/api/email-recipient-lists/foreign")).status).toBe(404);
+    expect(audienceWrites).toHaveLength(0);
+  });
+  it("prevents deletion of a list still used by an upcoming or active delivery", async () => {
+    dbQ.push([{ id: "list-1" }], [{ id: "active-send" }]);
+    const result = await request(makeApp()).delete("/api/email-recipient-lists/list-1");
+    expect(result.status).toBe(409);
+    expect(result.body.error).toContain("delivery");
+    expect(audienceWrites).toHaveLength(0);
+  });
+  it("deletes the list only, not contacts, suppression records, or delivery history", async () => {
+    dbQ.push([{ id: "list-1" }], [], [{ id: "list-1" }]);
+    expect((await request(makeApp()).delete("/api/email-recipient-lists/list-1")).status).toBe(200);
+    expect(audienceWrites).toHaveLength(1);
+    expect(getTableName(audienceWrites[0].table)).toBe("email_recipient_lists");
+    const condition = new PgDialect().sqlToQuery(audienceWrites[0].where);
+    expect(condition.params).toContain("acme.example.com");
+    expect(condition.sql).toContain('"market_id" is null');
+    expect(condition.sql).toContain("not exists");
+    expect(condition.sql).toContain("ab_holdback");
+  });
+  it("reports a conflict rather than success when the list changes before deletion", async () => {
+    dbQ.push([{ id: "list-1" }], [], []);
+    expect((await request(makeApp()).delete("/api/email-recipient-lists/list-1")).status).toBe(409);
+  });
 });
 
 describe("selected email test recipients", () => {

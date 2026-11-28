@@ -1,39 +1,30 @@
 import { Badge } from "@/components/ui/badge";
-import { IMPORT_HOLD_FILTERS, type ContactProtectionSummary as Summary } from "@shared/contact-protection-filters";
+import { IMPORT_HOLD_FILTERS, PERMISSION_HOLDS, type ContactProtectionSummary as Summary } from "@shared/contact-protection-filters";
 
-const sourceLabels: Record<string, string> = {
-  subscribed: "Imported as subscribed",
-  never_subscribed: "Imported as never subscribed",
-  unsubscribed: "Imported as unsubscribed",
-  unknown: "Unknown imported status",
-};
 const holdLabel = (hold: string) =>
-  IMPORT_HOLD_FILTERS.find(option => option.value === hold)?.label ?? hold.replaceAll("_", " ");
+  IMPORT_HOLD_FILTERS.find(option => option.value === hold)?.label ?? "Email needs review";
 
-/** Read-only; receives the list projection and never fetches per-contact data. */
+/** One local email status, not historical import evidence or send authorization. */
+export function contactEmailStatus(summary?: Summary) {
+  if (!summary) return { label: "Email status unavailable", reason: "Open the contact to check its email status.", blocked: false };
+  if (summary.globallyUnsubscribed) return { label: "Unsubscribed", reason: "This contact is unsubscribed from marketing email.", blocked: true };
+  if (summary.recoveryHold) return { label: "Email paused", reason: "This address has a recovery hold. Open the contact to review it.", blocked: false };
+  const holds = summary.activeHolds;
+  const reasons = holds.map(holdLabel).join("; ");
+  if (holds.some(h => ["historical_complaint", "abuse", "spamtrap", "global_suppression", "invalid", "do_not_mail"].includes(h))) {
+    return { label: "Email blocked", reason: reasons, blocked: true };
+  }
+  if (holds.includes("historical_bounce")) return { label: "Email bounced", reason: reasons, blocked: true };
+  if (holds.some(h => (PERMISSION_HOLDS as readonly string[]).includes(h))) return { label: "Permission needed", reason: reasons, blocked: false };
+  if (holds.includes("catch-all")) return { label: "Confirm mailbox", reason: reasons, blocked: false };
+  if (holds.length) return { label: "Email needs review", reason: reasons, blocked: false };
+  return { label: "No email holds", reason: "No local email holds. Subscription category and provider checks still apply when sending.", blocked: false };
+}
+
 export default function ContactProtectionSummary({ summary }: { summary?: Summary }) {
-  if (!summary) return <span className="text-xs text-muted-foreground">Protection summary unavailable — not send permission</span>;
-  return <div className="mt-1 flex max-w-md flex-wrap gap-1" aria-label="Subscription evidence and protections">
-    {summary.globallyUnsubscribed && <Badge variant="destructive">Globally unsubscribed</Badge>}
-    {summary.recoveryHold && <Badge variant="outline" className="text-amber-700 dark:text-amber-400">Recovery hold</Badge>}
-    {summary.sourceSubscriptions.length
-      ? summary.sourceSubscriptions.map(status => <Badge key={status} variant="outline"
-          title="Historical source evidence only. This is not current permission to send.">
-          {sourceLabels[status] ?? `Imported status: ${status.replaceAll("_", " ")}`}
-        </Badge>)
-      : <Badge variant="outline">No imported subscription evidence</Badge>}
-    {summary.activeHolds.length
-      ? summary.activeHolds.map(hold => <Badge key={hold} variant="outline"
-          className="text-amber-700 dark:text-amber-400">
-          {summary.retainedHolds.includes(hold) ? "Reviewed · retained" : "Active hold"}: {holdLabel(hold)}
-        </Badge>)
-      : <Badge variant="outline" title="No active import holds is not permission to send. Other delivery protections may apply.">
-          No active import holds
-        </Badge>}
-    {summary.releasedHolds.map(hold => <Badge key={`released-${hold}`} variant="secondary"
-      title="Released for this reviewed address only. Other holds, unsubscribes and provider category permission remain independent.">
-      Reviewed · released: {holdLabel(hold)}
-    </Badge>)}
-    <span className="w-full text-[10px] text-muted-foreground">Evidence only · not permission to send</span>
-  </div>;
+  const status = contactEmailStatus(summary);
+  return <Badge variant={status.blocked ? "destructive" : "outline"} className="mt-1 w-fit text-[11px] font-normal"
+    aria-label={`Email status: ${status.label}`} title={status.reason}>
+    {status.label}
+  </Badge>;
 }

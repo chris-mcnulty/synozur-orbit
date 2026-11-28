@@ -15,3 +15,9 @@ The main Contacts view should prioritize finding and managing people, not put re
 **Why:** The user called this combination confusing and rejected the need to interpret readiness dashboards before reaching contacts.
 
 **How to apply:** Keep administrative diagnostics separate from everyday contact management. Explain email restrictions in plain language at the contact or send decision where they matter. Simplifying presentation must not remove consent or delivery-risk protections.
+
+Historical import labels and review history must not compete with the contact's current email status in the default list. Keep specialized review filters optional, and show detailed reasons/history only when requested.
+
+**Why:** The user explicitly approved simplifying Contacts after a full-page rollout/evidence dashboard obscured the people they wanted to manage. Keeping the old source label prominent after a permission correction also made resolved issues appear unresolved.
+
+**How to apply:** Prioritize current actionable status and ordinary contact actions; retain historical facts without presenting them as current send restrictions. Administrative HubSpot diagnostics belong with relevant integration settings, not on the Contacts landing view.

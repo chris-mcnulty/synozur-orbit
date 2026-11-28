@@ -19,6 +19,7 @@ import { useUser } from "@/lib/userContext";
 import type { HubspotContactEnrichmentSummary } from "@/lib/hubspot-enrichment";
 import { toast } from "sonner";
 import { WritingPerspectiveSettingsCard } from "@/components/marketing/writing-perspective";
+import HubspotEmailDiagnostics from "@/components/marketing/HubspotEmailDiagnostics";
 
 interface TeamMember {
   id: string;
@@ -2583,6 +2584,7 @@ function HubspotIntegrationSection({ tenantPlan }: { tenantPlan?: string }) {
               </div>
             </div>
           )}
+          <HubspotEmailDiagnostics connected={!!status?.connected} outboundAllowed={!!status?.outboundAllowed} isAdmin />
         </div>
       )}
     </div>

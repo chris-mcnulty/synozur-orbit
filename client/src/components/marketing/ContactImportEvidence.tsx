@@ -47,6 +47,7 @@ function Evidence({ contactId, scope }: { contactId: string; scope: string }) {
   return <div className="space-y-3">
     {data.map(row => {
       const completedKey = `${row.id}:${row.currentEmail}`;
+      const mailboxKey = `${completedKey}:mailbox`;
       const result = completed[completedKey];
       const canConfirmPermission =
         row.subscription === "never_subscribed" &&
@@ -84,11 +85,26 @@ function Evidence({ contactId, scope }: { contactId: string; scope: string }) {
           previousResult={result}
           onCompleted={next => {
             if (scope !== getTabContextSnapshot()) return;
-            setCompleted(previous => ({ ...previous, [completedKey]: next }));
+            setCompleted(previous => ({
+              ...previous, [completedKey]: next, ...(previous[mailboxKey] ? { [mailboxKey]: next } : {}),
+            }));
           }}
         />}
         {!row.canReview && row.activeHolds.length > 0 &&
           <p className="mt-2 text-xs text-muted-foreground">A domain or global admin can review imported permission holds.</p>}
+        {((row.canReview && !row.unsubscribed && row.activeHolds.includes("catch-all")) || completed[mailboxKey]) &&
+          <ConfirmImportedPermission
+            key={`${scope}:${contactId}:${mailboxKey}`}
+            purpose="mailbox" contactId={contactId} scope={scope} row={row}
+            canConfirm={row.canReview && !row.unsubscribed && row.activeHolds.includes("catch-all")}
+            previousResult={completed[mailboxKey]}
+            onCompleted={next => {
+              if (scope !== getTabContextSnapshot()) return;
+              setCompleted(previous => ({
+                ...previous, [mailboxKey]: next, ...(previous[completedKey] ? { [completedKey]: next } : {}),
+              }));
+            }}
+          />}
 
         {(hasOtherHolds || row.activeHolds.includes("no_affirmative_permission") || row.reviews.length > 0) &&
           <details className="mt-3 border-t pt-2">
@@ -108,7 +124,9 @@ function Evidence({ contactId, scope }: { contactId: string; scope: string }) {
               {row.reviews.length > 0 && <details className="rounded-sm border p-2">
                 <summary className="cursor-pointer font-medium">Immutable review history ({row.reviews.length})</summary>
                 {row.reviews.map(review => <div key={review.id} className="my-2 space-y-1 break-words border-l pl-2">
-                  <p>{review.permissionBasis === "wix_admin_confirmation"
+                  <p>{review.permissionBasis === "admin_mailbox_confirmation"
+                    ? "Administrator confirmed a known, working mailbox"
+                    : review.permissionBasis === "wix_admin_confirmation"
                     ? "Administrator confirmed existing permission"
                     : `${review.decision === "release" ? "Released" : "Retained"}: ${importHoldLabel(review.hold)}`} · {new Date(review.createdAt).toLocaleString()}</p>
                   <p>Reviewer: {review.reviewerId} · Address: {review.reviewedEmail}</p>

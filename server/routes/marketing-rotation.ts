@@ -8,6 +8,7 @@ import { buildRotation, rotationInputSchema, type RotationPlan } from "@shared/c
 import { catalogAssert, catalogError, catalogScope, requireCatalogWrite, type CatalogContext, type CatalogGuard } from "./marketing-catalog";
 import { enqueueRotationChunk, reconcileMissingRotationSlots, releaseRotationRun, rotationRunProgress, rotationTiming } from "../services/catalog-rotation";
 import { guardManualAction } from "./helpers";
+import { previewRotationSchedule, rotationScheduleInput } from "../services/rotation-schedule";
 
 async function loadCampaign(id: string, ctx: CatalogContext) {
   const [campaign] = await db.select().from(campaigns).where(and(eq(campaigns.id, id), catalogScope(campaigns, ctx)));
@@ -22,7 +23,18 @@ async function snapshot(id: string, ctx: CatalogContext) {
   }
   await reconcileMissingRotationSlots(id);
   const slots = await db.select().from(campaignRotationSlots).where(eq(campaignRotationSlots.campaignId, id)).orderBy(campaignRotationSlots.date, campaignRotationSlots.socialAccountId);
-  return { plan: campaign.rotationPlan, slots, running: !!campaign.rotationRunToken, progress: rotationRunProgress(campaign.rotationRunToken) };
+  const postIds = slots.flatMap(s => s.postId ? [s.postId] : []);
+  const posts = postIds.length ? await db.select({
+    id: generatedPosts.id, scheduledDate: generatedPosts.scheduledDate, status: generatedPosts.status,
+  }).from(generatedPosts).where(and(
+    inArray(generatedPosts.id, postIds), eq(generatedPosts.campaignId, id), eq(generatedPosts.tenantDomain, ctx.tenantDomain),
+  )) : [];
+  const byId = new Map(posts.map(p => [p.id, p]));
+  return {
+    plan: campaign.rotationPlan,
+    slots: slots.map(slot => ({ ...slot, postScheduledDate: slot.postId ? byId.get(slot.postId)?.scheduledDate ?? null : null })),
+    running: !!campaign.rotationRunToken, progress: rotationRunProgress(campaign.rotationRunToken),
+  };
 }
 async function savePlan(id: string, ctx: CatalogContext, plan: RotationPlan) {
   await db.transaction(async tx => {
@@ -53,6 +65,61 @@ async function savePlan(id: string, ctx: CatalogContext, plan: RotationPlan) {
   });
 }
 export function registerRotationRoutes(app: Express, guard: CatalogGuard) {
+  // Review and commit use the same calculation. The commit locks and compares
+  // the reviewed state so approvals, publishing claims and retries cannot race it.
+  for (const preview of [true, false]) {
+    app.post(`/api/campaigns/:id/rotation/${preview ? "schedule-preview" : "schedule"}`, async (req, res) => {
+      if (!await guard(req, res, "campaigns")) return;
+      try {
+        const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+        const input = rotationScheduleInput.parse(req.body);
+        const result = await db.transaction(async tx => {
+          const [campaign] = await tx.select().from(campaigns).where(and(eq(campaigns.id, req.params.id), catalogScope(campaigns, ctx))).for("update");
+          catalogAssert(campaign && !["completed", "deleted", "archived"].includes(campaign.status), "Active campaign not found", 404);
+          catalogAssert(campaign.rotationPlan && !campaign.rotationRunToken, "Finish or cancel generation before scheduling dates", 409);
+          const plan = campaign.rotationPlan!;
+          const slots = await tx.select().from(campaignRotationSlots).where(and(eq(campaignRotationSlots.campaignId, campaign.id), eq(campaignRotationSlots.planId, plan.id))).for("update");
+          const ids = slots.flatMap(s => s.postId ? [s.postId] : []);
+          const posts = ids.length ? await tx.select().from(generatedPosts).where(and(
+            inArray(generatedPosts.id, ids), eq(generatedPosts.campaignId, campaign.id), eq(generatedPosts.tenantDomain, ctx.tenantDomain),
+          )).for("update") : [];
+          const reviewed = previewRotationSchedule(plan, slots, posts, input);
+          if (preview) return reviewed;
+          catalogAssert(typeof req.body.fingerprint === "string" && req.body.fingerprint === reviewed.fingerprint, "The rotation changed after preview. Review the dates again before applying.", 409);
+          // A new plan identity avoids transient uniqueness collisions when a
+          // date moves onto another slot's old date. Post IDs/copy stay intact.
+          const nextPlanId = input.startDate ? randomUUID() : plan.id;
+          if (input.startDate) {
+            const dayMap = new Map(plan.days.map((d, i) => [d.date, reviewed.days[i]]));
+            for (const slot of slots) {
+              const day = dayMap.get(slot.date);
+              catalogAssert(day, "Saved rotation date not found", 409);
+              await tx.update(campaignRotationSlots).set({
+                planId: nextPlanId, date: day!.date, scheduledAt: new Date(day!.scheduledAt),
+              }).where(eq(campaignRotationSlots.id, slot.id));
+            }
+          }
+          for (const row of reviewed.rows) {
+            await tx.update(generatedPosts).set({
+              scheduledDate: new Date(row.scheduledAt), exactSchedule: true,
+              // Setting dates never authorizes Orbit's automatic publisher.
+              deliveryMode: "csv", updatedAt: new Date(),
+            }).where(eq(generatedPosts.id, row.postId));
+          }
+          await tx.update(campaigns).set({
+            rotationPlan: {
+              ...plan, id: nextPlanId, days: reviewed.days, confirmed: true,
+              startDate: input.startDate ?? plan.startDate, postingTime: reviewed.postingTime, timeZone: reviewed.timeZone,
+            },
+            ...(input.startDate ? { startDate: new Date(reviewed.days[0].scheduledAt), endDate: new Date(reviewed.days.at(-1)!.scheduledAt) } : {}),
+            updatedAt: new Date(),
+          }).where(eq(campaigns.id, campaign.id));
+          return { scheduledCount: reviewed.rows.length, missing: reviewed.missing };
+        });
+        res.json(result);
+      } catch (error) { catalogError(res, error); }
+    });
+  }
   app.get("/api/campaigns/:id/rotation", async (req, res) => {
     if (!await guard(req, res, "campaigns")) return;
     try { res.json(await snapshot(req.params.id, await getRequestContext(req))); } catch (error) { catalogError(res, error); }
