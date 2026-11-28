@@ -35,6 +35,41 @@ function app(authenticated=true) {
   registerMarketingContactsRoutes(server);return server;
 }
 beforeEach(()=>{m.tenant="workspace-a.test";m.user="operator";m.role="Standard User";m.allowed=true;m.fail=false;m.writes=0;m.listConditions=[];});
+describe("bulk known-mailbox routes", () => {
+  const selection = { contacts: [{ contactId: "contact-1", expectedEmail: "known@example.test" }] };
+  it.each(["preview", "confirm"])("enforces authentication, plan access, and administrator role for %s", async action => {
+    const path = `/api/marketing-contacts/known-mailboxes/${action}`;
+    m.user = "";
+    expect((await request(app()).post(path).send(selection)).status).toBe(401);
+    m.user = "operator"; m.allowed = false;
+    expect((await request(app()).post(path).send(selection)).status).toBe(403);
+    m.allowed = true;
+    expect((await request(app()).post(path).send(selection)).status).toBe(403);
+  });
+  it("previews selected contacts and rejects forged releases or missing confirmation", async () => {
+    m.role = "Domain Admin";
+    const preview = await request(app()).post("/api/marketing-contacts/known-mailboxes/preview").send(selection);
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({ selectedCount: 1, eligibleCount: 0, skippedCount: 1 });
+    expect(preview.body.previewToken).toEqual(expect.any(String));
+    expect(m.writes).toBe(0);
+    for (const body of [
+      { ...selection, previewToken: preview.body.previewToken, confirmed: false },
+      { ...selection, previewToken: preview.body.previewToken, confirmed: true, holds: ["historical_bounce"] },
+    ]) expect((await request(app()).post("/api/marketing-contacts/known-mailboxes/confirm").send(body)).status).toBe(400);
+    expect(m.writes).toBe(0);
+  });
+  it("rejects a preview from another tenant at confirmation", async () => {
+    m.role = "Global Admin";
+    const preview = await request(app()).post("/api/marketing-contacts/known-mailboxes/preview").send(selection);
+    m.tenant = "workspace-b.test";
+    const result = await request(app()).post("/api/marketing-contacts/known-mailboxes/confirm").send({
+      ...selection, previewToken: preview.body.previewToken, confirmed: true,
+    });
+    expect(result.status).toBe(409);
+    expect(m.writes).toBe(0);
+  });
+});
 describe("separate import hold review permissions",()=>{
   const url="/api/marketing-contacts/contact/import-protections/protection/reviews";
   it("requires authentication and admin access independently of import access",async()=>{

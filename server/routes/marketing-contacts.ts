@@ -50,6 +50,7 @@ import { previewContactImport, persistContactImport, verifyImportPreview, contac
 import { canReviewImportHolds } from "@shared/contact-import-review";
 import { contactProtectionFilterSchema } from "@shared/contact-protection-filters";
 import { contactProtectionConditions, contactProtectionProjection } from "../services/contact-protection-filters";
+import { previewKnownMailboxes, confirmKnownMailboxes } from "../services/bulk-known-mailboxes";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -578,6 +579,19 @@ export function registerMarketingContactsRoutes(app: Express) {
         created: 0, updated: 0, skipped: 0, failed: req.body?.rows?.length ?? 0, processed: 0, rolledBack: true, row: err.row });
     }
   });
+
+  for (const action of ["preview", "confirm"] as const) {
+    app.post(`/api/marketing-contacts/known-mailboxes/${action}`, async (req, res) => {
+      if (!await guardContacts(req, res)) return;
+      try {
+        const ctx = await getRequestContext(req);
+        const scope = { tenant: ctx.tenantDomain, market: ctx.marketId ?? "", userId: ctx.userId, role: ctx.userRole };
+        res.json(await (action === "preview" ? previewKnownMailboxes(scope, req.body) : confirmKnownMailboxes(scope, req.body)));
+      } catch (err: any) {
+        res.status(err.statusCode ?? err.status ?? 500).json({ error: err.statusCode || err.status ? err.message : "Could not confirm these addresses. Nothing was cleared." });
+      }
+    });
+  }
 
   app.get("/api/marketing-contacts/:id/import-protections", async (req, res) => {
     if (!await guardContacts(req, res)) return;
