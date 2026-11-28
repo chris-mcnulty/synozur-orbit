@@ -33,8 +33,8 @@ Import regression tests must exercise the same request-body limits as production
 
 **How to apply:** Test a representative full-width export through the shared production parsing boundary, retain protection columns, and verify oversized failures are understandable and occur before any writes.
 
-Known, working mailboxes may have their imported catch-all hold released by explicit administrator confirmation: one checkbox and an optional note, not a document reference or historical date.
+Known, working mailboxes may have their imported catch-all hold released by explicit administrator confirmation: one checkbox and an optional note, not a document reference or historical date. A selected batch may also clear role-based warnings and secondary address-review flags caused solely by those soft warnings.
 
-**Why:** On 2026-11-28 the user approved this narrow confirmation flow. A catch-all result expresses verification uncertainty, not proof of an invalid mailbox; confirming marketing permission separately must not imply address verification.
+**Why:** On 2026-11-28 the user approved the simple catch-all confirmation, then explicitly requested bulk confirmation for addresses they know work, including role-based addresses. These warnings do not prove a mailbox is invalid; mailbox confirmation and marketing permission remain separate decisions.
 
-**How to apply:** Limit the shortcut to the catch-all hold on the unchanged original address. Audit the administrator and current confirmation time, never claim external verification, and preserve permission, unsubscribe, bounce, complaint, recovery and provider/category restrictions independently. Do not send automatically.
+**How to apply:** Keep the single-contact shortcut narrow; let the batch preview show the exact selected addresses and eligible warnings before one confirmation. Require unchanged original addresses and re-review if the preview changes. Audit the administrator and current confirmation time, never claim external verification, and preserve original import evidence plus permission, unsubscribe, bounce, complaint, recovery and provider/category restrictions independently. Do not send automatically.

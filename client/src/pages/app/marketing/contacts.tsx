@@ -77,8 +77,10 @@ import ContactImportEvidence from "@/components/marketing/ContactImportEvidence"
 import ContactProtectionSummary from "@/components/marketing/ContactProtectionSummary";
 import type { ContactProtectionSummary as ProtectionSummary } from "@shared/contact-protection-filters";
 import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
+import BulkKnownMailboxConfirmation, { type SelectedMailboxContact } from "@/components/marketing/BulkKnownMailboxConfirmation";
 import AudienceMembersPanel from "@/components/marketing/AudienceMembersPanel";
 import { useContactReviewFilters } from "@/hooks/use-contact-review-filters";
+import { Checkbox } from "@/components/ui/checkbox";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -980,6 +982,11 @@ export default function ContactsPage() {
     if (hasProtectionFilters) setShowProtectionFilters(true);
   }, [hasProtectionFilters]);
   const [selectedContact, setSelectedContact] = useState<MarketingContact | null>(null);
+  const [selectedMailboxes, setSelectedMailboxes] = useState<Record<string, SelectedMailboxContact>>({});
+  const scope = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot);
+  const filterSignature = JSON.stringify([q, lifecycle, origin, subscription, importHold, contactView]);
+  const lastFilterSignature = useRef(filterSignature);
+  const previousScope = useRef(scope);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<MarketingContact | null>(null);
   const [hubspotImportOpen, setHubspotImportOpen] = useState(false);
@@ -990,6 +997,28 @@ export default function ContactsPage() {
   const { toast } = useToast();
   const { user } = useUser();
   const canRefreshAllHubSpotContacts = user?.role === "Domain Admin" || user?.role === "Global Admin";
+  useEffect(() => {
+    if (lastFilterSignature.current !== filterSignature) {
+      lastFilterSignature.current = filterSignature;
+      setSelectedMailboxes({});
+    }
+  }, [filterSignature]);
+  useEffect(() => {
+    if (previousScope.current !== scope) {
+      previousScope.current = scope;
+      setSelectedMailboxes({});
+      setSelectedContact(null);
+      setContactEditorOpen(false);
+      setEditingContact(null);
+      setCsvImport(null);
+      setHubspotImportOpen(false);
+      setHubspotFullRefreshOpen(false);
+    }
+  }, [scope]);
+  const activeMailboxSelection =
+    previousScope.current === scope && lastFilterSignature.current === filterSignature
+      ? selectedMailboxes
+      : {};
 
   const debouncedQ = useDebouncedValue(q, 300);
 
@@ -1004,10 +1033,13 @@ export default function ContactsPage() {
     protectionFilters.importHold || protectionFilters.contactView);
 
   const { data, isLoading, isError } = useQuery<ContactsResponse>({
-    queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin, protectionFilters],
+    queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin, protectionFilters, scope],
     enabled: debouncedQ === q,
-    queryFn: async () => {
-      const res = await fetch(`/api/marketing-contacts?${params.toString()}`);
+    queryFn: async ({ signal }) => {
+      if (getTabContextSnapshot() !== scope) throw new Error("Workspace changed. Refresh contacts.");
+      const res = await fetch(`/api/marketing-contacts?${params.toString()}`, {
+        credentials: "include", headers: getTabContextHeaders(), signal,
+      });
       if (!res.ok) throw new Error("Failed to load contacts");
       return res.json();
     },
@@ -1015,6 +1047,25 @@ export default function ContactsPage() {
 
   const contacts = data?.data ?? [];
   const pagination = data?.pagination;
+  const selectableContacts = contacts.filter((contact) => !!contact.email?.trim());
+  const selectedCountOnPage = selectableContacts.filter((contact) => activeMailboxSelection[contact.id]).length;
+  const allOnPageSelected = selectableContacts.length > 0 && selectedCountOnPage === selectableContacts.length;
+  const toggleMailbox = (contact: MarketingContact, checked: boolean) => {
+    if (!canRefreshAllHubSpotContacts || !contact.email?.trim()) return;
+    setSelectedMailboxes((current) => {
+      const next = { ...current };
+      if (checked) {
+        next[contact.id] = {
+          id: contact.id,
+          email: contact.email,
+          name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email,
+        };
+      } else {
+        delete next[contact.id];
+      }
+      return next;
+    });
+  };
 
   const refreshContacts = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts"] });
@@ -1194,6 +1245,15 @@ export default function ContactsPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-0">
+                {canRefreshAllHubSpotContacts && <div className="px-4 border-b border-border">
+                  <BulkKnownMailboxConfirmation
+                    key={`${scope}:${filterSignature}`}
+                    selected={Object.values(activeMailboxSelection)}
+                    role={user?.role}
+                    scope={scope}
+                    onComplete={() => setSelectedMailboxes({})}
+                  />
+                </div>}
                 {isLoading ? (
                   <div className="flex items-center justify-center py-16">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -1216,6 +1276,27 @@ export default function ContactsPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/30">
+                          {canRefreshAllHubSpotContacts && <th className="w-10 px-3 py-2.5">
+                            <Checkbox
+                              aria-label="Select all contacts on this page"
+                              checked={allOnPageSelected ? true : selectedCountOnPage > 0 ? "indeterminate" : false}
+                              onCheckedChange={(checked) => {
+                                const nextChecked = checked === true;
+                                setSelectedMailboxes((current) => {
+                                  const next = { ...current };
+                                  selectableContacts.forEach((contact) => {
+                                    if (nextChecked) next[contact.id] = {
+                                      id: contact.id,
+                                      email: contact.email,
+                                      name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email,
+                                    };
+                                    else delete next[contact.id];
+                                  });
+                                  return next;
+                                });
+                              }}
+                            />
+                          </th>}
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">
                             Name / Email
                           </th>
@@ -1246,6 +1327,14 @@ export default function ContactsPage() {
                             className="border-b border-border last:border-0 hover:bg-muted/20 cursor-pointer transition-colors"
                             onClick={() => setSelectedContact(contact)}
                           >
+                            {canRefreshAllHubSpotContacts && <td className="w-10 px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                              <Checkbox
+                                aria-label={`Select ${contact.email}`}
+                                checked={!!activeMailboxSelection[contact.id]}
+                                disabled={!contact.email?.trim()}
+                                onCheckedChange={(checked) => toggleMailbox(contact, checked === true)}
+                              />
+                            </td>}
                             <td className="px-4 py-3">
                               <div className="flex flex-col gap-0.5">
                                 <ContactDisplayName contact={contact} />

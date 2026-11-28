@@ -1,5 +1,43 @@
 import { z } from "zod";
 
+const knownMailboxContact = z.object({
+  contactId: z.string().trim().min(1).max(200),
+  expectedEmail: z.string().trim().email().max(320).transform(value => value.toLowerCase()),
+}).strict();
+export const bulkKnownMailboxPreviewRequest = z.object({
+  contacts: z.array(knownMailboxContact).min(1).max(500),
+}).strict().refine(input => new Set(input.contacts.map(contact => contact.contactId)).size === input.contacts.length, {
+  message: "Select each contact only once",
+});
+export const bulkKnownMailboxConfirmRequest = z.object({
+  contacts: z.array(knownMailboxContact).min(1).max(500),
+  previewToken: z.string().min(1).max(2000),
+  confirmed: z.literal(true),
+  note: z.string().trim().max(4000).optional(),
+}).strict().refine(input => new Set(input.contacts.map(contact => contact.contactId)).size === input.contacts.length, {
+  message: "Select each contact only once",
+});
+export type KnownMailboxContact = z.infer<typeof knownMailboxContact>;
+export interface BulkKnownMailboxPreview {
+  selectedCount: number;
+  eligibleCount: number;
+  skippedCount: number;
+  contacts: Array<{
+    contactId: string;
+    email: string;
+    name: string | null;
+    holdsToRelease: string[];
+    status: "eligible" | "skipped";
+    reason?: string;
+  }>;
+  previewToken: string;
+}
+export interface BulkKnownMailboxResult {
+  confirmedCount: number;
+  releasedHoldCount: number;
+  skippedCount: number;
+}
+
 // A manual review records evidence; it never performs validation or provider opt-in.
 export const importHoldReviewRequest = z.object({
   hold: z.string().trim().min(1).max(100),
@@ -70,7 +108,7 @@ export interface ImportHoldReview {
   evidenceReference: string;
   evidenceSummary: string;
   evidenceObservedAt: string;
-  permissionBasis?: "new_permission" | "wix_entry_correction" | "wix_admin_confirmation" | "admin_mailbox_confirmation";
+  permissionBasis?: "new_permission" | "wix_entry_correction" | "wix_admin_confirmation" | "admin_mailbox_confirmation" | "admin_bulk_mailbox_confirmation";
   reviewedEmail: string;
   createdAt: string;
 }

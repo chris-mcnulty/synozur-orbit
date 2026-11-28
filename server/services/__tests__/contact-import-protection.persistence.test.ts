@@ -10,6 +10,7 @@ vi.mock("../../db",()=>({db:{
   transaction:(fn:any)=>m.db.transaction(fn),
 }}));
 import { persistContactImport, importedDeliveryBlocks, importedDeliveryReasons, previewContactImport, signImportPreview, verifyImportPreview, reviewImportedHold, contactImportEvidence } from "../contact-import-protection-service";
+import { previewKnownMailboxes, confirmKnownMailboxes } from "../bulk-known-mailboxes";
 const client=new pg.Client({connectionString:process.env.DATABASE_URL});
 const source=(extra:Record<string,string>={})=>({"Email 1":"p@example.test","First Name":"Person",
   "Email subscriber status":"Subscribed",ZB_Status:"valid",ZB_SubStatus:"",ZB_Validation_Timestamp:"2025-09-27",...extra});
@@ -70,6 +71,114 @@ describe.skipIf(!process.env.DATABASE_URL)("protected import real PostgreSQL per
   });
   const mailboxConfirmation = (extra: Record<string, unknown> = {}) => ({
     mode: "confirm_known_mailbox", expectedEmail: "p@example.test", confirmed: true, ...extra,
+  });
+  const bulkScope = { tenant: "a.test", market: "market-a", userId: "admin", role: "Domain Admin" };
+  const bulkSelection = async () => (await client.query("SELECT id,email FROM pg_temp.marketing_contacts ORDER BY id")).rows
+    .map(row => ({ contactId: row.id, expectedEmail: row.email }));
+  it("bulk-confirms soft warnings with one audit batch while preserving permission and other restrictions", async () => {
+    await persistContactImport(input([
+      source({ "Email 1": "catch@example.test", "Email subscriber status": "Never subscribed", ZB_Status: "catch-all" }),
+      source({ "Email 1": "role@example.test", ZB_SubStatus: "role_based" }),
+      source({ "Email 1": "bounce@example.test", ZB_Status: "catch-all", "Last activity": "Email campaign bounced" }),
+      source({ "Email 1": "clear@example.test" }),
+    ]), "a.test");
+    const contacts = await bulkSelection();
+    const preview = await previewKnownMailboxes(bulkScope, { contacts });
+    expect(preview).toMatchObject({ selectedCount: 4, eligibleCount: 3, skippedCount: 1 });
+    expect(preview.contacts.find(row => row.email === "role@example.test")?.holdsToRelease).toContain("Role-based address");
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+    const result = await confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true, note: "Known working mailboxes" });
+    expect(result).toMatchObject({ confirmedCount: 3, skippedCount: 1 });
+    const audits = (await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows;
+    expect(audits).toHaveLength(result.releasedHoldCount);
+    expect(new Set(audits.map(row => row.protection_snapshot.batchId)).size).toBe(1);
+    expect(audits.every(row => row.reviewer_id === "admin" && row.reviewer_role === "Domain Admin"
+      && row.protection_snapshot.externalVerificationPerformed === false
+      && row.protection_snapshot.reviewBasis === "admin_bulk_mailbox_confirmation")).toBe(true);
+    expect(audits.every(row => !["no_affirmative_permission", "historical_bounce", "historical_complaint"].includes(row.hold))).toBe(true);
+    expect(await importedDeliveryBlocks("a.test", ["catch@example.test", "role@example.test", "bounce@example.test"]))
+      .toEqual(new Set(["catch@example.test", "bounce@example.test"]));
+    const permission = (await client.query("SELECT subscription FROM pg_temp.contact_import_protections WHERE email='catch@example.test'")).rows[0];
+    expect(permission.subscription).toBe("never_subscribed");
+    expect((await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows).toHaveLength(0);
+    const second = await previewKnownMailboxes(bulkScope, { contacts });
+    expect(second.eligibleCount).toBe(0);
+  });
+  it("preserves unsubscribes, complaints, recovery flags, suppressions and provider-category preferences", async () => {
+    await persistContactImport(input([
+      source({ "Email 1": "unsubscribe@example.test", "Email subscriber status": "Unsubscribed", ZB_Status: "catch-all" }),
+      source({ "Email 1": "complaint@example.test", ZB_Status: "catch-all", "Last activity": "Marked email as spam" }),
+      source({ "Email 1": "recovery@example.test", ZB_Status: "catch-all" }),
+    ]), "a.test");
+    await client.query("UPDATE pg_temp.marketing_contacts SET email_opt_out_source='recovery_hold' WHERE email='recovery@example.test'");
+    await client.query("INSERT INTO pg_temp.email_suppressions(tenant_domain,email,reason,source) VALUES('a.test','recovery@example.test','recovery_hold','test')");
+    await client.query("INSERT INTO pg_temp.email_subscription_preferences VALUES('a.test','recovery@example.test',now())");
+    const before = (await client.query("SELECT email,email_opt_out,email_opt_out_source FROM pg_temp.marketing_contacts ORDER BY email")).rows;
+    const contacts = await bulkSelection();
+    const preview = await previewKnownMailboxes(bulkScope, { contacts });
+    expect(preview.contacts.find(row => row.email === "unsubscribe@example.test")?.status).toBe("skipped");
+    await confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true });
+    expect((await client.query("SELECT email,email_opt_out,email_opt_out_source FROM pg_temp.marketing_contacts ORDER BY email")).rows).toEqual(before);
+    expect((await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows).toHaveLength(1);
+    expect((await client.query("SELECT * FROM pg_temp.email_suppressions")).rows).toHaveLength(2);
+    const auditHolds = (await client.query("SELECT hold FROM pg_temp.contact_import_hold_reviews")).rows.map(row => row.hold);
+    expect(auditHolds).not.toContain("historical_complaint");
+    expect(await importedDeliveryBlocks("a.test", ["unsubscribe@example.test", "complaint@example.test"]))
+      .toEqual(new Set(["unsubscribe@example.test", "complaint@example.test"]));
+  });
+  it.each(["tenant", "market", "userId"] as const)("binds the bulk preview to its %s", async key => {
+    await held();
+    const contacts = await bulkSelection();
+    const preview = await previewKnownMailboxes(bulkScope, { contacts });
+    await expect(confirmKnownMailboxes({ ...bulkScope, [key]: "other" }, { contacts, previewToken: preview.previewToken, confirmed: true }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("rejects changed addresses and new imported warnings without clearing any reviewed contact", async () => {
+    const p = await held();
+    const contacts = await bulkSelection();
+    const preview = await previewKnownMailboxes(bulkScope, { contacts });
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='changed@example.test' WHERE id=$1", [p.contact_id]);
+    await expect(confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true })).rejects.toMatchObject({ statusCode: 409 });
+    const changed = await previewKnownMailboxes(bulkScope, { contacts: [{ contactId: p.contact_id, expectedEmail: "changed@example.test" }] });
+    expect(changed.eligibleCount).toBe(0);
+    await client.query("UPDATE pg_temp.marketing_contacts SET email='p@example.test' WHERE id=$1", [p.contact_id]);
+    await persistContactImport(input([source({ ZB_Status: "invalid" })]), "a.test");
+    await expect(confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("rejects unconfirmed, oversized, duplicate and forged bulk requests", async () => {
+    await held();
+    const contacts = await bulkSelection();
+    const preview = await previewKnownMailboxes(bulkScope, { contacts });
+    for (const body of [
+      { contacts, previewToken: preview.previewToken, confirmed: false },
+      { contacts, previewToken: preview.previewToken, confirmed: true, holds: ["historical_bounce"] },
+      { contacts, previewToken: preview.previewToken, confirmed: true, note: "x".repeat(4001) },
+    ]) await expect(confirmKnownMailboxes(bulkScope, body)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(previewKnownMailboxes(bulkScope, { contacts: [...contacts, ...contacts] })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(previewKnownMailboxes(bulkScope, { contacts: Array.from({ length: 501 }, (_, i) => ({ contactId: `id-${i}`, expectedEmail: "p@example.test" })) }))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken + "x", confirmed: true })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(previewKnownMailboxes({ ...bulkScope, role: "Standard User" }, { contacts })).rejects.toMatchObject({ statusCode: 403 });
+    expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+  });
+  it("prevents replay and rolls back the entire batch on a database write failure", async () => {
+    await persistContactImport(input([
+      source({ "Email 1": "first@example.test", ZB_Status: "catch-all" }),
+      source({ "Email 1": "second@example.test", ZB_SubStatus: "role_based" }),
+    ]), "a.test");
+    const contacts = await bulkSelection();
+    const preview = await previewKnownMailboxes(bulkScope, { contacts });
+    await client.query("ALTER TABLE pg_temp.contact_import_hold_reviews ADD CONSTRAINT bulk_test_failure CHECK (hold <> 'role_based')");
+    try {
+      await expect(confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true })).rejects.toThrow();
+      expect((await client.query("SELECT * FROM pg_temp.contact_import_hold_reviews")).rows).toHaveLength(0);
+    } finally { await client.query("ALTER TABLE pg_temp.contact_import_hold_reviews DROP CONSTRAINT bulk_test_failure"); }
+    await confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true });
+    const count = (await client.query("SELECT count(*) AS n FROM pg_temp.contact_import_hold_reviews")).rows[0].n;
+    await expect(confirmKnownMailboxes(bulkScope, { contacts, previewToken: preview.previewToken, confirmed: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await client.query("SELECT count(*) AS n FROM pg_temp.contact_import_hold_reviews")).rows[0].n).toBe(count);
   });
   it("captures only current import reasons, scoped to the original/current address and tenant", async () => {
     const record = await held();

@@ -124,7 +124,7 @@ function Evidence({ contactId, scope }: { contactId: string; scope: string }) {
               {row.reviews.length > 0 && <details className="rounded-sm border p-2">
                 <summary className="cursor-pointer font-medium">Immutable review history ({row.reviews.length})</summary>
                 {row.reviews.map(review => <div key={review.id} className="my-2 space-y-1 break-words border-l pl-2">
-                  <p>{review.permissionBasis === "admin_mailbox_confirmation"
+                  <p>{["admin_mailbox_confirmation", "admin_bulk_mailbox_confirmation"].includes(review.permissionBasis ?? "")
                     ? "Administrator confirmed a known, working mailbox"
                     : review.permissionBasis === "wix_admin_confirmation"
                     ? "Administrator confirmed existing permission"
