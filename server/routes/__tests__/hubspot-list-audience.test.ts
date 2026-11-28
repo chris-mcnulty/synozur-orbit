@@ -196,6 +196,28 @@ describe("recipient list rename and deletion", () => {
   });
 });
 
+describe("saved send exclusion reporting", () => {
+  it("adds counts for recorded exclusions to the send list without rewriting its attempted count", async () => {
+    dbQ.push([{ id: "send-1", totalRecipients: 3, sentCount: 3, failedCount: 0, createdAt: "2026-11-28T19:35:00Z" }], [],
+      [{ sendId: "send-1", known: 4, skipped: 1 }]);
+    const result = await request(makeApp()).get("/api/email-sends");
+    expect(result.status).toBe(200);
+    expect(result.body[0]).toMatchObject({ totalRecipients: 3, selectedRecipientCount: 4, skippedCount: 1, sentCount: 3, failedCount: 0 });
+  });
+  it("returns the held recipient and its saved reason in send details", async () => {
+    const recipients = [
+      ...["one", "two", "three"].map(email => ({ email: `${email}@example.test`, status: "sent" })),
+      { email: "held@example.test", status: "suppressed", suppressionReason: "import_protection", errorMessage: "Catch-all address" },
+    ];
+    dbQ.push([{ id: "send-1", totalRecipients: 3, sentCount: 3, failedCount: 0 }], recipients, [], [{ count: 0 }], []);
+    const result = await request(makeApp()).get("/api/email-sends/send-1");
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ selectedRecipientCount: 4, skippedCount: 1, totalRecipients: 3, failedCount: 0 });
+    expect(result.body.recipients).toHaveLength(4);
+    expect(result.body.recipients[3]).toMatchObject({ status: "suppressed", errorMessage: "Catch-all address" });
+  });
+});
+
 describe("selected email test recipients", () => {
   it("rejects a recipient list outside the active tenant or market", async () => {
     dbQ.push([{ id: "email-1", status: "approved" }], []);

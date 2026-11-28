@@ -9,7 +9,7 @@ vi.mock("../../db",()=>({db:{
   execute:(q:any)=>m.db.execute(q),
   transaction:(fn:any)=>m.db.transaction(fn),
 }}));
-import { persistContactImport, importedDeliveryBlocks, previewContactImport, signImportPreview, verifyImportPreview, reviewImportedHold, contactImportEvidence } from "../contact-import-protection-service";
+import { persistContactImport, importedDeliveryBlocks, importedDeliveryReasons, previewContactImport, signImportPreview, verifyImportPreview, reviewImportedHold, contactImportEvidence } from "../contact-import-protection-service";
 const client=new pg.Client({connectionString:process.env.DATABASE_URL});
 const source=(extra:Record<string,string>={})=>({"Email 1":"p@example.test","First Name":"Person",
   "Email subscriber status":"Subscribed",ZB_Status:"valid",ZB_SubStatus:"",ZB_Validation_Timestamp:"2025-09-27",...extra});
@@ -70,6 +70,21 @@ describe.skipIf(!process.env.DATABASE_URL)("protected import real PostgreSQL per
   });
   const mailboxConfirmation = (extra: Record<string, unknown> = {}) => ({
     mode: "confirm_known_mailbox", expectedEmail: "p@example.test", confirmed: true, ...extra,
+  });
+  it("captures only current import reasons, scoped to the original/current address and tenant", async () => {
+    const record = await held();
+    const before = await importedDeliveryReasons("a.test", ["P@example.test"]);
+    expect(before.get("p@example.test")).toContain("Catch-all");
+    expect(before.get("p@example.test")).toContain("permission");
+    await reviewImportedHold("a.test", record.contact_id, record.id, reviewer, review());
+    const after = await importedDeliveryReasons("a.test", ["p@example.test"]);
+    expect(after.get("p@example.test")).toBe("Catch-all address");
+    expect((await importedDeliveryReasons("b.test", ["p@example.test"])).size).toBe(0);
+    expect((await importedDeliveryReasons("a.test", [])).size).toBe(0);
+    // A saved send-time explanation must not change when a later review clears the hold.
+    await reviewImportedHold("a.test", record.contact_id, record.id, reviewer, review("catch-all"));
+    expect((await importedDeliveryReasons("a.test", ["p@example.test"])).size).toBe(0);
+    expect(after.get("p@example.test")).toBe("Catch-all address");
   });
   it("releases only catch-all with a truthful administrator attestation, without subscribing or sending", async () => {
     const p = await held();

@@ -79,6 +79,7 @@ import { preferenceCenterHtml, renderPublicEmailPage, type EmailPageBrand } from
 import { secureEmailBaseUrl } from "../services/email-public-origin";
 import { recordRecipientFirstClick } from "../services/email-recipient-clicks";
 import { buildExternalSendRow, mergeSendHistory } from "../services/email-sends-history-core";
+import { emailSendReportingCounts, emailSendRecipientCounts } from "../services/email-send-reporting";
 import {
   alignOAuthResultToExistingIdentity,
   consolidateDuplicateConnectionsFromOAuth,
@@ -1693,7 +1694,19 @@ export function registerMarketingDeliveryRoutes(app: Express) {
       ))
       .orderBy(desc(generatedEmails.sentAt))
       .limit(100);
-    res.json(mergeSendHistory(rows, externals.map(buildExternalSendRow)));
+    const recordedCounts = rows.length ? await db.select({
+      sendId: emailSendRecipients.sendId,
+      known: sql<number>`count(distinct lower(${emailSendRecipients.email}))::int`,
+      skipped: sql<number>`count(distinct lower(${emailSendRecipients.email})) filter (where ${emailSendRecipients.status} = 'suppressed')::int`,
+    }).from(emailSendRecipients).where(and(
+      eq(emailSendRecipients.tenantDomain, ctx.tenantDomain),
+      inArray(emailSendRecipients.sendId, rows.map(row => row.id)),
+    )).groupBy(emailSendRecipients.sendId) : [];
+    const countsBySend = new Map(recordedCounts.map(row => [row.sendId, row]));
+    res.json(mergeSendHistory(rows.map(row => {
+      const counts = countsBySend.get(row.id);
+      return { ...row, ...emailSendReportingCounts(row.totalRecipients, counts?.known ?? 0, counts?.skipped ?? 0) };
+    }), externals.map(buildExternalSendRow)));
   });
 
   app.get("/api/email-sends/:id", async (req, res) => {
@@ -1754,7 +1767,7 @@ export function registerMarketingDeliveryRoutes(app: Express) {
       status: emailSendRecipients.hsSyncStatus,
       count: sql<number>`count(*)::int`,
     }).from(emailSendRecipients)
-      .where(eq(emailSendRecipients.sendId, send.id))
+      .where(and(eq(emailSendRecipients.sendId, send.id), notInArray(emailSendRecipients.status, ["suppressed"])))
       .groupBy(emailSendRecipients.hsSyncStatus);
     const hubspotSync = { resolved: 0, skipped: 0, pending: 0, error: 0 };
     for (const row of syncRows) {
@@ -1793,7 +1806,7 @@ export function registerMarketingDeliveryRoutes(app: Express) {
       ...r,
       isActiveProspect: r.email ? activeProspectEmailSet.has(r.email.toLowerCase()) : false,
     }));
-    res.json({ ...send, recipients: recipientsWithProspectFlag, hubspotSync, suppressedProspectCount });
+    res.json({ ...send, ...emailSendRecipientCounts(send.totalRecipients, recipients), recipients: recipientsWithProspectFlag, hubspotSync, suppressedProspectCount });
   });
 
   // Prospect check — UI calls this when a list is selected so we can warn the

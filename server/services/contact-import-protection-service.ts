@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { classifyContactImport, summarizeContactImport, type ContactImportInput, type ImportDecision } from "@shared/contact-import";
+import { IMPORT_HOLD_FILTERS } from "@shared/contact-protection-filters";
 import {
   canReviewImportHolds, importHoldEvidenceType, importHoldReviewRequest,
   importPermissionConfirmationRequest, importMailboxConfirmationRequest, importHoldLabel, type ImportHoldReviewInput,
@@ -46,6 +47,37 @@ export async function importedDeliveryBlocks(tenant: string, emails: string[], e
       )))
   `);
   return new Set((result.rows as { email: string }[]).map(r => r.email));
+}
+
+/** Capture current import-block explanations for the send ledger, never as permission. */
+export async function importedDeliveryReasons(tenant: string, emails: string[], executor: Pick<typeof db, "execute"> = db): Promise<Map<string, string>> {
+  if (!emails.length) return new Map();
+  const result = await executor.execute(sql`
+    SELECT DISTINCT lower(address.email) AS email, reasons.reason
+    FROM contact_import_protections p
+    LEFT JOIN marketing_contacts c ON c.id=p.contact_id AND c.tenant_domain=p.tenant_domain
+    CROSS JOIN LATERAL (VALUES (p.email),(c.email)) address(email)
+    CROSS JOIN LATERAL (
+      SELECT 'unsubscribe' AS reason WHERE p.unsubscribed
+      UNION ALL
+      SELECT held.hold FROM jsonb_array_elements_text(p.holds) held(hold)
+      WHERE NOT EXISTS (SELECT 1 FROM contact_import_hold_reviews r
+        WHERE r.tenant_domain=p.tenant_domain AND r.protection_id=p.id AND r.contact_id=p.contact_id
+          AND r.hold=held.hold AND r.decision='release'
+          AND r.reviewed_email=lower(address.email)
+          AND r.reviewed_email=lower(COALESCE(c.email,p.email)))
+    ) reasons
+    WHERE p.tenant_domain=${tenant} AND lower(address.email) IN (${sql.join(emails.map(e => sql`${e.trim().toLowerCase()}`), sql`,`)})
+    ORDER BY email, reasons.reason
+  `);
+  const grouped = new Map<string, string[]>();
+  for (const row of result.rows as { email: string; reason: string }[]) {
+    const labels = grouped.get(row.email) ?? [];
+    labels.push(row.reason === "unsubscribe" ? "Unsubscribed from marketing email"
+      : IMPORT_HOLD_FILTERS.find(option => option.value === row.reason)?.label ?? importHoldLabel(row.reason));
+    grouped.set(row.email, labels);
+  }
+  return new Map([...grouped].map(([email, labels]) => [email, [...new Set(labels)].join("; ")]));
 }
 /** A local diagnostic, never cached authorization or a provider consent check. */
 export async function contactEmailRestrictions(tenant: string, contactId: string, executor: Pick<typeof db, "execute"> = db): Promise<string[]> {

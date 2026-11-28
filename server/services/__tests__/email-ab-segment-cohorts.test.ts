@@ -99,7 +99,8 @@ vi.mock("../hubspot-timeline", () => ({ pushSentEventsForSend: vi.fn() }));
 
 const pullSubscriptionStatus = vi.hoisted(() => vi.fn());
 const importedDeliveryBlocks = vi.hoisted(() => vi.fn());
-vi.mock("../contact-import-protection-service", () => ({ importedDeliveryBlocks }));
+const importedDeliveryReasons = vi.hoisted(() => vi.fn());
+vi.mock("../contact-import-protection-service", () => ({ importedDeliveryBlocks, importedDeliveryReasons }));
 vi.mock("../hubspot-email-sync", () => ({
   pullSubscriptionStatus,
   requireHubspotConsent: async (...args: unknown[]) => (await pullSubscriptionStatus(...args)).optedOut,
@@ -143,6 +144,7 @@ beforeEach(() => {
   vi.mocked(sgMail.send).mockClear();
   pullSubscriptionStatus.mockReset().mockResolvedValue({ optedOut: new Set() });
   importedDeliveryBlocks.mockReset().mockResolvedValue(new Set());
+  importedDeliveryReasons.mockReset().mockResolvedValue(new Map());
   resolveMarketingSegmentContacts.mockReset();
   resolveSegmentContacts.mockReset();
 });
@@ -259,7 +261,10 @@ describe("dispatchEmailSend — A/B test with a segment audience", () => {
 
     // Cohorts cover every deliverable member exactly once; suppressed and
     // opted-out contacts never appear.
-    const assigned = state.insertedRecipients.flat();
+    const assigned = state.insertedRecipients.flat().filter(r => r.status === "pre_assigned");
+    const skipped = state.insertedRecipients.flat().filter(r => r.status === "suppressed");
+    expect(skipped.map(r => r.email).sort()).toEqual(["optout@example.com", "suppressed@example.com"]);
+    expect(skipped.every(r => r.sendId === state.insertedSends[0].id)).toBe(true);
     const emails = assigned.map(r => r.email).sort();
     expect(emails).toEqual(members.map(m => m.email).sort());
     expect(assigned.every(r => r.status === "pre_assigned")).toBe(true);
@@ -290,6 +295,44 @@ describe("dispatchEmailSend — A/B test with a segment audience", () => {
 });
 
 describe("resolveDeliveryRecipients — delivery-time recipient assembly", () => {
+  it("retains a catch-all exclusion beside three real deliveries in a normal send", async () => {
+    vi.stubEnv("REPLIT_CONNECTORS_HOSTNAME", "connector.invalid");
+    vi.stubEnv("REPL_IDENTITY", "test-only");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ json: async () => ({
+      items: [{ settings: { api_key: "test-only", from_email: "sender@example.test" } }],
+    }) }));
+    vi.mocked(sgMail.send).mockResolvedValue([{ headers: { "x-message-id": "fixture" } }] as any);
+    try {
+      state.selectQ.push([{ plan: "enterprise" }], [{ mailingAddress: "1 Main St" }], [], []);
+      importedDeliveryBlocks.mockResolvedValue(new Set(["held@example.test"]));
+      importedDeliveryReasons.mockResolvedValue(new Map([["held@example.test", "Catch-all address"]]));
+      const result = await deliverEmailSend({
+        ...baseOpts(), segmentId: null,
+        email: { ...email, abTestEnabled: false, subject: "Fixture", htmlBody: "", textBody: "Fixture" },
+        workflowRecipients: ["one", "two", "three", "held"].map(name => ({ email: `${name}@example.test`, name: null })),
+      });
+      expect(result).toMatchObject({ totalRecipients: 3, sentCount: 3, failedCount: 0 });
+      expect(sgMail.send).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(sgMail.send).mock.calls.some(([message]: any[]) => message.to === "held@example.test")).toBe(false);
+      expect(state.insertedRecipients.flat()).toHaveLength(4);
+      expect(state.insertedRecipients.flat().filter(r => r.status === "suppressed")).toEqual([
+        expect.objectContaining({ email: "held@example.test", suppressionReason: "import_protection", errorMessage: "Catch-all address" }),
+      ]);
+    } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
+  });
+  it("records an all-skipped ordinary audience without a failure or provider call", async () => {
+    state.selectQ.push([{ plan: "enterprise" }], [{ mailingAddress: "1 Main St" }], [], []);
+    importedDeliveryBlocks.mockResolvedValue(new Set(["held@example.test"]));
+    importedDeliveryReasons.mockResolvedValue(new Map([["held@example.test", "Catch-all address"]]));
+    const result = await deliverEmailSend({
+      ...baseOpts(), segmentId: null, email: { ...email, abTestEnabled: false },
+      workflowRecipients: [{ email: "held@example.test", name: null }],
+    });
+    expect(result).toMatchObject({ totalRecipients: 0, sentCount: 0, failedCount: 0 });
+    expect(state.insertedRecipients.flat()).toEqual([expect.objectContaining({ status: "suppressed", errorMessage: "Catch-all address" })]);
+    expect(state.updates.some(update => update.status === "failed")).toBe(false);
+    expect(sgMail.send).not.toHaveBeenCalled();
+  });
   it.each(["B", "holdback"])("blocks a delayed %s cohort when fresh HubSpot consent becomes unavailable", async variant => {
     state.selectQ.push([{plan:"enterprise"}],[{mailingAddress:"1 Main St"}],
       [{email:"late-change@example.com",name:null}],[],[]);
@@ -308,7 +351,7 @@ describe("resolveDeliveryRecipients — delivery-time recipient assembly", () =>
     const result=await deliverEmailSend({...baseOpts(),abVariantLabel:"B"},"queued-cohort");
     expect(result.sentCount).toBe(0);
     expect(result.suppressed).toContainEqual({email:"late-change@example.com",reason:"hubspot_optout"});
-    expect(state.insertedRecipients.flat()).toHaveLength(0);
+    expect(state.insertedRecipients.flat()).toEqual([expect.objectContaining({ email: "late-change@example.com", status: "suppressed", suppressionReason: "hubspot_optout" })]);
   });
 
   it("delivers ONLY the pre-assigned cohort and never re-resolves the segment", async () => {
@@ -360,17 +403,18 @@ describe("resolveDeliveryRecipients — delivery-time recipient assembly", () =>
     expect(result.suppressed?.map(s => s.email)).toContain("late-optout@example.com");
     // Cohort was used (no audience re-resolution) — suppression alone emptied it.
     expect(resolveMarketingSegmentContacts).not.toHaveBeenCalled();
-    // No recipients were inserted/delivered for the opted-out contact.
-    expect(state.insertedRecipients.flat()).toHaveLength(0);
+    // The exclusion is recorded, but never queued or delivered.
+    expect(state.insertedRecipients.flat()).toEqual([expect.objectContaining({ email: "late-optout@example.com", status: "suppressed", suppressionReason: "email_opt_out" })]);
   });
   it("rechecks imported holds for an already queued cohort before any provider delivery", async () => {
     state.selectQ.push([{plan:"enterprise"}], [{mailingAddress:"1 Main St",name:"Acme"}],
       [{email:"held@example.test",name:null}], [], []);
     importedDeliveryBlocks.mockResolvedValue(new Set(["held@example.test"]));
+    importedDeliveryReasons.mockResolvedValue(new Map([["held@example.test", "Catch-all address"]]));
     const result=await deliverEmailSend({...baseOpts(),abVariantLabel:"B"},"send-held");
     expect(result.sentCount).toBe(0);
     expect(result.suppressed).toContainEqual({email:"held@example.test",reason:"import_protection"});
-    expect(state.insertedRecipients.flat()).toHaveLength(0);
+    expect(state.insertedRecipients.flat()).toEqual([expect.objectContaining({ email: "held@example.test", status: "suppressed", suppressionReason: "import_protection", errorMessage: "Catch-all address" })]);
     expect(sgMail.send).not.toHaveBeenCalled();
   });
   it("blocks a hold committed after audience preparation immediately before the provider call", async () => {
@@ -388,7 +432,8 @@ describe("resolveDeliveryRecipients — delivery-time recipient assembly", () =>
       expect(importedDeliveryBlocks).toHaveBeenCalledTimes(2);
       expect(result.sentCount).toBe(0);
       expect(result.suppressed).toContainEqual({email:"late-held@example.test",reason:"import_protection"});
-      expect(state.updates).toContainEqual({status:"suppressed",suppressionReason:"import_protection"});
+      expect(state.updates).toContainEqual(expect.objectContaining({status:"suppressed",suppressionReason:"import_protection"}));
+      expect(result.totalRecipients).toBe(0);
       expect(sgMail.send).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();vi.unstubAllGlobals();
