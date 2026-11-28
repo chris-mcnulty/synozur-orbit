@@ -22,3 +22,11 @@ Shared brand defaults must not silently replace existing account-specific voice 
 **Why:** The user approved a shared-default proposal that explicitly preserved account choices and allowed an individual generation to override the default. A personal-brand default is not authorization to revoice another publishing identity.
 
 **How to apply:** Treat defaults as workspace configuration, not hardcoded brand-name detection or facts extracted from source text. Distinguish an explicit account choice from an account opting into inheritance; apply the user's per-generation selection first.
+
+## Fundraiser voice
+
+For Cascadia charity campaigns, write as the artist inviting people to help, not an analyst evaluating cause-driven commerce. Prefer a source-supported personal reason, the actual scene in the photograph, and a plain request. Do not force trend commentary, buyer-decision analysis, repeated size/price catalogs, or invented first-person sentiments into every post.
+
+**Why:** On 2026-11-28 the user compared generated fundraiser posts with their own blog and rejected the robotic framing, including explanations of how readers should evaluate the offer. The difference was viewpoint and purpose, not merely a list of prohibited words.
+
+**How to apply:** Let actual stories provide the variety across posts; preserve natural cadence, honest uncertainty and practical details where useful. Keep donation terms exact rather than converting “proceeds” into revenue or profit. A newly supplied blog can ground its anecdotes, offer and motivations only when explicitly included as a source; never import those facts through a style guide or apply this feedback as an automatic rewrite of saved or scheduled posts.
