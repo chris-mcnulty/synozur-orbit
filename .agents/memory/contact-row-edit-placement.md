@@ -21,3 +21,11 @@ Historical import labels and review history must not compete with the contact's 
 **Why:** The user explicitly approved simplifying Contacts after a full-page rollout/evidence dashboard obscured the people they wanted to manage. Keeping the old source label prominent after a permission correction also made resolved issues appear unresolved.
 
 **How to apply:** Prioritize current actionable status and ordinary contact actions; retain historical facts without presenting them as current send restrictions. Administrative HubSpot diagnostics belong with relevant integration settings, not on the Contacts landing view.
+
+## People are not email addresses
+
+A contact may remain useful as a person even without a working email or LinkedIn URL. Removing a bounced address should not require deleting the relationship, and ordinary notes and audience memberships belong in contact management.
+
+**Why:** On 2026-11-28 the user described keeping an old friend after a bounce and explicitly rejected being unable to save a blank email or delete the contact.
+
+**How to apply:** Preserve a stable person identity and relationship context independently from delivery eligibility. Keep clearing email, removing audience membership and deleting the contact as distinct actions with clear consequences; none authorizes erasing an old address's unsubscribe or bounce restrictions.

@@ -69,7 +69,8 @@ export function writingPerspectiveInstruction(perspective?: WritingPerspective |
   return [
     "## Writing perspective (narrator style, not a factual source)",
     voice[perspective],
-    "This explicit perspective takes priority over conflicting stylistic suggestions elsewhere, but never over factual accuracy or source-only restrictions.",
+    "This explicit perspective overrides conflicting narrator choices only, never factual accuracy or source-only restrictions.",
+    "Retain the rest of the brand: its editorial approach, tone, style, phrase preferences, examples, emoji and hashtag policies, and campaign context. Adapt only the narrator when an example uses different pronouns; choosing first person is not a request for a generic personal voice or a replacement brand.",
     "Preserve the original speaker in quotations and third-party attribution. Never turn another person's work, opinions or experiences into the narrator's.",
     "Do not invent personal memories, creative intent, capture conditions, ownership, feelings or experiences to create first-person copy. Use first-person claims only where the supplied source supports attribution to this narrator; otherwise use a restrained, source-supported observation.",
     "Keep the existing editorial quality and specificity. Do not add empty I think/I believe phrases, unsupported opinions, or extra promotional language merely to signal perspective.",

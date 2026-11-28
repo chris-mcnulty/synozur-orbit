@@ -1,9 +1,10 @@
-import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide, isCascadiaAccount, CASCADIA_CONTENT_ANGLES, socialCaptionForDelivery } from "../services/social-editorial-policy";
+import { INSTAGRAM_EDITORIAL_GUIDE, socialCaptionForDelivery } from "../services/social-editorial-policy";
 import { unusedSocialPostsWhere } from "../services/unused-social-posts";
 import { deleteSocialPost, POST_DELETE_PUBLISH_CONFLICT } from "../services/delete-social-post";
 import { writingPerspectiveSelectionSchema, writingPerspectiveInstruction, type WritingPerspectiveSelection } from "@shared/writing-perspective";
 import { resolveTenantWritingPerspective } from "../services/writing-perspective";
-import { fetchVoiceProfile } from "../services/voice-service";
+import { buildSystemPrompt, fetchVoiceProfile } from "../services/voice-service";
+import { mergeSocialEditorialSettings } from "@shared/social-editorial-guidance";
 /**
  * Saturn Marketing Integration Routes
  *
@@ -114,7 +115,7 @@ import {
   SOCIAL_POST_NO_SLOP_RULES,
 } from "../services/social-post-writing-quality";
 import { ensureSocialCopyQuality, SocialCopyQualityError } from "../services/social-copy-quality";
-import { applyPlatformRules, buildFallbackVariants, buildSocialPostPrompt, CONTENT_ANGLES, extractJsonVariants, finalizeSocialCopy, getPlatformGuide, mergeCampaignHashtags, trackSocialPostLinks } from "../services/social-post-engine";
+import { anglesForAccount, applyPlatformRules, buildFallbackVariants, buildSocialPostPrompt, extractJsonVariants, finalizeSocialCopy, getPlatformGuide, mergeCampaignHashtags, trackSocialPostLinks } from "../services/social-post-engine";
 import { registerCatalogRoutes } from "./marketing-catalog";
 import { registerNewsletterReadRoutes } from "./newsletter-management";
 import { canonicalCatalogUrl, mergeAssetTags, normalizeTopics } from "@shared/catalog";
@@ -2444,6 +2445,8 @@ export function registerSaturnMarketingRoutes(app: Express) {
       useBrandWritingPerspective: true,
       toneAttributes: null,
       styleGuidance: null,
+      editorialApproach: "auto",
+      editorialGuidance: null,
       forbiddenPhrases: null,
       preferredPhrases: null,
       emojiPolicy: "sparing",
@@ -2466,6 +2469,12 @@ export function registerSaturnMarketingRoutes(app: Express) {
     const profile = await loadVoiceProfile(account.id);
 
     const body = req.body ?? {};
+    let editorialSettings: ReturnType<typeof mergeSocialEditorialSettings>;
+    try {
+      editorialSettings = mergeSocialEditorialSettings(profile, body);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
     if (body.useBrandWritingPerspective !== undefined && typeof body.useBrandWritingPerspective !== "boolean") {
       return res.status(400).json({error:"Use brand writing perspective must be true or false"});
     }
@@ -2546,6 +2555,7 @@ export function registerSaturnMarketingRoutes(app: Express) {
     const values = {
       socialAccountId: account.id,
       tenantDomain: ctx.tenantDomain,
+      ...editorialSettings,
       person,
       authorPerspective,
       useBrandWritingPerspective,
@@ -4234,9 +4244,9 @@ export function registerSaturnMarketingRoutes(app: Express) {
 
         if (aiPolish) {
           try {
-            const accountPerspective = await resolveTenantWritingPerspective(
-              ctx.tenantDomain, undefined, await fetchVoiceProfile(account.id),
-            );
+            const profile = await fetchVoiceProfile(account.id);
+            const accountPerspective = await resolveTenantWritingPerspective(ctx.tenantDomain, undefined, profile);
+            const accountVoice = buildSystemPrompt({ account, profile, frameworks: [], platform: account.platform, writingPerspective: accountPerspective });
             const platformGuide = getPlatformGuide(account.platform);
             const polishPrompt = `You are an expert social media copywriter. Adapt the following post text for ${account.platform} (account: "${account.accountName}").
 
@@ -4248,7 +4258,7 @@ RULES:
 5. Do NOT add placeholder text or instructions.
 6. ${account.platform === "instagram" ? "No URLs in the caption; keep source links out of Instagram copy." : "Include any URL ONCE only — never duplicate it in the post."}
 
-${accountEditorialGuide(account.accountName)}
+${accountVoice}
 
 ${groundingContext ? `## Brand Guidelines\n${groundingContext}\n\n` : ""}## Platform Guidelines
 ${platformGuide}
@@ -6625,7 +6635,8 @@ async function generatePostsAsync(
 
     // (Coverage is computed post-truncation from persisted rows below.)
 
-    let accountPerspectiveInstruction = "";
+    let accountVoiceInstructions = "";
+    let accountProfile: Awaited<ReturnType<typeof fetchVoiceProfile>> = null;
     let accountPerspective: Awaited<ReturnType<typeof resolveTenantWritingPerspective>> = null;
     // Helper: build the AI prompt for a given pool + batch of angles.
     const buildGenerationPrompt = (
@@ -6642,7 +6653,9 @@ async function generatePostsAsync(
         groundingContext ? `## Brand & Marketing Guidelines\n${groundingContext}` : "",
         strategicContext, personaContext,
       ],
-      perspectiveInstruction: accountPerspectiveInstruction,
+      voiceInstructions: accountVoiceInstructions,
+      editorialProfile: accountProfile,
+      hashtagPolicy: accountProfile?.hashtagPolicy,
     });
 
     // Helper: accept parsed AI variants into the account's variant list.
@@ -6671,7 +6684,7 @@ async function generatePostsAsync(
         }
         const adapted = await finalizeSocialCopy({
           content: postContent, platform: account.platform, tenantDomain,
-          hashtags: mergeCampaignHashtags(p.hashtags, campaignAlwaysHashtags),
+          hashtags: mergeCampaignHashtags(accountProfile?.hashtagPolicy === "none" ? [] : p.hashtags, campaignAlwaysHashtags),
           assertActive: ensureNotAborted,
           writingPerspective: accountPerspective,
         });
@@ -6696,11 +6709,14 @@ async function generatePostsAsync(
     for (const acct of platformTargets) {
       ensureNotAborted();
       account = acct;
+      accountProfile = await fetchVoiceProfile(account.id);
       accountPerspective = await resolveTenantWritingPerspective(
-        tenantDomain, wrapOpts.writingPerspective, await fetchVoiceProfile(account.id),
+        tenantDomain, wrapOpts.writingPerspective, accountProfile,
       );
-      accountPerspectiveInstruction = writingPerspectiveInstruction(accountPerspective);
-      const contentAngles = isCascadiaAccount(account.accountName) ? CASCADIA_CONTENT_ANGLES : CONTENT_ANGLES;
+      accountVoiceInstructions = buildSystemPrompt({
+        account, profile: accountProfile, frameworks: [], platform: account.platform, writingPerspective: accountPerspective,
+      });
+      const contentAngles = anglesForAccount(account.accountName, accountProfile);
       platformIdx++;
       const platformPct = 15 + Math.round((platformIdx - 1) / platformTargets.length * 75);
       reportProgress?.({

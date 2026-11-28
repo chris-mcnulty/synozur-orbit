@@ -47,7 +47,7 @@ export interface ResolvedFramework {
 }
 
 export interface VoicePromptContext {
-  account: SocialAccount;
+  account: Pick<SocialAccount, "accountName">;
   profile: SocialAccountVoiceProfile | null;
   persona?: Persona | null;
   frameworks: ResolvedFramework[];
@@ -254,7 +254,8 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
   // Few-shot snippets
   if (profile?.sampleSnippets && profile.sampleSnippets.length > 0) {
     lines.push("");
-    lines.push("Examples of the desired voice:");
+    lines.push("Examples of the desired voice (style only, not factual sources):");
+    lines.push("Emulate cadence and phrasing, not the examples' facts, offers, personal histories or experiences. Adapt only narrator pronouns to the selected perspective; retain the rest of the brand.");
     profile.sampleSnippets.forEach((s, i) => {
       const label = s.label ? ` (${s.label})` : "";
       lines.push(`Example ${i + 1}${label}:\n${s.content.trim()}`);
@@ -292,7 +293,7 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
     lines.push(`Additional instructions from the author: ${input.instructions.trim()}`);
   }
 
-  const editorialGuide = accountEditorialGuide(account.accountName);
+  const editorialGuide = accountEditorialGuide(account.accountName, profile);
   if (editorialGuide) lines.push(editorialGuide);
   if (platform === "instagram") lines.push(INSTAGRAM_EDITORIAL_GUIDE);
   return lines.join("\n");
@@ -347,6 +348,8 @@ export function snapshotVoiceProfile(
     authorPerspective: (profile.authorPerspective === "brand" ? "brand" : "individual"),
     toneAttributes: profile.toneAttributes ?? null,
     styleGuidance: profile.styleGuidance ?? null,
+    editorialApproach: profile.editorialApproach ?? "auto",
+    editorialGuidance: profile.editorialGuidance ?? null,
     soundLikeMeInstructions: profile.soundLikeMeInstructions ?? null,
     forbiddenPhrases: profile.forbiddenPhrases ?? null,
     preferredPhrases: profile.preferredPhrases ?? null,

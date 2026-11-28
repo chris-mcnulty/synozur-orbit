@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabContextHeaders, getTabContextSnapshot, getTabMarketId, subscribeTabContext } from "@/lib/tabContext";
+import {
+  effectiveSocialEditorialGuidance,
+  resolveSocialEditorialApproach,
+  type SocialEditorialApproach,
+} from "@shared/social-editorial-guidance";
 import { AtSign, Plus, Trash2, Lock, Pencil, Link as LinkIcon, Unlink, AlertTriangle, CheckCircle2, Mic, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
@@ -392,6 +397,8 @@ interface VoiceProfile {
   defaultFrameworkRefs?: FrameworkRef[];
   isUnsaved?: boolean;
   useBrandWritingPerspective?: boolean;
+  editorialApproach?: SocialEditorialApproach;
+  editorialGuidance?: string | null;
 }
 interface PersonaRow { id: string; name: string; role?: string | null; isIcp?: boolean }
 
@@ -466,7 +473,7 @@ function PhraseListEditor({
   );
 }
 
-function VoiceProfileDialog({
+export function VoiceProfileDialog({
   account, open, onOpenChange,
 }: {
   account: SocialAccount;
@@ -476,11 +483,43 @@ function VoiceProfileDialog({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<VoiceProfile | null>(null);
+  const [draftScope, setDraftScope] = useState<string | null>(null);
+  const contextSnapshot = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
+  const contextRef = useRef(contextSnapshot);
+  const accountRef = useRef(account.id);
+  const initializedScopeRef = useRef<string | null>(null);
+  const generationRef = useRef(0);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
-  const { data: loaded, isLoading } = useQuery<VoiceProfile>({
-    queryKey: ["/api/social-accounts", getTabMarketId(), account.id, "voice-profile"],
+  useEffect(() => subscribeTabContext(() => {
+    const nextContext = getTabContextSnapshot();
+    if (contextRef.current === nextContext) return;
+    contextRef.current = nextContext;
+    generationRef.current += 1;
+    initializedScopeRef.current = null;
+    setDraft(null);
+    setDraftScope(null);
+    onOpenChangeRef.current(false);
+  }), []);
+
+  useEffect(() => {
+    if (accountRef.current === account.id) return;
+    accountRef.current = account.id;
+    generationRef.current += 1;
+    initializedScopeRef.current = null;
+    setDraft(null);
+    setDraftScope(null);
+    onOpenChangeRef.current(false);
+  }, [account.id]);
+
+  const { data: loaded, isLoading, isError, refetch } = useQuery<VoiceProfile>({
+    queryKey: ["/api/social-accounts", contextSnapshot, account.id, "voice-profile"],
     queryFn: async () => {
+      const requestedContext = contextSnapshot;
+      if (getTabContextSnapshot() !== requestedContext) throw new Error("Workspace changed");
       const r = await fetch(`/api/social-accounts/${account.id}/voice-profile`, { credentials: "include" });
+      if (getTabContextSnapshot() !== requestedContext) throw new Error("Workspace changed");
       if (!r.ok) throw new Error("Failed to load voice profile");
       return r.json();
     },
@@ -507,49 +546,95 @@ function VoiceProfileDialog({
   const frameworks = frameworksData?.items ?? [];
 
   useEffect(() => {
-    if (loaded) setDraft({
-      ...loaded,
-      sampleSnippets: loaded.sampleSnippets ?? [],
-      useBrandWritingPerspective: loaded.useBrandWritingPerspective ?? !loaded.id,
-    });
-  }, [loaded]);
+    const scope = `${contextSnapshot}|${account.id}`;
+    if (open && loaded && contextRef.current === contextSnapshot && accountRef.current === account.id && initializedScopeRef.current !== scope) {
+      initializedScopeRef.current = scope;
+      setDraft({
+        ...loaded,
+        sampleSnippets: loaded.sampleSnippets ?? [],
+        useBrandWritingPerspective: loaded.useBrandWritingPerspective ?? !loaded.id,
+        editorialApproach: loaded.editorialApproach ?? "auto",
+        editorialGuidance: loaded.editorialGuidance ?? null,
+      });
+      setDraftScope(scope);
+    }
+  }, [loaded, contextSnapshot, account.id, open]);
 
   const saveMutation = useMutation({
-    mutationFn: async (next: VoiceProfile) => {
+    mutationFn: async (action: { next: VoiceProfile; context: string; headers: Record<string, string>; generation: number }) => {
+      if (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation) {
+        throw new Error("Workspace changed. Reopen the voice editor to save.");
+      }
       const r = await fetch(`/api/social-accounts/${account.id}/voice-profile`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...action.headers },
         credentials: "include",
-        body: JSON.stringify(next),
+        body: JSON.stringify(action.next),
       });
+      if (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation) {
+        throw new Error("Workspace changed. Check this account’s saved settings before retrying.");
+      }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Save failed");
-      return r.json();
+      return { result: await r.json(), action };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/social-accounts", getTabMarketId(), account.id, "voice-profile"] });
+    onSuccess: ({ action, result }) => {
+      if (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation) return;
+      queryClient.setQueryData(["/api/social-accounts", action.context, account.id, "voice-profile"], result);
+      queryClient.invalidateQueries({ queryKey: ["/api/social-accounts", action.context, account.id, "voice-profile"] });
       toast({ title: "Voice profile saved" });
       onOpenChange(false);
     },
-    onError: (err: Error) => toast({ title: "Save failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error, action) => {
+      if (action && (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation)) return;
+      toast({ title: "Save failed", description: err.message, variant: "destructive" });
+    },
   });
 
   const resetMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (action: { context: string; headers: Record<string, string>; generation: number }) => {
+      if (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation) {
+        throw new Error("Workspace changed. Reopen the voice editor to reset.");
+      }
       const r = await fetch(`/api/social-accounts/${account.id}/voice-profile`, {
         method: "DELETE",
+        headers: action.headers,
         credentials: "include",
       });
+      if (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation) {
+        throw new Error("Workspace changed. Check this account’s saved settings before retrying.");
+      }
       if (!r.ok && r.status !== 204) throw new Error("Reset failed");
+      return action;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/social-accounts", getTabMarketId(), account.id, "voice-profile"] });
+    onSuccess: (action) => {
+      if (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation) return;
+      queryClient.invalidateQueries({ queryKey: ["/api/social-accounts", action.context, account.id, "voice-profile"] });
       toast({ title: "Voice profile reset to defaults" });
     },
-    onError: (err: Error) => toast({ title: "Reset failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error, action) => {
+      if (action && (getTabContextSnapshot() !== action.context || generationRef.current !== action.generation)) return;
+      toast({ title: "Reset failed", description: err.message, variant: "destructive" });
+    },
   });
 
   if (!open) return null;
-  if (isLoading || !draft) {
+  if (isError) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Voice — {account.accountName}</DialogTitle>
+            <DialogDescription>Could not load this account’s saved voice settings.</DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+            <Button onClick={() => void refetch()}>Try again</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  if (isLoading || !draft || draftScope !== `${contextSnapshot}|${account.id}`) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent>
@@ -583,6 +668,16 @@ function VoiceProfileDialog({
 
   const refKey = (r: FrameworkRef) => `${r.kind}:${r.id}`;
   const selectedRefs = new Set((draft.defaultFrameworkRefs ?? []).map(refKey));
+  const approach = draft.editorialApproach ?? "auto";
+  const effectiveGuidance = effectiveSocialEditorialGuidance(account.accountName, draft);
+  const displayedGuidance = draft.editorialGuidance ?? effectiveGuidance;
+  const guidanceLength = displayedGuidance.length;
+  const guidanceTooLong = (draft.editorialGuidance ?? "").trim().length > 8000;
+  const currentAction = () => ({
+    context: contextSnapshot,
+    headers: getTabContextSnapshot() === contextSnapshot ? getTabContextHeaders() : {},
+    generation: generationRef.current,
+  });
 
   const toggleRef = (item: FrameworkItem) => {
     const k = `${item.kind}:${item.id}`;
@@ -594,12 +689,14 @@ function VoiceProfileDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next => {
+      if (!saveMutation.isPending && !resetMutation.isPending) onOpenChange(next);
+    }}>
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Mic className="w-4 h-4" /> Voice — {account.accountName}</DialogTitle>
           <DialogDescription>
-            How AI should write on behalf of this account. Applied to direct-composed posts and AI rewrites.
+            Review and edit how AI should write on behalf of this account. Saved changes affect future generation only, not existing posts.
           </DialogDescription>
         </DialogHeader>
 
@@ -612,6 +709,79 @@ function VoiceProfileDialog({
           </TabsList>
 
           <TabsContent value="basics" className="space-y-4 pt-4">
+            <section className="space-y-3 rounded-md border bg-muted/20 p-3" data-testid="voice-editorial-guidance">
+              <div className="space-y-1">
+                <Label className="text-sm">Editorial approach</Label>
+                <p className="text-xs text-muted-foreground">
+                  This shapes future generated posts. It is a writing style guide, not a source of facts.
+                </p>
+              </div>
+              <Select
+                value={approach}
+                onValueChange={(value: SocialEditorialApproach) => setDraft({ ...draft, editorialApproach: value })}
+              >
+                <SelectTrigger data-testid="voice-select-editorial-approach" aria-label="Editorial approach">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Account default</SelectItem>
+                  <SelectItem value="general">General / business</SelectItem>
+                  <SelectItem value="artist">Artist / fundraiser</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground" data-testid="voice-approach-resolution">
+                {approach === "auto"
+                  ? `Account default currently uses ${resolveSocialEditorialApproach(account.accountName, draft) === "artist" ? "Artist / fundraiser" : "General / business"}.`
+                  : "This is an explicit choice for this account; it is never inferred from a person’s name or post source."}
+              </p>
+              <div className="space-y-1">
+                <Label htmlFor="voice-editorial-guidance" className="text-xs">Effective editorial guidance</Label>
+                <Textarea
+                  id="voice-editorial-guidance"
+                  rows={8}
+                  maxLength={10000}
+                  value={displayedGuidance}
+                  onChange={e => setDraft({ ...draft, editorialGuidance: e.target.value })}
+                  placeholder="No additional editorial guidance for this approach."
+                  aria-describedby="voice-editorial-guidance-help"
+                  data-testid="voice-textarea-editorial-guidance"
+                />
+                <div className="flex items-start justify-between gap-3">
+                  <p id="voice-editorial-guidance-help" className="text-[11px] text-muted-foreground">
+                    {draft.editorialGuidance?.trim()
+                      ? "Custom guidance is preserved when you change the approach."
+                      : "Showing the approach’s preset. Edit it to save an account-specific override."}
+                  </p>
+                  <span className={`shrink-0 text-[11px] ${guidanceTooLong ? "text-destructive" : "text-muted-foreground"}`} aria-live="polite">
+                    {guidanceLength.toLocaleString()} / 8,000
+                  </span>
+                </div>
+                {guidanceTooLong && (
+                  <p className="text-xs text-destructive" role="alert" data-testid="voice-guidance-validation">
+                    Guidance must be 8,000 characters or fewer after trimming.
+                  </p>
+                )}
+              </div>
+              {draft.editorialGuidance?.trim() && (
+                <p className="text-xs text-muted-foreground" role="note">
+                  Changing the approach will not replace your custom guidance. Use “Restore guidance preset” to deliberately remove only this override.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-muted-foreground">
+                  Optional examples teach style only. Facts must come from the source supplied for each post.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDraft({ ...draft, editorialGuidance: null })}
+                  data-testid="voice-button-restore-guidance"
+                >
+                  Restore guidance preset
+                </Button>
+              </div>
+            </section>
             <div className="flex items-center justify-between gap-3 rounded-md border p-3">
               <div>
                 <Label htmlFor="voice-use-brand-perspective" className="text-sm">Use brand writing perspective</Label>
@@ -625,6 +795,9 @@ function VoiceProfileDialog({
                 data-testid="voice-use-brand-perspective"
               />
             </div>
+            <p className="text-xs text-muted-foreground rounded-md bg-muted/40 px-3 py-2" data-testid="voice-perspective-independence">
+              Narrator changes who speaks, not the rest of the brand. Changing I / we / third person does not change editorial guidance, approach, tone, phrases, examples, limits, or targeting.
+            </p>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label className="text-xs">Person</Label>
@@ -857,17 +1030,17 @@ function VoiceProfileDialog({
         <div className="flex gap-2 pt-4 border-t mt-4">
           <Button
             variant="outline"
-            onClick={() => resetMutation.mutate()}
-            disabled={resetMutation.isPending || draft.isUnsaved}
+            onClick={() => resetMutation.mutate(currentAction())}
+            disabled={resetMutation.isPending || saveMutation.isPending || draft.isUnsaved}
             data-testid="voice-button-reset"
           >
             Reset to defaults
           </Button>
           <div className="flex-1" />
-          <Button variant="outline" onClick={() => onOpenChange(false)} data-testid="voice-button-cancel">Cancel</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saveMutation.isPending || resetMutation.isPending} data-testid="voice-button-cancel">Cancel</Button>
           <Button
-            onClick={() => saveMutation.mutate(draft)}
-            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate({ next: draft, ...currentAction() })}
+            disabled={saveMutation.isPending || resetMutation.isPending || guidanceTooLong}
             data-testid="voice-button-save"
           >
             {saveMutation.isPending ? "Saving..." : "Save voice"}
