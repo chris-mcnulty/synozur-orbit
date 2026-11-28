@@ -9,3 +9,9 @@ A draft's choice is saved only when the editor explicitly asks to remember it; g
 **Why:** the user wanted per-draft memory that never changes the workspace default or rewrites existing content, while one-off generation choices still reset when the draft or workspace changes.
 
 **How to apply:** any new regeneration path for a draft must pass that draft's saved choice; alter-only schema migrations need the always-apply marker or first-boot backfill skips them.
+
+Changing the narrator is not permission to replace the brand. First-person, company-first-person and third-person choices must retain the account's editorial approach, tone, phrases, examples, policies and source boundaries. Editorial guidance must be reviewable and editable separately from perspective, and changing settings must not rewrite existing posts.
+
+**Why:** On 2026-11-28 the user explicitly said that “changing a social post to first person shouldn't give up the rest of the brand,” while approving future Cascadia generation improvements.
+
+**How to apply:** Treat perspective as an independent narrator override over the complete configured voice, never as a generic personal-brand preset or a substitute for the account's other saved choices.

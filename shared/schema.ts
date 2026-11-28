@@ -3103,6 +3103,8 @@ export interface VoiceProfileSnapshot {
   authorPerspective: VoiceAuthorPerspective;
   toneAttributes?: VoiceToneAttributes | null;
   styleGuidance?: string | null;
+  editorialApproach?: "auto" | "general" | "artist";
+  editorialGuidance?: string | null;
   soundLikeMeInstructions?: string | null;
   forbiddenPhrases?: string[] | null;
   preferredPhrases?: string[] | null;
@@ -3132,6 +3134,8 @@ export const socialAccountVoiceProfiles = pgTable("social_account_voice_profiles
   // Tone + style
   toneAttributes: jsonb("tone_attributes").$type<VoiceToneAttributes>(),
   styleGuidance: text("style_guidance"),
+  editorialApproach: text("editorial_approach").$type<"auto" | "general" | "artist">().notNull().default("auto"),
+  editorialGuidance: text("editorial_guidance"),
   soundLikeMeInstructions: text("sound_like_me_instructions"),
   forbiddenPhrases: text("forbidden_phrases").array(),
   preferredPhrases: text("preferred_phrases").array(),
@@ -3173,7 +3177,9 @@ export const socialAccountVoiceProfilesRelations = relations(socialAccountVoiceP
   }),
 }));
 
-export const insertSocialAccountVoiceProfileSchema = createInsertSchema(socialAccountVoiceProfiles).omit({
+export const insertSocialAccountVoiceProfileSchema = createInsertSchema(socialAccountVoiceProfiles, {
+  editorialApproach: z.enum(["auto", "general", "artist"]).optional(),
+}).omit({
   id: true, createdAt: true, updatedAt: true,
 });
 export type SocialAccountVoiceProfile = typeof socialAccountVoiceProfiles.$inferSelect;

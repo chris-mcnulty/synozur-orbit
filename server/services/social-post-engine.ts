@@ -1,10 +1,11 @@
 import type { WritingPerspective } from "@shared/writing-perspective";
+import { resolveSocialEditorialApproach, type SocialEditorialProfile } from "@shared/social-editorial-guidance";
 /**
  * Orbit's social post generation engine: the prompt, angles, platform rules, quality repair and
  * tracked-link conventions shared by every social draft generator (campaign generation and
  * catalog rotations). Add new generators on top of these helpers instead of writing a new prompt.
  */
-import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide, isCascadiaAccount, CASCADIA_CONTENT_ANGLES, socialCaptionForDelivery } from "./social-editorial-policy";
+import { INSTAGRAM_EDITORIAL_GUIDE, accountEditorialGuide, CASCADIA_CONTENT_ANGLES, socialCaptionForDelivery } from "./social-editorial-policy";
 import { SOCIAL_POST_NO_SLOP_RULES } from "./social-post-writing-quality";
 import { ensureSocialCopyQuality } from "./social-copy-quality";
 import { wrapOutboundLinksInText, slugifyForUtm } from "./marketing-links-helpers";
@@ -203,8 +204,8 @@ export function applyPlatformRules(text: string, platform: string, hashtags?: st
 }
 
 /** Angle set for a publishing identity: Cascadia gets art-first angles, everyone else the standard set. */
-export function anglesForAccount(accountName: string): ContentAngle[] {
-  return isCascadiaAccount(accountName) ? CASCADIA_CONTENT_ANGLES : CONTENT_ANGLES;
+export function anglesForAccount(accountName: string, profile?: SocialEditorialProfile | null): ContentAngle[] {
+  return resolveSocialEditorialApproach(accountName, profile) === "artist" ? CASCADIA_CONTENT_ANGLES : CONTENT_ANGLES;
 }
 
 export interface SocialPostPromptInput {
@@ -218,6 +219,9 @@ export interface SocialPostPromptInput {
   contextSections?: string[];
   /** Fact-free account voice instructions (tone, style, emoji/hashtag policy). */
   voiceInstructions?: string;
+  /** Saved editorial settings; independent of narrator perspective. */
+  editorialProfile?: SocialEditorialProfile | null;
+  hashtagPolicy?: string | null;
   /** Writing perspective instruction for the account (fact-free). */
   perspectiveInstruction?: string;
   /** Overrides rule 2 (link handling) for generators that attach links deterministically. */
@@ -233,7 +237,14 @@ export function buildSocialPostPrompt(input: SocialPostPromptInput): string {
   const avoidBlock = usedOpenings.length > 0
     ? `\n\n## Already-used openings — do NOT reuse, paraphrase, or echo these first lines:\n${usedOpenings.map((o, i) => `${i + 1}. "${o}"`).join("\n")}`
     : "";
-  const linkRule = input.linkRule ?? (account.platform === "instagram" ? "Do not include any URL or tracking redirect in the caption. Source URLs below are references only, not text to publish." : pool.sourceUrl ? `Include the reference URL ONCE in the post body with a clear CTA (e.g. "Learn more: ${pool.sourceUrl}"). NEVER include the URL more than once.` : "Do NOT fabricate or include any URLs unless they appear in the brief below.");
+  const artist = resolveSocialEditorialApproach(account.accountName, input.editorialProfile) === "artist";
+  const hashtagCount = input.hashtagPolicy === "none" ? "an empty array; this account does not use hashtags"
+    : input.hashtagPolicy === "minimal" ? "1-2 relevant hashtags"
+    : input.hashtagPolicy === "heavy" ? "6 or more relevant hashtags, within the platform's delivered-text limit"
+    : account.platform === "twitter" ? "2-3 short, relevant hashtags" : "3-5 relevant hashtags";
+  const linkRule = input.linkRule ?? (account.platform === "instagram" ? "Do not include any URL or tracking redirect in the caption. Source URLs below are references only, not text to publish." : pool.sourceUrl ? artist
+    ? `Include the reference URL ONCE: ${pool.sourceUrl}. A natural invitation is optional; do not force a generic Learn more closer or repeat the URL.`
+    : `Include the reference URL ONCE in the post body with a clear CTA (e.g. "Learn more: ${pool.sourceUrl}"). NEVER include the URL more than once.` : "Do NOT fabricate or include any URLs unless they appear in the brief below.");
   const sections = (input.contextSections ?? []).filter(Boolean).map(section => `${section}\n\n`).join("");
   const voiceBlock = input.voiceInstructions?.trim() ? `\n## Account voice (style only, not a factual source)\n${input.voiceInstructions.trim()}\n` : "";
   return `You are an expert social media copywriter. Generate ${batchSize} variant ${account.platform} post${batchSize > 1 ? "s" : ""} for the account "${account.accountName}" based on the following ${pool.thematic ? "campaign theme brief" : "content"}.
@@ -264,13 +275,13 @@ ${sections}${pool.context}
 ## Platform Guidelines
 ${getPlatformGuide(account.platform)}
 
-${accountEditorialGuide(account.accountName)}
+${accountEditorialGuide(account.accountName, input.editorialProfile)}
 ${input.perspectiveInstruction ?? ""}${voiceBlock}
 Only use an assigned angle when supported by the source. If it requires missing statistics, stories, or facts, use a concrete source-supported observation instead.
 
 Return ONLY a valid JSON array (no markdown fences, no explanation) of ${batchSize} object${batchSize > 1 ? "s" : ""}, each with:
 - "content": string (the post body — ${account.platform === "instagram" ? "no URLs or tracking links" : input.linkRule ? "follow rule 2 for links" : "include the source URL naturally if one was provided"}, no inline hashtags)
-- "hashtags": string[] (${account.platform === "twitter" ? "2-3 short, relevant hashtags" : "3-5 relevant hashtags"}, each a single camelCase word, no # prefix)
+- "hashtags": string[] (${hashtagCount}; when present each is a single camelCase word, no # prefix)
 - "imagePrompt": string (a suggested image description for this post)`;
 }
 

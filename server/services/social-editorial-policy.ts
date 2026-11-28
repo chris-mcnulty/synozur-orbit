@@ -1,3 +1,4 @@
+import { effectiveSocialEditorialGuidance, isCascadiaPublishingIdentity, type SocialEditorialProfile } from "@shared/social-editorial-guidance";
 /**
  * Platform presentation rules, independent of brand voice and factual sources.
  * These rules also run at delivery boundaries, where URLs can be reintroduced.
@@ -13,24 +14,11 @@ export const INSTAGRAM_EDITORIAL_GUIDE =
   "Use only supplied evidence, not assumptions about an image you have not inspected.";
 
 export function isCascadiaAccount(accountName: string): boolean {
-  // Match the publishing identity, never mentions of a competitor in grounding.
-  const identity = accountName.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return /^(?:cascadia|cascadiaoceanic)(?:photography)?(?:instagram|facebook|linkedin|twitter|x)?$/.test(identity);
+  return isCascadiaPublishingIdentity(accountName);
 }
 
-export function accountEditorialGuide(accountName: string): string {
-  if (!isCascadiaAccount(accountName)) return "";
-  return `Cascadia Oceanic editorial profile (style only, not a factual source):
-Write as an artist inviting someone to look closely, not as a catalog or B2B sales copywriter.
-Lead with a supported visual detail, documented artistic choice, or true story behind the work.
-Keep the voice observant, specific, restrained, and accessible. Avoid grand claims, corporate vocabulary, fabricated sensory detail, and forced punchlines.
-Do not open with the title, dimensions, price, or purchase instructions unless this is explicitly a sales announcement.
-Use first-person accounts only when the supplied source attributes the experience to the artist.
-Give each post one purpose: discovery, process, place, or a verified physical-print/exhibition update.
-Sales language and CTAs are optional, not a requirement. Preserve the artist's meaning and avoid engagement bait.
-Never invent capture conditions, accidental focus, abandoned buildings, elapsed years, print materials, exhibitions, or gallery endorsements.
-If an assigned angle lacks evidence, use a simpler supported observation instead.
-Do not suggest replacing the actual artwork with generated imagery.`;
+export function accountEditorialGuide(accountName: string, profile?: SocialEditorialProfile | null): string {
+  return effectiveSocialEditorialGuidance(accountName, profile);
 }
 
 export const CASCADIA_CONTENT_ANGLES = [

@@ -283,7 +283,7 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
       expect(prompt).toContain("ITEM-ONLY FACT CONTRACT");
       expect(prompt).toContain("Publishing identity voice");
       // Strict source-only: no strategic, persona, brief or founding-signal sections.
-      for (const excluded of ["Brand & Marketing Guidelines", "Campaign content briefs", "Persona", "Founding"]) expect(prompt).not.toContain(excluded);
+      for (const excluded of ["Brand & Marketing Guidelines", "Campaign content briefs", "## Persona", "## Founding"]) expect(prompt).not.toContain(excluded);
     }
     const cascadiaPrompts = prompts.filter(p => p.includes('account "Cascadia Oceanic"'));
     expect(cascadiaPrompts).toHaveLength(2);
