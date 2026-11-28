@@ -45,6 +45,7 @@ import {
 import { resolveTokens, resolveTokensForEmail } from "./email-ab-test";
 import { appendSectionsToBody, reRenderSectionsHtml, stripDuplicateAboutSection } from "./email-sections-renderer";
 import { wrapOutboundLinksInText } from "./marketing-links-helpers";
+import { tagRecipientLinks } from "./email-recipient-clicks";
 import { checkFeatureAccessAsync } from "./plan-policy";
 import { tenants } from "@shared/schema";
 import { requireHubspotConsent } from "./hubspot-email-sync";
@@ -1715,6 +1716,11 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
         ? await resolveTokensForEmail(wrappedText, tenantDomain, r.email)
         : wrappedText;
     } catch { /* best-effort: fall back to unresolved template */ }
+    // Attribute clicks on Orbit's own HTTPS redirect links to this recipient.
+    if (orbitLinksTracked && trackClicks) {
+      personalizedHtml = tagRecipientLinks(personalizedHtml, base, r.token);
+      personalizedText = tagRecipientLinks(personalizedText, base, r.token);
+    }
 
     // Only wrap in a responsive document if there is actual HTML content.
     // If htmlBody is empty (plain-text email) don't produce an HTML part at

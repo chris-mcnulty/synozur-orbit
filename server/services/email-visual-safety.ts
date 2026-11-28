@@ -62,6 +62,58 @@ export function repairEmailButtons(html: string): string {
   return changed ? $.html() : html;
 }
 
+const FLUID_MIN_PX = 480;
+const MSO_GHOST_MARK = "data-orbit-fluid";
+
+function fluidizeTag(tag: string): string {
+  const name = tag.match(/^<(\w+)/)?.[1]?.toLowerCase();
+  const attrWidth = Number(tag.match(/\swidth\s*=\s*["']?(\d+)(?![\d%])/i)?.[1] || 0);
+  const styleMatch = tag.match(/\sstyle\s*=\s*(["'])(.*?)\1/i);
+  const style = styleMatch?.[2] || "";
+  const cssWidth = Number(style.match(/(?:^|;)\s*width\s*:\s*(\d+)px/i)?.[1] || 0);
+  const cssMin = Number(style.match(/(?:^|;)\s*min-width\s*:\s*(\d+)px/i)?.[1] || 0);
+  const fixed = Math.max(attrWidth, cssWidth, cssMin);
+  if (fixed < FLUID_MIN_PX) return tag;
+  const max = Math.min(fixed, 600);
+  let css = style;
+  for (const prop of ["width", "min-width", "max-width", "table-layout"]) {
+    css = css.replace(new RegExp(`(^|;)\\s*${prop}\\s*:[^;]*`, "gi"), "$1");
+  }
+  css = css.split(";").map(s => s.trim()).filter(Boolean).join(";");
+  css = `width:100%;max-width:${max}px${css ? ";" + css : ""}`;
+  let out = tag.replace(/\swidth\s*=\s*(["']?)\d+\1/i, name === "div" ? "" : ' width="100%"');
+  out = styleMatch
+    ? out.replace(/\sstyle\s*=\s*(["'])(.*?)\1/i, ` style="${css}"`)
+    : out.replace(/\s*(\/?)>$/, ` style="${css}"$1>`);
+  return out;
+}
+
+/**
+ * Fixed-width (560/600px) tables make mobile clients such as iOS Outlook
+ * shrink the generated body while fluid appended sections keep full size, so
+ * one email shows two text sizes. Convert wide fixed tables/cells to fluid
+ * `width:100%;max-width:Npx`, leaving Outlook conditional (MSO) markup alone,
+ * and give Outlook desktop (which ignores max-width) a fixed ghost table.
+ */
+export function makeEmailLayoutFluid(html: string): string {
+  if (!html) return html;
+  const parts = html.split(/(<!--[\s\S]*?-->)/);
+  let changed = false;
+  const out = parts.map(part => {
+    if (part.startsWith("<!--")) return part;
+    return part.replace(/<(?:table|td|div)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, tag => {
+      const next = fluidizeTag(tag);
+      if (next !== tag) changed = true;
+      return next;
+    });
+  }).join("");
+  const isDocument = /<!doctype\s|<(?:html|head|body)\b/i.test(html);
+  if (!changed || isDocument || out.includes(MSO_GHOST_MARK) || !/^\s*<table\b/i.test(out)) {
+    return changed ? out : html;
+  }
+  return `<!--[if mso]><table role="presentation" ${MSO_GHOST_MARK} width="560" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->${out}<!--[if mso]></td></tr></table><![endif]-->`;
+}
+
 /** Repair only the known generated Header + Logo duplication, not content images. */
 export function repairEmailVisuals(html: string): string {
   const $ = load(html, {}, /<!doctype\s|<(?:html|head|body)\b/i.test(html));
@@ -73,5 +125,5 @@ export function repairEmailVisuals(html: string): string {
     second.remove();
     html = $.html();
   }
-  return repairEmailButtons(html);
+  return makeEmailLayoutFluid(repairEmailButtons(html));
 }
