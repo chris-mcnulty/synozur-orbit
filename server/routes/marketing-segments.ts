@@ -16,11 +16,12 @@
 
 import type { Express, Request, Response } from "express";
 import { db } from "../db";
-import { eq, and, desc, count, or, ilike } from "drizzle-orm";
+import { eq, and, desc, count, or, ilike, inArray, sql } from "drizzle-orm";
 import {
   marketingSegments,
   marketingSegmentMembers,
   marketingContacts,
+  emailSends,
 } from "@shared/schema";
 import { getRequestContext } from "../context";
 import { checkFeatureAccessAsync } from "../services/plan-policy";
@@ -196,6 +197,10 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
           ),
         );
       if (!existing) return res.status(404).json({ error: "Segment not found" });
+      if (existing.source === "hubspot_list") return res.status(409).json({ error: "This audience is managed in HubSpot. Rename or delete it there." });
+      if (req.body.name !== undefined && (typeof req.body.name !== "string" || !req.body.name.trim() || req.body.name.trim().length > 200)) {
+        return res.status(400).json({ error: "Segment name must be between 1 and 200 characters." });
+      }
       if (req.body.source !== undefined && req.body.source !== existing.source) {
         return res.status(400).json({ error: "Use Convert to static to change segment mode." });
       }
@@ -246,7 +251,7 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
     if (!tenantDomain) return;
     try {
       const [existing] = await db
-        .select({ id: marketingSegments.id })
+        .select({ id: marketingSegments.id, source: marketingSegments.source })
         .from(marketingSegments)
         .where(
           and(
@@ -255,8 +260,18 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
           ),
         );
       if (!existing) return res.status(404).json({ error: "Segment not found" });
-
-      await db.delete(marketingSegments).where(eq(marketingSegments.id, req.params.id));
+      if (existing.source === "hubspot_list") return res.status(409).json({ error: "This audience is managed in HubSpot. Rename or delete it there." });
+      const [activeSend] = await db.select({ id: emailSends.id }).from(emailSends).where(and(
+        eq(emailSends.tenantDomain, tenantDomain), eq(emailSends.marketingSegmentId, req.params.id),
+        inArray(emailSends.status, ["pending", "queued", "sending", "ab_holdback"]),
+      )).limit(1);
+      if (activeSend) return res.status(409).json({ error: "This audience is used by an upcoming or active email delivery. Cancel or finish that delivery before deleting the audience." });
+      const [deleted] = await db.delete(marketingSegments).where(and(
+        eq(marketingSegments.id, req.params.id), eq(marketingSegments.tenantDomain, tenantDomain),
+        eq(marketingSegments.source, existing.source),
+        sql`not exists (select 1 from ${emailSends} where ${emailSends.marketingSegmentId} = ${marketingSegments.id} and ${emailSends.status} in ('pending', 'queued', 'sending', 'ab_holdback'))`,
+      )).returning({ id: marketingSegments.id });
+      if (!deleted) return res.status(409).json({ error: "Audience changed or an email delivery started. Reload before deleting." });
       res.status(204).send();
     } catch (err: any) {
       console.error("[Segments] Delete error:", err.message);

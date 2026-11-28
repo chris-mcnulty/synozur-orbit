@@ -33,7 +33,7 @@
 
 import type { Express, Request, Response } from "express";
 import { db } from "../db";
-import { and, eq, ne, desc, inArray, sql, notInArray } from "drizzle-orm";
+import { and, eq, ne, desc, inArray, sql, notInArray, isNull } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { testRecipientsSchema } from "@shared/audience-selection";
 import { sendTestCopies } from "../services/email-test-copies";
@@ -1242,26 +1242,42 @@ export function registerMarketingDeliveryRoutes(app: Express) {
   app.patch("/api/email-recipient-lists/:id", async (req, res) => {
     if (!await guardFeature(req, res, "directEmailDelivery")) return;
     const ctx = await getRequestContext(req);
+    if (req.body?.name !== undefined && (typeof req.body.name !== "string" || !req.body.name.trim() || req.body.name.trim().length > 200)) {
+      return res.status(400).json({ error: "List name must be between 1 and 200 characters." });
+    }
     const updates: any = {};
     if (typeof req.body?.name === "string") updates.name = req.body.name.trim();
     if (typeof req.body?.description === "string") updates.description = req.body.description;
     updates.updatedAt = new Date();
-    await db.update(emailRecipientLists).set(updates)
+    const [updated] = await db.update(emailRecipientLists).set(updates)
       .where(and(
         eq(emailRecipientLists.id, req.params.id),
         eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
-      ));
+        ctx.marketId ? eq(emailRecipientLists.marketId, ctx.marketId) : isNull(emailRecipientLists.marketId),
+      )).returning({ id: emailRecipientLists.id });
+    if (!updated) return res.status(404).json({ error: "List not found" });
     res.json({ success: true });
   });
 
   app.delete("/api/email-recipient-lists/:id", async (req, res) => {
     if (!await guardFeature(req, res, "directEmailDelivery")) return;
     const ctx = await getRequestContext(req);
-    await db.delete(emailRecipientLists)
-      .where(and(
-        eq(emailRecipientLists.id, req.params.id),
-        eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
-      ));
+    const scope = and(
+      eq(emailRecipientLists.id, req.params.id),
+      eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
+      ctx.marketId ? eq(emailRecipientLists.marketId, ctx.marketId) : isNull(emailRecipientLists.marketId),
+    );
+    const [existing] = await db.select({ id: emailRecipientLists.id }).from(emailRecipientLists).where(scope).limit(1);
+    if (!existing) return res.status(404).json({ error: "List not found" });
+    const [activeSend] = await db.select({ id: emailSends.id }).from(emailSends).where(and(
+      eq(emailSends.tenantDomain, ctx.tenantDomain), eq(emailSends.listId, req.params.id),
+      inArray(emailSends.status, ["pending", "queued", "sending", "ab_holdback"]),
+    )).limit(1);
+    if (activeSend) return res.status(409).json({ error: "This list is used by an upcoming or active email delivery. Cancel or finish that delivery before deleting the list." });
+    const [deleted] = await db.delete(emailRecipientLists).where(and(scope,
+      sql`not exists (select 1 from ${emailSends} where ${emailSends.listId} = ${emailRecipientLists.id} and ${emailSends.status} in ('pending', 'queued', 'sending', 'ab_holdback'))`,
+    )).returning({ id: emailRecipientLists.id });
+    if (!deleted) return res.status(409).json({ error: "List changed or an email delivery started. Reload before deleting." });
     res.json({ success: true });
   });
 

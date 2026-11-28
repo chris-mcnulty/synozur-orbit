@@ -11,9 +11,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import ContactRecipientPicker from "./ContactRecipientPicker";
-import { AlertTriangle, ArrowRight, RefreshCw, UserRoundPlus, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, RefreshCw, UserRoundPlus, X, Pencil, Trash2 } from "lucide-react";
 import { SegmentDialog, type Segment } from "@/pages/app/marketing/segments";
 import SendsPage from "@/pages/app/marketing/sends";
+import { useUser } from "@/lib/userContext";
 
 export interface MarketingSegment extends Partial<Omit<Segment, "source">> {
   id: string;
@@ -66,6 +67,7 @@ async function requestJson(url: string, method = "GET", body?: unknown, expected
 /** Unified rules/static audiences and the existing delivery-list manager. */
 export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGroupsManager?: ReactNode }) {
   const client = useQueryClient();
+  const { user: currentUser } = useUser();
   const [context, setContext] = useState(getTabContextSnapshot());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [memberPage, setMemberPage] = useState(1);
@@ -80,6 +82,9 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
   const [staticName, setStaticName] = useState("");
   const [staticDescription, setStaticDescription] = useState("");
   const [freezeConfirm, setFreezeConfirm] = useState<MarketingSegment | null>(null);
+  const [segmentAction, setSegmentAction] = useState<{ kind: "rename" | "delete"; segment: MarketingSegment; context: string } | null>(null);
+  const [segmentNameDraft, setSegmentNameDraft] = useState("");
+  const [segmentActionError, setSegmentActionError] = useState("");
   const marketId = getTabMarketId();
   const tenantId = getTabTenantId();
   useEffect(() => subscribeTabContext(() => {
@@ -96,6 +101,9 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
       setRulesDialogOpen(false);
       setStaticDialogOpen(false);
       setFreezeConfirm(null);
+      setSegmentAction(null);
+      setSegmentNameDraft("");
+      setSegmentActionError("");
     }
   }), [context]);
 
@@ -159,9 +167,34 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
       setStaticDescription("");
     },
   });
+  const segmentActionMutation = useMutation({
+    mutationFn: async ({ id, kind, name, context }: { id: string; kind: "rename" | "delete"; name?: string; context: string }) => {
+      await requestJson(`/api/marketing-segments/${id}`, kind === "rename" ? "PATCH" : "DELETE", kind === "rename" ? { name } : undefined, context);
+      return { id, kind, name };
+    },
+    onSuccess: ({ id, kind, name }, variables) => {
+      if (getTabContextSnapshot() !== variables.context) return;
+      client.invalidateQueries({ queryKey: ["/api/marketing-segments", tenantId, marketId] });
+      client.invalidateQueries({ queryKey: ["/api/marketing-segments"] });
+      client.invalidateQueries({ queryKey: ["/api/email-recipient-lists"] });
+      if (kind === "delete" && selectedId === id) {
+        setSelectedId(null);
+        setSelectedMemberIds([]);
+      }
+      setSegmentAction(null);
+      setSegmentNameDraft("");
+      setSegmentActionError("");
+    },
+    onError: (error, variables) => {
+      if (getTabContextSnapshot() === variables.context) setSegmentActionError(error instanceof Error ? error.message : "Audience update failed.");
+    },
+  });
   const currentMembers = membersQuery.data?.members ?? membersQuery.data?.data ?? [];
   const total = membersQuery.data?.pagination?.total ?? membersQuery.data?.total ?? selected?.memberCount ?? 0;
   const hasNext = membersQuery.data?.pagination?.hasNextPage ?? (memberPage * (membersQuery.data?.pagination?.pageSize ?? membersQuery.data?.limit ?? 25) < total);
+  const role = String(currentUser?.role ?? "").toLowerCase().replace(/[\s_-]/g, "");
+  const canManageSegments = ["domainadmin", "globaladmin"].includes(role);
+  const canManageSelectedSegment = canManageSegments && (selected?.source === "rules" || selected?.source === "static");
 
   if (segmentsQuery.isLoading) return <div className="space-y-3 p-5" aria-label="Loading audiences">{[0, 1, 2].map(i => <div key={i} className="h-16 animate-pulse rounded-lg bg-muted" />)}</div>;
   if (segmentsQuery.isError) return <Alert variant="destructive" className="m-5"><AlertDescription className="flex items-center justify-between gap-3"><span>Audiences could not be loaded.</span><Button size="sm" variant="outline" onClick={() => segmentsQuery.refetch()}>Retry</Button></AlertDescription></Alert>;
@@ -190,7 +223,7 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
                 {selected.description && <p className="mt-1 text-sm text-muted-foreground">{selected.description}</p>}
                 <p className="mt-2 text-xs text-muted-foreground">{selected.memberCount.toLocaleString()} current members{selected.source === "static" ? " · membership changes only when edited" : " · membership updates from matching rules"}</p>
               </div>
-              {selected.source === "hubspot_list" ? <Badge variant="secondary">Mirrored from HubSpot · read-only</Badge> : selected.source === "static" ? <Button onClick={() => setAddOpen(true)}><UserRoundPlus className="mr-2 h-4 w-4" />Add contacts</Button> : <div className="flex gap-2"><Button variant="outline" onClick={() => { setEditingRuleSegment(selected as unknown as Segment); setRulesDialogOpen(true); }}>Edit rules</Button><Button variant="outline" onClick={() => setFreezeConfirm(selected)} disabled={freezeMutation.isPending}><RefreshCw className="mr-2 h-4 w-4" />Convert to static</Button></div>}
+               {selected.source === "hubspot_list" ? <div className="text-right"><Badge variant="secondary">Mirrored from HubSpot · read-only</Badge><p className="mt-1 text-xs text-muted-foreground">Manage this audience in HubSpot.</p></div> : <div className="flex flex-wrap gap-2">{selected.source === "static" ? <Button onClick={() => setAddOpen(true)}><UserRoundPlus className="mr-2 h-4 w-4" />Add contacts</Button> : <><Button variant="outline" onClick={() => { setEditingRuleSegment(selected as unknown as Segment); setRulesDialogOpen(true); }}>Edit rules</Button><Button variant="outline" onClick={() => setFreezeConfirm(selected)} disabled={freezeMutation.isPending}><RefreshCw className="mr-2 h-4 w-4" />Convert to static</Button></>}{canManageSelectedSegment && <><Button variant="outline" onClick={() => { setSegmentAction({ kind: "rename", segment: selected, context: getTabContextSnapshot() }); setSegmentNameDraft(selected.name); setSegmentActionError(""); }}><Pencil className="mr-2 h-4 w-4" />Rename</Button><Button variant="destructive" onClick={() => { setSegmentAction({ kind: "delete", segment: selected, context: getTabContextSnapshot() }); setSegmentActionError(""); }}><Trash2 className="mr-2 h-4 w-4" />Delete</Button></>}</div>}
             </header>
             {freezeMutation.isError && <Alert variant="destructive"><AlertDescription>{freezeMutation.error instanceof Error ? freezeMutation.error.message : "Conversion failed."}</AlertDescription></Alert>}
             {addMutation.isError && <Alert variant="destructive"><AlertDescription>{addMutation.error instanceof Error ? addMutation.error.message : "Could not add contacts."}</AlertDescription></Alert>}
@@ -231,6 +264,25 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
         <DialogContent><DialogHeader><DialogTitle>New static audience</DialogTitle><DialogDescription>Static audiences keep exactly the contacts you add. They never refresh from rules.</DialogDescription></DialogHeader><div className="space-y-3"><div className="space-y-1.5"><Label htmlFor="static-audience-name">Name</Label><Input id="static-audience-name" value={staticName} maxLength={120} onChange={event => setStaticName(event.target.value)} placeholder="Spring product launch" /></div><div className="space-y-1.5"><Label htmlFor="static-audience-description">Description</Label><Textarea id="static-audience-description" value={staticDescription} onChange={event => setStaticDescription(event.target.value)} rows={3} /></div></div><DialogFooter><Button variant="outline" onClick={() => setStaticDialogOpen(false)}>Cancel</Button><Button disabled={!staticName.trim() || createStaticMutation.isPending} onClick={() => createStaticMutation.mutate({ name: staticName.trim(), description: staticDescription.trim(), context: getTabContextSnapshot() })}>{createStaticMutation.isPending ? "Creating…" : "Create audience"}</Button></DialogFooter></DialogContent>
       </Dialog>
       <SegmentDialog key={editingRuleSegment?.id ?? "new-rule-segment"} open={rulesDialogOpen} onClose={() => { setRulesDialogOpen(false); setEditingRuleSegment(undefined); }} segment={editingRuleSegment} />
+      <Dialog open={!!segmentAction} onOpenChange={open => { if (!open && !segmentActionMutation.isPending) { setSegmentAction(null); setSegmentNameDraft(""); setSegmentActionError(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{segmentAction?.kind === "rename" ? "Rename audience" : `Delete “${segmentAction?.segment.name}”?`}</DialogTitle>
+            <DialogDescription>{segmentAction?.kind === "rename"
+              ? "Choose a name for this audience. Renaming does not change its members or send anything."
+              : "Deleting this group removes its membership, not Marketing Contacts, subscriptions, opt-outs, or past delivery records. This cannot be undone. Cancel or finish any upcoming or active email deliveries using this audience first."}</DialogDescription>
+          </DialogHeader>
+          {segmentAction?.kind === "rename" && <div className="space-y-1.5"><Label htmlFor="rename-audience-name">Name</Label><Input id="rename-audience-name" value={segmentNameDraft} maxLength={200} onChange={event => setSegmentNameDraft(event.target.value)} autoFocus /></div>}
+          {segmentActionError && <Alert variant="destructive"><AlertDescription>{segmentActionError}</AlertDescription></Alert>}
+          <DialogFooter>
+            <Button variant="outline" disabled={segmentActionMutation.isPending} onClick={() => { setSegmentAction(null); setSegmentNameDraft(""); setSegmentActionError(""); }}>Cancel</Button>
+            <Button variant={segmentAction?.kind === "delete" ? "destructive" : "default"} disabled={!segmentAction || segmentActionMutation.isPending || (segmentAction.kind === "rename" && !segmentNameDraft.trim())}
+              onClick={() => segmentAction && segmentActionMutation.mutate({ id: segmentAction.segment.id, kind: segmentAction.kind, name: segmentNameDraft.trim(), context: segmentAction.context })}>
+              {segmentActionMutation.isPending ? "Saving…" : segmentAction?.kind === "rename" ? "Save name" : "Delete audience"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
     <section id="legacy-recipient-lists" className="mt-6 rounded-lg border bg-background"><SendsPage embeddedListManager /></section>
     {legacyGroupsQuery.data && legacyGroupsQuery.data.length > 0 && <details className="mt-4 rounded-lg border bg-background p-4">

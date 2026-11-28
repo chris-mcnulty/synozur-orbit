@@ -5,7 +5,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { ContactImportEvidenceRow, ImportPermissionConfirmationInput } from "@shared/contact-import-review";
+import type { ContactImportEvidenceRow, ImportPermissionConfirmationInput, ImportMailboxConfirmationInput } from "@shared/contact-import-review";
 
 export type ImportPermissionResult = {
   remainingBlockers?: string[];
@@ -18,6 +18,7 @@ type ConfirmImportedPermissionProps = {
   canConfirm: boolean;
   previousResult?: ImportPermissionResult;
   onCompleted: (result: ImportPermissionResult) => void;
+  purpose?: "permission" | "mailbox";
 };
 
 export function ConfirmImportedPermission({
@@ -27,7 +28,11 @@ export function ConfirmImportedPermission({
   canConfirm,
   previousResult,
   onCompleted,
+  purpose = "permission",
 }: ConfirmImportedPermissionProps) {
+  const mailbox = purpose === "mailbox";
+  const actionTitle = mailbox ? "Confirm known mailbox" : "Correct imported email permission";
+  const resultTitle = mailbox ? "Catch-all hold cleared" : "Permission hold cleared";
   const [open, setOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState("");
@@ -44,7 +49,7 @@ export function ConfirmImportedPermission({
     queryClient.getQueryData<ContactImportEvidenceRow[]>([
       "/api/marketing-contacts", contactId, "import-protections", scope,
     ])?.some(current => current.id === row.id && current.currentEmail === row.currentEmail) === true;
-  const mutation = useMutation<ImportPermissionResult, Error, ImportPermissionConfirmationInput>({
+  const mutation = useMutation<ImportPermissionResult, Error, ImportPermissionConfirmationInput | ImportMailboxConfirmationInput>({
     mutationFn: async input => {
       if (!contextIsCurrent()) throw new Error("Workspace changed. Reopen the contact before confirming.");
       const response = await apiRequest(
@@ -54,7 +59,7 @@ export function ConfirmImportedPermission({
       );
       if (!contextIsCurrent()) throw new Error("Workspace changed. Reopen the contact to check the result.");
       if (!response.ok) {
-        let message = `Could not confirm permission (HTTP ${response.status}).`;
+        let message = `Could not record confirmation (HTTP ${response.status}).`;
         try {
           const body = await response.clone().json();
           if (typeof body?.message === "string") message = body.message;
@@ -70,11 +75,11 @@ export function ConfirmImportedPermission({
       try {
         body = await response.json();
       } catch {
-        throw new Error("Permission status could not be confirmed. Please retry.");
+        throw new Error("The confirmation could not be recorded. Please retry.");
       }
       if (!contextIsCurrent()) throw new Error("Workspace changed. Reopen the contact to check the result.");
       if (body.ok !== true || body.decision !== "release") {
-        throw new Error("Permission status could not be confirmed. Please retry.");
+        throw new Error("The confirmation could not be recorded. Please retry.");
       }
       const remainingBlockers = Array.isArray(body.remainingBlockers) &&
         body.remainingBlockers.every((blocker): blocker is string => typeof blocker === "string")
@@ -94,13 +99,13 @@ export function ConfirmImportedPermission({
     onSettled: () => { submitLock.current = false; },
   });
 
-  const prefix = `permission-confirm-${row.id}`;
-  const visibleResult = mutation.data ?? previousResult;
+  const prefix = `${purpose}-confirm-${row.id}`;
+  const visibleResult = previousResult ?? mutation.data;
   const canStartCorrection = canConfirm && !visibleResult;
 
   return <div className="mt-3 space-y-2">
     {visibleResult && <div role="status" className="rounded-md border border-emerald-700/20 bg-emerald-700/5 p-3">
-      <p className="font-semibold text-emerald-800 dark:text-emerald-300">Permission hold cleared</p>
+      <p className="font-semibold text-emerald-800 dark:text-emerald-300">{resultTitle}</p>
       {visibleResult.remainingBlockers
         ? visibleResult.remainingBlockers.length > 0
           ? <div className="mt-1 text-xs text-muted-foreground">
@@ -120,12 +125,14 @@ export function ConfirmImportedPermission({
         mutation.reset();
         setOpen(true);
       }}>
-        Correct imported email permission
+        {actionTitle}
       </Button>
       : canStartCorrection && <div className="space-y-3 rounded-md border bg-muted/20 p-3">
         <div>
-          <h3 className="font-semibold">Correct imported email permission</h3>
-          <p className="mt-1 text-xs text-muted-foreground">Confirm an existing permission for this address when Wix incorrectly marked the person as never subscribed. This does not change any other delivery restriction.</p>
+          <h3 className="font-semibold">{actionTitle}</h3>
+          <p className="mt-1 text-xs text-muted-foreground">{mailbox
+            ? `Confirm that ${row.currentEmail} is a known, working mailbox. This clears only the imported catch-all hold. It does not grant marketing permission, remove other protections, run external verification, or send email.`
+            : "Confirm an existing permission for this address when Wix incorrectly marked the person as never subscribed. This does not change any other delivery restriction."}</p>
         </div>
         <label htmlFor={`${prefix}-confirmed`} className="flex cursor-pointer items-start gap-2 text-sm leading-5">
           <input
@@ -136,7 +143,8 @@ export function ConfirmImportedPermission({
             disabled={mutation.isPending}
             className="mt-1 size-4 shrink-0 accent-primary"
           />
-          <span>I confirm this person already gave permission to receive marketing email at this address, and Wix’s “never subscribed” status was incorrect.</span>
+          <span>{mailbox ? `I confirm ${row.currentEmail} is a known, working mailbox.`
+            : "I confirm this person already gave permission to receive marketing email at this address, and Wix’s “never subscribed” status was incorrect."}</span>
         </label>
         <div className="space-y-1">
           <Label htmlFor={`${prefix}-note`}>Note (optional)</Label>
@@ -159,8 +167,8 @@ export function ConfirmImportedPermission({
             onClick={() => {
               if (submitLock.current || !confirmed) return;
               submitLock.current = true;
-              const input: ImportPermissionConfirmationInput = {
-                mode: "confirm_existing_permission",
+              const input: ImportPermissionConfirmationInput | ImportMailboxConfirmationInput = {
+                mode: mailbox ? "confirm_known_mailbox" : "confirm_existing_permission",
                 expectedEmail: row.currentEmail,
                 confirmed: true,
                 ...(note.trim() ? { note: note.trim() } : {}),
@@ -168,7 +176,7 @@ export function ConfirmImportedPermission({
               mutation.mutate(input);
             }}
           >
-            {mutation.isPending ? "Confirming…" : "Confirm existing permission"}
+            {mutation.isPending ? "Confirming…" : mailbox ? "Confirm mailbox and clear catch-all hold" : "Confirm existing permission"}
           </Button>
           <Button type="button" variant="ghost" size="sm" disabled={mutation.isPending} onClick={() => {
             setOpen(false);

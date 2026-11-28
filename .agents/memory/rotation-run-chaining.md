@@ -15,3 +15,8 @@ One Generate click must fill the whole rotation plan, but the worker runs as a c
 Rotation captions use the same shared social post engine as campaign generation (prompt, angles, no-slop rules, platform guide, account editorial guide, platform rules + quality repair, tracked UTM links). Only the fact contract differs: the artwork page is the sole factual source.
 **Why:** The user was angry to find a separate caption path that skipped tracked links, no-slop repair and Cascadia angles (Nov 2026).
 **How to apply:** New social draft generators must build on the shared engine module, never write their own prompt.
+
+## Date recovery must preserve finished work
+Approved but undated rotation posts must remain schedulable without regenerating copy. Failed slots must not block the completed posts, and an expired unconfirmed plan needs reviewed replacement dates rather than a requirement to start a new campaign.
+**Why:** The user encountered planned dates on Cascadia's rotation while exports saw undated posts; approval and incomplete generation together made the original confirmation flow unusable.
+**How to apply:** Keep planned dates distinct from actual post dates. Date recovery for external export preserves copy and approval, requires explicit date review, and never authorizes automatic publishing. Already scheduled, delivered, claimed or attempted posts stay protected.

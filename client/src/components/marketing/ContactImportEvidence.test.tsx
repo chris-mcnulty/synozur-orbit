@@ -64,6 +64,62 @@ function fillEvidence() {
   fireEvent.change(screen.getByLabelText("Evidence collected at"), {target:{value:localDate(Date.now()-3600000)}});
 }
 
+describe("known mailbox confirmation", () => {
+  async function openMailbox() {
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm known mailbox" }));
+  }
+  function confirmMailbox() {
+    fireEvent.click(screen.getByRole("checkbox", { name: /I confirm person@example.test is a known, working mailbox/ }));
+  }
+  const submitMailbox = () => fireEvent.click(screen.getByRole("button", { name: "Confirm mailbox and clear catch-all hold" }));
+  it("needs one explicit checkbox and no evidence document or historical date", async () => {
+    await openMailbox();
+    expect((screen.getByRole("button", { name: "Confirm mailbox and clear catch-all hold" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByLabelText("Supporting evidence reference")).toBeNull();
+    expect(screen.queryByLabelText("Evidence collected at")).toBeNull();
+    confirmMailbox();
+    fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: " My mailbox " } });
+    submitMailbox();
+    await screen.findByText("Catch-all hold cleared");
+    expect(m.api).toHaveBeenCalledExactlyOnceWith("POST",
+      "/api/marketing-contacts/contact/import-protections/protection/reviews",
+      { mode: "confirm_known_mailbox", expectedEmail: "person@example.test", confirmed: true, note: "My mailbox" });
+    expect(screen.getByRole("button", { name: "Correct imported email permission" })).toBeTruthy();
+  });
+  it.each(["unsubscribe", "non-admin", "no catch-all"])("does not offer simplified release for %s", async scenario => {
+    if (scenario === "unsubscribe") row.unsubscribed = true;
+    if (scenario === "non-admin") row.canReview = false;
+    if (scenario === "no catch-all") row.activeHolds = ["no_affirmative_permission"];
+    await show();
+    expect(screen.queryByRole("button", { name: "Confirm known mailbox" })).toBeNull();
+  });
+  it("preserves errors and requires an explicit retry", async () => {
+    m.api.mockRejectedValueOnce(new Error("Contact email changed. Reload evidence before reviewing."));
+    await openMailbox(); confirmMailbox(); submitMailbox();
+    expect((await screen.findByRole("alert")).textContent).toContain("Contact email changed");
+    expect(screen.queryByText("Catch-all hold cleared")).toBeNull();
+  });
+  it("discards an unsubmitted confirmation on a workspace change", async () => {
+    await openMailbox(); confirmMailbox();
+    await act(async () => { submitMailbox(); setTabTenantId("second"); });
+    await screen.findByText("Imported contact status");
+    expect(m.api).not.toHaveBeenCalled();
+    expect(screen.queryByText("Catch-all hold cleared")).toBeNull();
+    expect(screen.queryByLabelText("Note (optional)")).toBeNull();
+  });
+  it("prevents duplicate mailbox confirmations while the first request is pending", async () => {
+    let finish!: (value: Response) => void;
+    m.api.mockImplementation(() => new Promise<Response>(resolve => { finish = resolve; }));
+    await openMailbox(); confirmMailbox();
+    const button = screen.getByRole("button", { name: "Confirm mailbox and clear catch-all hold" });
+    fireEvent.click(button); fireEvent.click(button);
+    await waitFor(() => expect(m.api).toHaveBeenCalledTimes(1));
+    await act(async () => finish(success()));
+    await screen.findByText("Catch-all hold cleared");
+  });
+});
+
 describe("simple administrator permission correction", () => {
   it("uses one checkbox, an optional note and a clear action without legacy evidence fields", async () => {
     await openCorrection();
@@ -143,7 +199,7 @@ describe("simple administrator permission correction", () => {
     let finish!: (res: Response) => void;
     m.api.mockImplementation(() => new Promise<Response>(resolve => {finish=resolve;}));
     await openCorrection(); confirm(); submit();
-    fireEvent.click(screen.getByRole("button", {name:/Confirm/}));
+    fireEvent.click(screen.getByRole("button", {name:/^(Confirm existing permission|Confirming…)$/}));
     await waitFor(() => expect(m.api).toHaveBeenCalledTimes(1));
     await act(async () => finish(success()));
     await screen.findByText("Permission hold cleared");

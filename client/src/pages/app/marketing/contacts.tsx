@@ -71,7 +71,6 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { parseCSV } from "@/lib/csv-export";
 import { useUser } from "@/lib/userContext";
-import HubspotRolloutReadiness from "@/components/marketing/HubspotRolloutReadiness";
 import { CONTACT_IMPORT_FIELDS, initialContactImportMapping, type ContactImportMapping, type ImportDecision, type summarizeContactImport } from "@shared/contact-import";
 import { getTabContextSnapshot, getTabContextHeaders, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
 import ContactImportEvidence from "@/components/marketing/ContactImportEvidence";
@@ -722,7 +721,6 @@ function TimelinePanel({
                   {displayedContact.hubspotContactId ? "HubSpot linked" : "Not linked to HubSpot"}
                 </Badge>
               </div>
-              <ContactImportEvidence contactId={displayedContact.id} />
               {displayedContact.company && (
                 <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                   <Building2 className="h-3 w-3" /> {displayedContact.company}
@@ -774,6 +772,7 @@ function TimelinePanel({
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
+              <ContactImportEvidence contactId={displayedContact.id} />
             </div>
           )}
         </SheetHeader>
@@ -975,6 +974,11 @@ export default function ContactsPage() {
   const { page, search: q, stage: lifecycle, origin, subscription, importHold, contactView,
     update: updateFilters, clear: clearFilters } = useContactReviewFilters();
   const protectionFilters = { subscription, importHold, contactView };
+  const hasProtectionFilters = !!(subscription || importHold || contactView);
+  const [showProtectionFilters, setShowProtectionFilters] = useState(hasProtectionFilters);
+  useEffect(() => {
+    if (hasProtectionFilters) setShowProtectionFilters(true);
+  }, [hasProtectionFilters]);
   const [selectedContact, setSelectedContact] = useState<MarketingContact | null>(null);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<MarketingContact | null>(null);
@@ -1111,9 +1115,6 @@ export default function ContactsPage() {
 
           {/* ── Contacts tab ── */}
           <TabsContent value="contacts">
-            <HubspotRolloutReadiness
-              isAdmin={user?.role === "Domain Admin" || user?.role === "Global Admin" || user?.role === "Consultant"}
-            />
             {/* Filters */}
             <div className="flex gap-3 flex-wrap mb-4">
               <div className="relative flex-1 min-w-[200px]">
@@ -1163,11 +1164,26 @@ export default function ContactsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              <Button
+                type="button"
+                variant={hasProtectionFilters ? "secondary" : "outline"}
+                size="default"
+                aria-expanded={showProtectionFilters}
+                onClick={() => setShowProtectionFilters((visible) => !visible)}
+              >
+                <Filter className="h-4 w-4 mr-1.5" />
+                Review filters
+                {hasProtectionFilters && <span className="ml-1 text-xs">Active</span>}
+              </Button>
             </div>
 
-            <ContactProtectionFilters value={protectionFilters} onChange={value => {
-              updateFilters(value);
-            }} />
+            {showProtectionFilters && (
+              <div className="mb-3">
+                <ContactProtectionFilters value={protectionFilters} onChange={value => {
+                  updateFilters(value);
+                }} />
+              </div>
+            )}
             {hasFilters && <Button variant="ghost" size="sm" className="mb-3" onClick={clearFilters}>Clear all filters</Button>}
 
             {/* Table */}
@@ -1217,6 +1233,9 @@ export default function ContactsPage() {
                           </th>
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground hidden md:table-cell">
                             Last activity
+                          </th>
+                          <th className="px-4 py-2.5 text-right font-medium text-muted-foreground">
+                            <span className="sr-only">Actions</span>
                           </th>
                         </tr>
                       </thead>
@@ -1280,6 +1299,21 @@ export default function ContactsPage() {
                               ) : (
                                 <span className="text-muted-foreground/40">—</span>
                               )}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  openEditContact(contact);
+                                }}
+                              >
+                                <Pencil className="h-3.5 w-3.5 mr-1" />
+                                Edit
+                              </Button>
                             </td>
                           </tr>
                         ))}

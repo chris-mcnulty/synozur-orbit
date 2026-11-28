@@ -201,6 +201,7 @@ export async function generateRotationBatch(campaignId: string, tenantDomain: st
             id: slot.id, campaignId, tenantDomain, socialAccountId: account.id, platform: account.platform,
             content, sourceAssetId: asset.id, sourceUrl: asset.url, linkUrl, linkLabel: asset.title,
             overrideImageUrl: asset.leadImageUrl, status: "draft", scheduledDate: current.rotationPlan.confirmed ? slot.scheduledAt : null,
+            ...(current.rotationPlan.confirmed ? { deliveryMode: "csv" } : {}),
             exactSchedule: true, hashtags: finalized.hashtags, imagePrompt: variant?.imagePrompt || null,
           });
           if (aborted()) throw new Error("Rotation generation cancelled");
