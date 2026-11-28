@@ -52,7 +52,7 @@ import { requireHubspotConsent } from "./hubspot-email-sync";
 import { reconcileSuppression } from "./hubspot-email-sync-core";
 import { resolveSendRecipientContacts } from "./hubspot-contact-resolver";
 import { pushSentEventsForSend } from "./hubspot-timeline";
-import { importedDeliveryBlocks } from "./contact-import-protection-service";
+import { importedDeliveryBlocks, importedDeliveryReasons } from "./contact-import-protection-service";
 import { resolveSendAudienceReference, type SendAudienceReference, type SendSegmentSource } from "./email-send-audience";
 
 async function getTenantPlan(tenantDomain: string): Promise<string> {
@@ -836,6 +836,21 @@ export interface DispatchSendOptions {
 export interface SuppressedRecipient {
   email: string;
   reason: string;
+  detail?: string;
+}
+
+/** Excluded addresses get the same durable ledger as attempted addresses, never a provider call. */
+async function persistSendExclusions(sendId: string, tenantDomain: string, exclusions: SuppressedRecipient[]) {
+  const unique = [...new Map(exclusions.map(row => [row.email.trim().toLowerCase(), row])).values()];
+  if (!unique.length) return;
+  const importEmails = unique.filter(row => row.reason === "import_protection").map(row => row.email);
+  const importReasons = importEmails.length ? await importedDeliveryReasons(tenantDomain, importEmails) : new Map<string, string>();
+  await db.insert(emailSendRecipients).values(unique.map(row => ({
+    sendId, tenantDomain, email: row.email.trim().toLowerCase(), name: null,
+    unsubscribeToken: makeUnsubscribeToken(sendId, `suppressed:${row.email}`),
+    status: "suppressed" as const, suppressionReason: row.reason,
+    errorMessage: row.detail ?? importReasons.get(row.email.toLowerCase()) ?? null,
+  })));
 }
 
 export interface DispatchSendResult {
@@ -1005,14 +1020,15 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
           }));
         }
 
+        const dispatchExclusions: SuppressedRecipient[] = [];
         if (deliverable.length > 0) {
-          const suppressed = await db.select({ email: emailSuppressions.email })
+          const suppressed = await db.select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
             .from(emailSuppressions)
             .where(and(
               eq(emailSuppressions.tenantDomain, tenantDomain),
               inArray(emailSuppressions.email, deliverable.map(r => r.email)),
             ));
-          const localSuppressed = new Map(suppressed.map(s => [s.email.toLowerCase(), s.email]));
+          const localSuppressed = new Map(suppressed.map(s => [s.email.toLowerCase(), s.reason || "global_suppression"]));
           // Cross-channel opt-outs (marketing_contacts.emailOptOut) — cohorts
           // are immutable after dispatch, so this must be applied here (the
           // delivery-time opt-out check is skipped for pre-assigned cohorts).
@@ -1024,12 +1040,12 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
               or(eq(marketingContacts.emailOptOut, true), eq(marketingContacts.emailOptOutSource, "recovery_hold")),
             ));
           for (const r of optedOutRows) {
-            if (r.email) localSuppressed.set(r.email.toLowerCase(), r.email);
+            if (r.email) localSuppressed.set(r.email.toLowerCase(), "email_opt_out");
           }
           for (const email of await importedDeliveryBlocks(tenantDomain, deliverable.map(r => r.email))) {
             localSuppressed.set(email, "import_protection");
           }
-          let hubspotOptedOut = new Set<string>();
+          let hubspotOptedOut: Awaited<ReturnType<typeof requireHubspotConsent>> = new Set<string>();
           const emailCategory = await resolveFirstSubTypeName(tenantDomain, optsWithQueue.subscriptionTypeIds ?? []);
           hubspotOptedOut = await requireHubspotConsent(tenantDomain, deliverable.map(r => r.email), emailCategory);
           const supMap = reconcileSuppression({
@@ -1037,8 +1053,16 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
             locallySuppressed: localSuppressed,
             hubspotOptedOut,
           });
-          deliverable = deliverable.filter(r => !supMap.has(r.email));
+          deliverable = deliverable.filter(r => {
+            let reason = supMap.get(r.email);
+            if (reason === "hubspot_optout" && hubspotOptedOut.unknown?.has(r.email)) reason = "hubspot_permission_unknown";
+            if (reason) dispatchExclusions.push({ email: r.email, reason });
+            return !reason;
+          });
         }
+        // Pre-cohort exclusions belong to the run's first send only. Never
+        // assign them to B/holdback or change the exclusive deliverable split.
+        await persistSendExclusions(sendA.id, tenantDomain, dispatchExclusions);
 
         const split = Math.max(1, Math.min(49, email.abTestSplit ?? 20));
         deliverable.sort((a, b) => a.email.localeCompare(b.email));
@@ -1432,6 +1456,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   // have a send.id to attach suppressed-prospect audit rows to, even when ALL
   // recipients have been excluded.
   if (usePreAssigned && recipients.length === 0) {
+    if (existingSendId) await persistSendExclusions(existingSendId, tenantDomain, suppressedFromSend);
     // An empty pre-assigned cohort is a valid outcome (small audiences at
     // normal split percentages can round a cohort to zero, or every member
     // became ineligible after dispatch). Complete the send with zero
@@ -1457,8 +1482,8 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       suppressed: suppressedFromSend,
     };
   }
-  if (recipients.length === 0 && !testRecipient && suppressedFromSend.filter(s => s.reason === "active_prospect").length === 0) {
-    // Genuinely empty: no deliverable recipients and no prospect suppression.
+  if (recipients.length === 0 && !testRecipient && suppressedFromSend.length === 0) {
+    // Genuinely empty: no selected recipients or recorded exclusions.
     // Update the existing row (worker path) and throw so the caller knows.
     if (existingSendId) {
       await db.update(emailSends).set({
@@ -1511,25 +1536,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
     send = inserted;
   }
 
-  // Write suppressed active-prospect rows now that we have send.id. This is
-  // done before the deliverable-recipient check so that even when ALL
-  // recipients were excluded as active prospects the audit trail is persisted.
-  // The token is required because unsubscribeToken is NOT NULL UNIQUE; it is
-  // never used for delivery.
-  const activeProspectSuppressed = suppressedFromSend.filter(s => s.reason === "active_prospect");
-  if (activeProspectSuppressed.length > 0) {
-    await db.insert(emailSendRecipients).values(
-      activeProspectSuppressed.map(s => ({
-        sendId: send.id,
-        tenantDomain,
-        email: s.email,
-        name: null,
-        unsubscribeToken: makeUnsubscribeToken(send.id, `suppressed:${s.email}`),
-        status: "suppressed" as const,
-        suppressionReason: "active_prospect",
-      })),
-    );
-  }
+  await persistSendExclusions(send.id, tenantDomain, suppressedFromSend);
 
   // If every recipient was suppressed, complete the send
   // gracefully with 0 delivered (not "failed") so the operator sees an accurate
@@ -1737,7 +1744,8 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       // after the audience was prepared, including delayed A/B and workflow sends.
       if ((await importedDeliveryBlocks(tenantDomain, [r.email])).has(r.email.toLowerCase())) {
         suppressedFromSend.push({ email: r.email, reason: "import_protection" });
-        await db.update(emailSendRecipients).set({ status: "suppressed", suppressionReason: "import_protection" })
+        const reasons = await importedDeliveryReasons(tenantDomain, [r.email]);
+        await db.update(emailSendRecipients).set({ status: "suppressed", suppressionReason: "import_protection", errorMessage: reasons.get(r.email.toLowerCase()) ?? "Import review required" })
           .where(and(eq(emailSendRecipients.sendId, send.id), eq(emailSendRecipients.email, r.email)));
         continue;
       }
@@ -1786,6 +1794,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   const finalStatus = failedCount === 0 ? "sent" : sentCount === 0 ? "failed" : "partial";
   const [updated] = await db.update(emailSends).set({
     status: finalStatus,
+    recipientCount: sentCount + failedCount,
     sentCount,
     failedCount,
     completedAt: new Date(),
@@ -1866,7 +1875,7 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
 
   return {
     send: updated,
-    totalRecipients: recipients.length,
+    totalRecipients: sentCount + failedCount,
     sentCount,
     failedCount,
     suppressed: suppressedFromSend.length > 0 ? suppressedFromSend : undefined,

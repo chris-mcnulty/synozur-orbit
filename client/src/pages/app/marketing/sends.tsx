@@ -46,6 +46,8 @@ interface EmailSend {
   emailId: string | null;
   subject: string;
   totalRecipients: number;
+  selectedRecipientCount?: number;
+  skippedCount?: number;
   sentCount: number;
   failedCount: number;
   bounceCount: number;
@@ -95,6 +97,8 @@ interface EmailSendDetail extends EmailSend {
   recipients: EmailSendRecipient[];
   hubspotSync?: HubspotSyncSummary;
   suppressedProspectCount?: number;
+  selectedRecipientCount?: number;
+  skippedCount?: number;
 }
 
 type SendsTab = "sends" | "lists" | "suppressions" | "senders";
@@ -529,7 +533,9 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
                         </>
                       ) : (<>
                       <Badge variant={s.status === "completed" ? "default" : s.status === "failed" ? "destructive" : "secondary"} className="capitalize">{s.status.replace(/_/g, " ")}</Badge>
-                      <Badge variant="outline" className="text-[10px]" data-testid={`badge-sent-${s.id}`}>{s.sentCount}/{s.totalRecipients} sent</Badge>
+                      <Badge variant="outline" className="text-[10px]" data-testid={`badge-selected-${s.id}`}>{s.selectedRecipientCount ?? s.totalRecipients + (s.skippedCount ?? 0)} selected</Badge>
+                      <Badge variant="outline" className="text-[10px]" data-testid={`badge-sent-${s.id}`}>{s.sentCount} sent</Badge>
+                      {(s.skippedCount ?? 0) > 0 && <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-300" data-testid={`badge-skipped-${s.id}`}>{s.skippedCount} skipped</Badge>}
                       {s.deliveredCount > 0 && <Badge variant="outline" className="text-[10px] text-emerald-600 border-emerald-300" data-testid={`badge-delivered-${s.id}`}>{s.deliveredCount} delivered</Badge>}
                       {s.openCount > 0 && <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-300" data-testid={`badge-opens-${s.id}`}>{s.openCount} opens</Badge>}
                       {s.clickCount > 0 && <Badge variant="outline" className="text-[10px] text-indigo-600 border-indigo-300" data-testid={`badge-clicks-${s.id}`}>{s.clickCount} clicks</Badge>}
@@ -874,21 +880,46 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
 
 function downloadSuppressedCsv(subject: string, suppressed: EmailSendRecipient[]) {
   const rows = [
-    ["Email", "Name", "Suppression Reason"],
+    ["Email", "Name", "Status", "Skipped Reason"],
     ...suppressed.map(r => [
       r.email ?? "",
       r.name ?? "",
-      r.suppressionReason ?? "active_prospect",
+      r.status,
+      skippedRecipientReason(r),
     ]),
   ];
-  const csv = rows.map(row => row.map(v => `"${v.replace(/"/g, '""')}"`).join(",")).join("\n");
+  const csv = rows.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `suppressed-prospects-${subject.replace(/[^a-z0-9]/gi, "-").toLowerCase()}.csv`;
+  a.download = `skipped-recipients-${subject.replace(/[^a-z0-9]/gi, "-").toLowerCase()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function skippedRecipientReason(recipient: EmailSendRecipient) {
+  if (recipient.errorMessage?.trim()) return recipient.errorMessage.trim();
+  const reason = recipient.suppressionReason?.toLowerCase() ?? "";
+  const labels: Record<string, string> = {
+    import_protection: "Import review required",
+    email_opt_out: "Unsubscribed or email on hold",
+    hubspot_optout: "Unsubscribed in HubSpot",
+    hubspotoptout: "Unsubscribed in HubSpot",
+    hubspot_permission_unknown: "HubSpot email permission not confirmed",
+    subscription_opt_out: "Unsubscribed from this email category",
+    active_prospect: "Active sales prospect",
+    bounce: "Previously bounced",
+    bounced: "Previously bounced",
+    spam: "Marked as spam",
+    unsubscribe: "Unsubscribed",
+    unsubscribed: "Unsubscribed",
+    suppression: "Suppressed from delivery",
+    suppressed: "Suppressed from delivery",
+  };
+  if (labels[reason]) return labels[reason];
+  if (reason) return reason.replace(/[_-]+/g, " ").replace(/\b\w/g, letter => letter.toUpperCase());
+  return "Not sent — reason not recorded";
 }
 
 function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | null; open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -905,7 +936,9 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
     refetchInterval: open ? 15000 : false,
   });
 
-  const suppressedProspects = data?.recipients.filter(r => r.suppressionReason === "active_prospect") ?? [];
+  const skippedRecipients = data?.recipients.filter(r => r.status === "suppressed") ?? [];
+  const skippedCount = data ? data.skippedCount ?? skippedRecipients.length : 0;
+  const selectedRecipientCount = data ? data.selectedRecipientCount ?? Math.max(data.totalRecipients, new Set(data.recipients.map(row => row.email.toLowerCase())).size) : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -917,7 +950,7 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
               <>
                 {format(new Date(data.createdAt), "MMM d, yyyy 'at' h:mm a")}
                 {" · "}
-                {data.totalRecipients} recipient{data.totalRecipients !== 1 ? "s" : ""}
+                {selectedRecipientCount} selected · {data.sentCount} sent · {skippedCount} skipped
                 {" · status "}
                 <span className="capitalize">{data.status.replace(/_/g, " ")}</span>
               </>
@@ -929,7 +962,9 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              <SendStat label="Selected" value={selectedRecipientCount} testid={`stat-selected-${data.id}`} />
               <SendStat label="Sent" value={data.sentCount} testid={`stat-sent-${data.id}`} />
+              <SendStat label="Skipped" value={skippedCount} testid={`stat-skipped-${data.id}`} />
               <SendStat label="Delivered" value={data.deliveredCount} testid={`stat-delivered-${data.id}`} />
               <SendStat label="Opens" value={data.openCount} testid={`stat-opens-${data.id}`} />
               <SendStat label="Clicks" value={data.clickCount} testid={`stat-clicks-${data.id}`} />
@@ -939,48 +974,40 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
               <SendStat label="Failed" value={data.failedCount} testid={`stat-failed-${data.id}`} />
             </div>
 
-            {suppressedProspects.length > 0 && (
-              <div className="border rounded-lg overflow-hidden" data-testid="suppressed-prospects-section">
+            {skippedCount > 0 && (
+              <div className="border rounded-lg overflow-hidden" data-testid="skipped-recipients-section">
                 <button
                   type="button"
-                  className="w-full flex items-center justify-between px-3 py-2.5 text-sm font-medium bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 transition-colors text-amber-800 dark:text-amber-300"
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 transition-colors text-amber-800 dark:text-amber-300"
                   onClick={() => setSuppressedOpen(v => !v)}
-                  data-testid="button-toggle-suppressed-prospects"
+                  data-testid="button-toggle-skipped-recipients"
                 >
                   <span className="flex items-center gap-2">
                     {suppressedOpen ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
-                    Suppressed prospects
-                    <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-400 bg-transparent" data-testid="badge-suppressed-prospects">
-                      {suppressedProspects.length} excluded
+                    Skipped recipients
+                    <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-400 bg-transparent" data-testid="badge-skipped-recipients">
+                      {skippedCount} not sent
                     </Badge>
                   </span>
                   <span className="text-[10px] font-normal text-amber-600 dark:text-amber-400">
-                    Active sales prospects — excluded from this send
+                    No delivery or engagement was recorded for these addresses
                   </span>
                 </button>
                 {suppressedOpen && (
-                  <div>
-                    <div className="flex items-center justify-end px-3 py-2 border-b bg-muted/30">
+                  <div className="flex items-center justify-between gap-3 px-3 py-2 border-t bg-muted/30">
+                    <p className="text-xs text-muted-foreground">Reason details are shown beside each address below.</p>
+                    {skippedRecipients.length > 0 && (
                       <Button
                         variant="outline"
                         size="sm"
                         className="h-7 text-xs gap-1.5"
-                        onClick={() => downloadSuppressedCsv(data.subject, suppressedProspects)}
-                        data-testid="button-download-suppressed-csv"
+                        onClick={() => downloadSuppressedCsv(data.subject, skippedRecipients)}
+                        data-testid="button-download-skipped-csv"
                       >
                         <Download className="w-3 h-3" />
                         Download CSV
                       </Button>
-                    </div>
-                    <div className="divide-y max-h-56 overflow-y-auto">
-                      {suppressedProspects.map(r => (
-                        <div key={r.id} className="px-3 py-2 flex items-center gap-2 text-sm" data-testid={`row-suppressed-prospect-${r.id}`}>
-                          <span className="font-mono flex-1 truncate">{r.email}</span>
-                          {r.name && <span className="text-muted-foreground text-xs truncate max-w-[140px]">{r.name}</span>}
-                          <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-300">Active prospect</Badge>
-                        </div>
-                      ))}
-                    </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1004,14 +1031,23 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
                   <div key={r.id} className="px-3 py-2 flex items-center gap-2 text-sm" data-testid={`row-drilldown-recipient-${r.id}`}>
                     <span className="font-mono flex-1 truncate">{r.email}</span>
                     {r.name && <span className="text-muted-foreground text-xs truncate max-w-[120px]">{r.name}</span>}
-                    <Badge variant="outline" className="text-[10px] capitalize">{r.status}</Badge>
-                    {r.openCount > 0 && <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-300">{r.openCount} open{r.openCount !== 1 ? "s" : ""}</Badge>}
-                    {r.clickCount > 0 && <Badge variant="outline" className="text-[10px] text-indigo-600 border-indigo-300">{r.clickCount} click{r.clickCount !== 1 ? "s" : ""}</Badge>}
-                    {r.isActiveProspect && <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-300" data-testid={`badge-active-prospect-${r.id}`}>Active prospect</Badge>}
+                    {r.status === "suppressed" ? (
+                      <>
+                        <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-300" data-testid={`badge-skipped-${r.id}`}>Skipped</Badge>
+                        <span className="text-xs text-amber-700 dark:text-amber-300 truncate max-w-[240px]" data-testid={`text-skipped-reason-${r.id}`} title={skippedRecipientReason(r)}>{skippedRecipientReason(r)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Badge variant="outline" className="text-[10px] capitalize">{r.status}</Badge>
+                        {r.openCount > 0 && <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-300">{r.openCount} open{r.openCount !== 1 ? "s" : ""}</Badge>}
+                        {r.clickCount > 0 && <Badge variant="outline" className="text-[10px] text-indigo-600 border-indigo-300">{r.clickCount} click{r.clickCount !== 1 ? "s" : ""}</Badge>}
+                      </>
+                    )}
+                    {r.isActiveProspect && r.status !== "suppressed" && <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-300" data-testid={`badge-active-prospect-${r.id}`}>Active prospect</Badge>}
                     {r.hsSyncStatus === "resolved" && <Badge variant="outline" className="text-[10px] text-green-600 border-green-300" title={r.hubspotContactId ? `HubSpot contact ${r.hubspotContactId}` : undefined}>HubSpot</Badge>}
                     {r.hsSyncStatus === "skipped" && <Badge variant="outline" className="text-[10px] text-muted-foreground">no HS contact</Badge>}
                     {r.hsSyncStatus === "error" && <Badge variant="outline" className="text-[10px] text-red-600 border-red-300">HS sync error</Badge>}
-                    {r.errorMessage && <span className="text-[10px] text-amber-600 truncate max-w-[200px]" title={r.errorMessage}>{r.errorMessage}</span>}
+                    {r.errorMessage && r.status !== "suppressed" && <span className="text-[10px] text-amber-600 truncate max-w-[200px]" title={r.errorMessage}>{r.errorMessage}</span>}
                   </div>
                 ))}
               </div>
