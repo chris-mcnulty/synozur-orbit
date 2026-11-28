@@ -39,6 +39,7 @@ import {
   buildRedirectUrl,
   slugifyForUtm,
 } from "../services/marketing-links-helpers";
+import { RECIPIENT_CLICK_PARAM, recordRedirectClick } from "../services/email-recipient-clicks";
 
 async function getTenantPlan(tenantDomain: string): Promise<string> {
   const tenant = await storage.getTenantByDomain(tenantDomain);
@@ -91,6 +92,10 @@ export function registerMarketingLinksRoutes(app: Express) {
       const referrer = (req.headers.referer || req.headers.referrer) as string | undefined;
       const isBot = isLikelyBot(ua) || req.method === "HEAD";
       const ipH = hashIp(clientIp(req as any));
+      // Per-recipient attribution token appended at send time. It is used
+      // only for logging and is never forwarded to the destination.
+      const rawRecipient = req.query[RECIPIENT_CLICK_PARAM];
+      const recipientToken = typeof rawRecipient === "string" ? rawRecipient : null;
 
       // Insert click + bump counter. We don't await this — the redirect
       // should not block on logging. Errors are swallowed and logged so a
@@ -117,6 +122,17 @@ export function registerMarketingLinksRoutes(app: Express) {
           }
         } catch (err: any) {
           console.warn(`[MarketingLinks] click logging failed for slug=${slug}:`, err.message);
+        }
+        if (!isBot && recipientToken) {
+          try {
+            await recordRedirectClick({
+              token: recipientToken,
+              linkTenantDomain: link.tenantDomain,
+              destinationUrl: link.destinationUrl,
+            });
+          } catch (err: any) {
+            console.warn(`[MarketingLinks] recipient click attribution failed for slug=${slug}:`, err.message);
+          }
         }
       })();
 

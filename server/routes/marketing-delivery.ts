@@ -77,6 +77,7 @@ import { isHubspotGoverned } from "../services/hubspot-email-sync";
 import { importedDeliveryBlocks } from "../services/contact-import-protection-service";
 import { preferenceCenterHtml, renderPublicEmailPage, type EmailPageBrand } from "../services/public-email-pages";
 import { secureEmailBaseUrl } from "../services/email-public-origin";
+import { recordRecipientFirstClick } from "../services/email-recipient-clicks";
 import { buildExternalSendRow, mergeSendHistory } from "../services/email-sends-history-core";
 import {
   alignOAuthResultToExistingIdentity,
@@ -710,36 +711,9 @@ async function handleSendGridEvent(ev: any) {
       break;
     }
     case "click": {
-      // First-click semantics, mirroring open. Per-link engagement detail
-      // lives in the marketing-links redirect handler / audit log.
-      if (recipient.clickedAt) break;
-      const updated = await db.update(emailSendRecipients).set({
-        clickedAt: now,
-        clickCount: 1,
-      }).where(and(
-        eq(emailSendRecipients.id, recipient.id),
-        sql`${emailSendRecipients.clickedAt} IS NULL`,
-      )).returning({ id: emailSendRecipients.id });
-      if (updated.length > 0) {
-        await db.update(emailSends).set({
-          clickCount: sql`${emailSends.clickCount} + 1`,
-        }).where(eq(emailSends.id, recipient.sendId));
-        await db.insert(marketingAuditLog).values({
-          tenantDomain: recipient.tenantDomain,
-          action: "email_click",
-          entityType: "email_send_recipient",
-          entityId: recipient.id,
-          status: "ok",
-          message: typeof ev.url === "string" ? `Clicked ${ev.url}` : "Clicked link",
-          details: { email: recipient.email, sendId: recipient.sendId, url: ev.url },
-        });
-        await pushRecipientTimeline(
-          recipient,
-          "email_clicked",
-          { clickCount: 1, url: typeof ev.url === "string" ? ev.url : "" },
-          now,
-        );
-      }
+      // First-click semantics, mirroring open. Shared with Orbit's /r/
+      // redirect so the two click sources never double-count.
+      await recordRecipientFirstClick(recipient, typeof ev.url === "string" ? ev.url : null, now);
       break;
     }
     case "unsubscribe":

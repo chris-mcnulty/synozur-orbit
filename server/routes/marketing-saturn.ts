@@ -4928,14 +4928,14 @@ Return ONLY a valid JSON object (no markdown fences) with:
 Structure the email as a complete, production-ready HTML email using nested <table> layout (NOT divs) for maximum email client compatibility.
 
 CRITICAL WIDTH CONSTRAINT — STRICT 560px MAXIMUM:
-- The outer wrapper table is width="560" with style="max-width:560px;table-layout:fixed". Every child element must fit INSIDE 560px.
+- The outer wrapper table is fluid: width="100%" with style="width:100%;max-width:560px". Every child element must fit INSIDE 560px. Never use a fixed pixel width on tables — mobile clients shrink fixed-width emails and make the body text look smaller than the rest of the email.
 - Content text <td> cells have 32px left + 32px right padding, so text content max width = 496px.
 - IMPORTANT: Full-width elements like hero images and header banners must be in their OWN <tr><td> with ZERO padding (style="padding:0"). The image inside uses width="100%" style="display:block;width:100%;max-width:560px;height:auto;border:0". NEVER put a wide image inside a <td> that has padding — that makes the row wider than 560px.
 - Do NOT use width values greater than 560 on ANY element (table, td, img, div, or inline style).
 - Stat card tables inside a padded td must use percentage widths (width="33%"), NEVER pixel widths.
 
 REQUIRED HTML STRUCTURE:
-- Wrap everything in: <table width="560" cellpadding="0" cellspacing="0" border="0" align="center" style="max-width:560px;table-layout:fixed;background-color:#ffffff;margin:0 auto">
+- Wrap everything in: <table width="100%" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:560px;background-color:#ffffff;margin:0 auto">
 - CRITICAL: Use ONLY inline CSS styles (style="..." attributes) on every element. NEVER use <style> tags or blocks anywhere in the output — they are NOT supported by HubSpot or Gmail and will trigger warnings.
 - Do NOT include <!DOCTYPE>, <html>, <head>, or <body> tags — output ONLY the table HTML fragment
 - Do NOT include ANY <style>...</style> blocks, not even for resets or responsive media queries
@@ -5217,9 +5217,9 @@ Structure your response using these exact delimiters:
       emailBody = emailBody.replace(/^\s*<p[^>]*>\s*(Hi\s+there|Hello\s+there|Dear\s+(Reader|Friend|Colleague))[^<]*<\/p>\s*/i, "");
       emailBody = emailBody.replace(/^\s*(Hi\s+there|Hello\s+there|Dear\s+(Reader|Friend|Colleague))\s*[,!.]?\s*(<br\s*\/?\s*>){1,2}\s*/i, "");
 
-      const hasOuterWrapper = /^\s*<table[^>]*width\s*=\s*"(560|600)"/i.test(emailBody);
+      const hasOuterWrapper = /^\s*<table[^>]*(?:width\s*=\s*"(560|600)"|max-width\s*:\s*(560|600)px)/i.test(emailBody);
       if (!hasOuterWrapper) {
-        emailBody = `<table width="560" cellpadding="0" cellspacing="0" border="0" align="center" style="max-width:560px;margin:0 auto;table-layout:fixed;overflow:hidden"><tr><td>${emailBody}</td></tr></table>`;
+        emailBody = `<table width="100%" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:560px;margin:0 auto;overflow:hidden"><tr><td>${emailBody}</td></tr></table>`;
       }
 
       // Mobile readability: bump any inline font-size under 15px up to 16px.

@@ -20,3 +20,11 @@ Treat an HTML export as content that will leave Orbit, not as an authenticated i
 **Why:** The user reported embedded images appearing much too large or missing in HTML exports. A valid-looking preview does not prove that a recipient can fetch its images, and silently returning private URLs makes a failed export look successful.
 
 **How to apply:** Both saved and unsaved exports must prepare images with tenant ownership checks intact. Refuse known-unusable private, temporary, or attachment-only sources rather than silently delivering broken export HTML; never weaken publication ownership checks to make an image appear.
+
+## Fluid layout, not fixed 560px tables
+Generated bodies must use `width:100%;max-width:560px` wrappers; the repair pipeline converts wide fixed tables/cells and adds one Outlook ghost table (fragments only).
+**Why:** iOS Outlook shrank the fixed-width AI body while fluid appended sections stayed full size, so one email showed two text sizes (Nov 2026).
+**How to apply:** never reintroduce fixed pixel table widths or `table-layout:fixed`; leave `<!--[if mso]>` markup untouched.
+
+## Click tracking
+Orbit's HTTPS `/r/` links carry `?e=<recipient unsubscribe token>` per recipient; SendGrid click tracking is off when Orbit wrapping succeeded (its branded link was HTTP-only). Attribution requires the recipient's tenant to match the link's tenant and shares first-click logic with the SendGrid webhook so clicks are never double-counted.
