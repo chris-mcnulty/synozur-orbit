@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import React, { useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
@@ -802,11 +803,6 @@ export default function Settings() {
     updateNotificationsMutation.mutate({ assignmentEmailEnabled: checked });
   };
 
-  const handleDigestToggle = (checked: boolean) => {
-    setWeeklyDigestEnabled(checked);
-    updateNotificationsMutation.mutate({ weeklyDigestEnabled: checked });
-  };
-
   const handleAlertToggle = (checked: boolean) => {
     setAlertsEnabled(checked);
     updateNotificationsMutation.mutate({ alertsEnabled: checked });
@@ -823,27 +819,6 @@ export default function Settings() {
   };
 
   const isAlertsPlanEligible = tenant?.plan && !["free", "trial"].includes(tenant.plan);
-
-  const sendDigestNowMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/me/digest/send-now", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to send digest");
-      }
-      return data;
-    },
-    onSuccess: () => {
-      toast.success("Weekly digest email sent! Check your inbox.");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-  });
 
   const updateEntraMutation = useMutation({
     mutationFn: async () => {
@@ -1495,42 +1470,17 @@ export default function Settings() {
             <CardDescription>Manage your email notification settings.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
+            {/* The weekly digest moved to Briefings → Schedule & delivery, next to
+                every other recurring briefing, so it's managed in one place. */}
+            <div className="flex items-center justify-between gap-4" data-testid="row-weekly-digest-moved">
               <div className="space-y-0.5">
-                <Label htmlFor="weekly-digest">Weekly Digest</Label>
+                <Label>Weekly digest &amp; briefing emails</Label>
                 <p className="text-sm text-muted-foreground">
-                  Receive a weekly email summarizing competitor activity and changes.
+                  The weekly competitor digest and scheduled briefings are managed together.
                 </p>
               </div>
-              <Switch
-                id="weekly-digest"
-                checked={weeklyDigestEnabled}
-                onCheckedChange={handleDigestToggle}
-                disabled={updateNotificationsMutation.isPending}
-                data-testid="switch-weekly-digest"
-              />
-            </div>
-            <Separator />
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label>Send Test Digest</Label>
-                <p className="text-sm text-muted-foreground">
-                  Send a weekly digest email to yourself right now to preview it.
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => sendDigestNowMutation.mutate()}
-                disabled={sendDigestNowMutation.isPending}
-                data-testid="button-send-digest-now"
-              >
-                {sendDigestNowMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4 mr-2" />
-                )}
-                Send Now
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/app/briefings?view=schedule" data-testid="link-briefing-schedule">Manage</Link>
               </Button>
             </div>
           </CardContent>

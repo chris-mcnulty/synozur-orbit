@@ -226,7 +226,7 @@ export default function RecentUpdatesCard({ entityType, entityId, entityName }: 
               </div>
             )}
 
-            <Link href="/app/intelligence">
+            <Link href="/app/briefings?view=market">
               <span className="text-xs text-primary hover:underline cursor-pointer inline-flex items-center gap-1 mt-1" data-testid="link-view-full-briefing">
                 View Full Intelligence Briefing
                 <ChevronRight className="w-3 h-3" />

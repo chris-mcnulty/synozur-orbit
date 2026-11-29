@@ -688,7 +688,7 @@ export default function RefreshCenter() {
                 { icon: <FileText className="w-4 h-4" />, label: "Battle Cards", date: battleCards.length > 0 ? new Date(Math.min(...battleCards.map((bc: any) => new Date(bc.generatedFromDataAsOf || bc.lastGeneratedAt || bc.createdAt).getTime()))).toISOString() : null, link: "/app/battlecards" },
                 { icon: <Rocket className="w-4 h-4" />, label: "GTM Plan", date: gtmPlan?.generatedFromDataAsOf || gtmPlan?.lastGeneratedAt, link: companyWorkspaceHref("gtm-plan") },
                 { icon: <MessageCircle className="w-4 h-4" />, label: "Messaging Framework", date: messagingFramework?.generatedFromDataAsOf || messagingFramework?.lastGeneratedAt, link: companyWorkspaceHref("messaging") },
-                { icon: <Brain className="w-4 h-4" />, label: "Intelligence Report", date: latestBriefing?.generatedAt || latestBriefing?.createdAt, link: "/app/intelligence" },
+                { icon: <Brain className="w-4 h-4" />, label: "Intelligence Report", date: latestBriefing?.generatedAt || latestBriefing?.createdAt, link: "/app/briefings?view=market" },
               ];
 
               const getAgeStatus = (dateStr: string | null | undefined) => {
