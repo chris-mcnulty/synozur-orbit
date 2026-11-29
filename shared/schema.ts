@@ -5667,6 +5667,10 @@ export type InsertProspect = z.infer<typeof insertProspectSchema>;
 export type ProspectWithContact = Prospect & {
   messagingGroupAutomatic?: boolean;
   name: string;
+  /** The contact's own name parts, so editors can show the same First/Last
+   *  fields Marketing uses instead of re-splitting the display name. */
+  firstName?: string | null;
+  lastName?: string | null;
   title: string | null;
   companyName: string | null;
   email: string | null;

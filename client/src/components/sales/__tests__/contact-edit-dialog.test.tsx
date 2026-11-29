@@ -42,11 +42,12 @@ describe("one reviewed contact editing flow", () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<ContactEditDialog contact={person} onClose={vi.fn()} onSave={onSave} />);
     expect(screen.getByRole("heading", { name: "Edit contact" })).toBeTruthy();
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(person.name);
+    expect((screen.getByLabelText("First name") as HTMLInputElement).value).toBe("Maya");
+    expect((screen.getByLabelText("Last name") as HTMLInputElement).value).toBe("Chen");
     expect((screen.getByLabelText("Attendance evidence") as HTMLInputElement).value).toBe("Registration list");
     expect(screen.getByRole("button", { name: "Partner" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("checkbox", { name: /Personal friendship/ }).getAttribute("data-state")).toBe("unchecked");
-    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Chief Operating Officer" } });
+    fireEvent.change(screen.getByLabelText("Job title"), { target: { value: "Chief Operating Officer" } });
     fireEvent.change(screen.getByLabelText("Campaign tags"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Speaker" }));
     fireEvent.click(screen.getByRole("button", { name: "Partner" }));
@@ -58,7 +59,7 @@ describe("one reviewed contact editing flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave).toHaveBeenCalledWith({
-      name: "Maya Chen", title: "Chief Operating Officer", companyName: "Cedar Systems", email: "maya@example.com", linkedinUrl: "",
+      firstName: "Maya", lastName: "Chen", name: "Maya Chen", title: "Chief Operating Officer", companyName: "Cedar Systems", email: "maya@example.com", linkedinUrl: "",
       classification: { tags: [], tagsMode: "replace", eventRoles: [], sourceDetail: "", meetingPriority: "requested_meeting", relationships: ["unknown"], attendance: "confirmed", attendanceEvidence: "" },
       messagingGroup: null, familiarity: "personal_friend",
     });
@@ -67,14 +68,15 @@ describe("one reviewed contact editing flow", () => {
   it("resets unsaved fields and classification on reopening or keyed contact changes", () => {
     const props = { onClose: vi.fn(), onSave: vi.fn() };
     const { rerender } = render(<ContactEditDialog key="tenant:maya" contact={person} {...props} />);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsaved" } });
+    fireEvent.change(screen.getByLabelText("First name"), { target: { value: "Unsaved" } });
     fireEvent.change(screen.getByLabelText("Campaign tags"), { target: { value: "unsaved-tag" } });
     rerender(<></>);
     rerender(<ContactEditDialog key="tenant:maya" contact={person} {...props} />);
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(person.name);
+    expect((screen.getByLabelText("First name") as HTMLInputElement).value).toBe("Maya");
     expect((screen.getByLabelText("Campaign tags") as HTMLInputElement).value).toBe("personal,priority");
     rerender(<ContactEditDialog key="other-tenant:rae" contact={{ ...person, id: "rae", name: "Rae Morgan", classification: null, familiarity: "unknown" }} {...props} />);
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Rae Morgan");
+    expect((screen.getByLabelText("First name") as HTMLInputElement).value).toBe("Rae");
+    expect((screen.getByLabelText("Last name") as HTMLInputElement).value).toBe("Morgan");
     expect((screen.getByLabelText("Campaign tags") as HTMLInputElement).value).toBe("");
   });
 
@@ -88,6 +90,26 @@ describe("one reviewed contact editing flow", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+  });
+
+  it("edits the shared contact's own first/last name instead of re-splitting the display name", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<ContactEditDialog contact={{ ...person, name: "Mary Ann Smith", firstName: "Mary Ann", lastName: "Smith" }}
+      onClose={vi.fn()} onSave={onSave} contactRecordHref="/app/marketing/contacts?search=maya%40example.com" />);
+    expect((screen.getByLabelText("First name") as HTMLInputElement).value).toBe("Mary Ann");
+    expect((screen.getByLabelText("Last name") as HTMLInputElement).value).toBe("Smith");
+    expect(screen.getByTestId("link-open-contact-record").getAttribute("href")).toBe("/app/marketing/contacts?search=maya%40example.com");
+    fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "Smith-Jones" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ firstName: "Mary Ann", lastName: "Smith-Jones", name: "Mary Ann Smith-Jones" });
+  });
+
+  it("requires at least one name part before saving", () => {
+    render(<ContactEditDialog contact={person} onClose={vi.fn()} onSave={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("First name"), { target: { value: " " } });
+    fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "" } });
+    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps create/import omission semantics separate from explicit edit clearing", () => {

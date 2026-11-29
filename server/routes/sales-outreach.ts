@@ -557,8 +557,17 @@ export function registerSalesOutreachRoutes(app: Express) {
 
       const body = req.body ?? {};
 
-      // name is required; fall back to existing value if not supplied
-      const rawName = body.name !== undefined ? String(body.name).trim() : prospect.name;
+      // Name: explicit firstName/lastName (the shared contact editor sends
+      // these) win over the single display `name`, which the server can only
+      // split heuristically. At least one name part is required.
+      const hasNameParts = body.firstName !== undefined || body.lastName !== undefined;
+      const namePart = (value: unknown, fallback: string | null | undefined) =>
+        value === undefined ? (fallback ?? null) : (typeof value === "string" && value.trim() ? value.trim().slice(0, 150) : null);
+      const firstName = hasNameParts ? namePart(body.firstName, prospect.firstName) : undefined;
+      const lastName = hasNameParts ? namePart(body.lastName, prospect.lastName) : undefined;
+      const rawName = hasNameParts
+        ? [firstName, lastName].filter(Boolean).join(" ")
+        : body.name !== undefined ? String(body.name).trim() : prospect.name;
       if (!rawName) return res.status(400).json({ error: "Prospect name is required" });
 
       // email: validate format when a non-empty value is provided
@@ -590,7 +599,9 @@ export function registerSalesOutreachRoutes(app: Express) {
       }
 
       // Person fields live on the shared marketing contact now.
-      const patch: Parameters<typeof updateContactPersonFields>[1] = { name: rawName, email, linkedinUrl };
+      const patch: Parameters<typeof updateContactPersonFields>[1] = hasNameParts
+        ? { firstName, lastName, email, linkedinUrl }
+        : { name: rawName, email, linkedinUrl };
       if (body.title !== undefined) {
         patch.title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : null;
       }
