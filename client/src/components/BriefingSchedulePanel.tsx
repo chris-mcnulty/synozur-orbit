@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
+import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useUser } from "@/lib/userContext";
 import { getTabTenantId } from "@/lib/tabContext";
 
@@ -62,7 +62,14 @@ export default function BriefingSchedulePanel() {
   const tenantId = getTabTenantId();
 
   // ── Executive Briefing (cross-area) weekly auto-run ────────────────────
-  const canAutoRunExecutive = useFeatureFlag("executiveSummaryAuto");
+  // Wait for the plan's features before querying: a gated request returns 403
+  // upgradeRequired, which would pop the upgrade modal on someone who only
+  // came to manage their digest. The settings route needs executiveSummary;
+  // the weekly auto-run needs executiveSummaryAuto.
+  const execFlag = useFeatureFlagWithLoading("executiveSummary");
+  const execAutoFlag = useFeatureFlagWithLoading("executiveSummaryAuto");
+  const execFlagsLoading = execFlag.isLoading || execAutoFlag.isLoading;
+  const canAutoRunExecutive = !execFlagsLoading && execFlag.enabled && execAutoFlag.enabled;
   const execSettingsKey = ["/api/executive-summary/settings", tenantId];
   const { data: execSettings, isLoading: execLoading } = useQuery<{ autoEnabled: boolean }>({
     queryKey: execSettingsKey,
@@ -170,7 +177,9 @@ export default function BriefingSchedulePanel() {
             label="Generate weekly"
             description="Builds a fresh briefing each week for every active market in this account."
           >
-            {!canAutoRunExecutive ? (
+            {execFlagsLoading ? (
+              <Skeleton className="h-5 w-9 rounded-full" />
+            ) : !canAutoRunExecutive ? (
               <Unavailable text="Not on your plan" />
             ) : execLoading ? (
               <Skeleton className="h-5 w-9 rounded-full" />

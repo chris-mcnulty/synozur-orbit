@@ -590,8 +590,11 @@ export default function OutreachCampaignDetailPage() {
   // Sales and Marketing edit the same contact record; link to Marketing's full
   // view (timeline, lifecycle, HubSpot) when this tenant has Contacts.
   const marketingContactsEnabled = useFeatureFlag("marketingContacts");
-  const contactRecordHref = (p: Pick<Prospect, "email" | "name">) => {
-    const query = p.email?.trim() || p.name?.trim();
+  // Contacts search matches email, first name, last name or company — not a
+  // joined full name — so search by email, else one stored name part, else
+  // the first word of an older display name.
+  const contactRecordHref = (p: Pick<Prospect, "email" | "name" | "firstName" | "lastName">) => {
+    const query = p.email?.trim() || p.lastName?.trim() || p.firstName?.trim() || p.name?.trim().split(/\s+/)[0];
     return marketingContactsEnabled && query ? `/app/marketing/contacts?search=${encodeURIComponent(query)}` : undefined;
   };
   const [draftSubject, setDraftSubject] = useState("");
@@ -930,6 +933,23 @@ export default function OutreachCampaignDetailPage() {
     handledDraftLink.current = key;
     setSavedDraftContact({ person, scope: composeScope, draftId: touchId });
   }, [draftSearch, prospects, composeScope, canEditOutreach]);
+
+  // ?prospect=<id> without a draft (e.g. a Marketing contact's campaign
+  // membership link) opens that person's contact view — the same view as
+  // clicking their name. Looked up in the full list, so saved filters can't
+  // hide them; handled once per scope and person.
+  const handledProspectLink = useRef("");
+  useEffect(() => {
+    const params = new URLSearchParams(draftSearch);
+    const prospectId = params.get("prospect");
+    if (!prospectId || params.get("draft")) return;
+    const key = JSON.stringify([composeScope, prospectId]);
+    if (handledProspectLink.current === key) return;
+    const person = prospects.find(p => p.id === prospectId);
+    if (!person) return;
+    handledProspectLink.current = key;
+    setHistoryContact(person);
+  }, [draftSearch, prospects, composeScope]);
 
   const tabCounts = useMemo(() => {
     const counts: Record<string, number> = { all: prospects.length };

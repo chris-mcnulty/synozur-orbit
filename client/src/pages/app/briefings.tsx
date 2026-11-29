@@ -1,7 +1,7 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { Newspaper, Sparkles, Brain, CalendarClock, FileText, ArrowRight } from "lucide-react";
 import AppLayout, { NestedLayoutProvider } from "@/components/layout/AppLayout";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageFeatureGate } from "@/components/UpgradePrompt";
 import BriefingSchedulePanel from "@/components/BriefingSchedulePanel";
 import CompanyBriefingPage from "@/pages/app/company-briefing";
@@ -88,13 +88,12 @@ export default function BriefingsPage() {
               );
             })}
           </TabsList>
-        </Tabs>
 
-        {/* Embedded pages keep their own titles as section headings; scale them
-            below the page title. Only the active view mounts. */}
-        <NestedLayoutProvider>
-          <div className="[&_h1]:text-xl [&_h1]:font-semibold" data-testid={`briefings-panel-${view}`}>
-            {view === "executive" && (
+          {/* Each view sits in its tab's labelled tabpanel; Radix mounts only
+              the active one. Embedded pages keep their own titles as section
+              headings, scaled below the page title. Gates apply per view. */}
+          <NestedLayoutProvider>
+            <TabsContent value="executive" className="mt-6 [&_h1]:text-xl [&_h1]:font-semibold" data-testid="briefings-panel-executive">
               <PageFeatureGate
                 featureKey="executiveSummary"
                 label="Executive Briefing"
@@ -102,8 +101,8 @@ export default function BriefingsPage() {
               >
                 <CompanyBriefingPage />
               </PageFeatureGate>
-            )}
-            {view === "market" && (
+            </TabsContent>
+            <TabsContent value="market" className="mt-6 [&_h1]:text-xl [&_h1]:font-semibold" data-testid="briefings-panel-market">
               <PageFeatureGate
                 featureKey="intelligenceBriefings"
                 label="Intelligence Briefings"
@@ -111,14 +110,14 @@ export default function BriefingsPage() {
               >
                 <IntelligenceBriefingPage />
               </PageFeatureGate>
-            )}
-            {view === "schedule" && (
+            </TabsContent>
+            <TabsContent value="schedule" className="mt-6" data-testid="briefings-panel-schedule">
               <div className="max-w-3xl">
                 <BriefingSchedulePanel />
               </div>
-            )}
-          </div>
-        </NestedLayoutProvider>
+            </TabsContent>
+          </NestedLayoutProvider>
+        </Tabs>
       </div>
     </AppLayout>
   );

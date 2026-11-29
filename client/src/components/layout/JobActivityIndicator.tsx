@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Link } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, CheckCircle2, XCircle, Clock, Activity, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +35,34 @@ function statusIcon(status: string) {
   return <Clock className="w-4 h-4 text-muted-foreground" />;
 }
 
+interface ActiveJobsResponse {
+  active: { id: string; type: string; target: string | null; startedAt: string | null }[];
+  count: number;
+}
+
+/** Data a finished job may have changed; refetched when one completes. */
+const REFRESHED_BY_JOBS = [
+  "/api/competitors",
+  "/api/company-profile",
+  "/api/analysis",
+  "/api/battlecards",
+  "/api/baseline/recommendations/gtm_plan",
+  "/api/baseline/recommendations/messaging_framework",
+  "/api/activity",
+];
+
+function useActiveJobs() {
+  return useQuery<ActiveJobsResponse>({
+    queryKey: ["/api/jobs/active"],
+    queryFn: async () => {
+      const r = await fetch("/api/jobs/active", { credentials: "include" });
+      if (!r.ok) return { active: [], count: 0 };
+      return r.json();
+    },
+    refetchInterval: 8000,
+  });
+}
+
 function useRecentJobs() {
   return useQuery<Job[]>({
     queryKey: ["/api/jobs/recent"],
@@ -48,15 +76,52 @@ function useRecentJobs() {
 }
 
 /**
- * Toasts the moment a background job finishes. Mount exactly once (AppLayout
+ * The newest ten job runs for this tenant, plus any job still running that
+ * isn't among them (an older crawl, or a shared job), so the indicator never
+ * shows "nothing running" while work is in flight. Both feeds read the same
+ * scheduled_job_runs rows, so ids line up.
+ */
+function useJobFeed(): Job[] {
+  const { data: recent = [] } = useRecentJobs();
+  const { data: active } = useActiveJobs();
+  return useMemo(() => {
+    const known = new Set(recent.map((j) => j.id));
+    const stillRunning: Job[] = (active?.active ?? [])
+      .filter((a) => !known.has(a.id))
+      .map((a) => ({ id: a.id, jobType: a.type, status: "running", targetName: a.target, startedAt: a.startedAt }));
+    return [...stillRunning, ...recent];
+  }, [recent, active]);
+}
+
+/**
+ * Toasts the moment a background job finishes, and refetches the data such
+ * jobs change (crawls answer 202 and update sources later, so a Refresh in
+ * Needs Attention clears once its job is done). Mount exactly once (AppLayout
  * does) — the indicator itself is rendered in both the mobile and desktop
  * headers, so keeping the toast side effect here avoids duplicate toasts.
  * Shares the indicator's query key, so React Query makes one request.
  */
 export function useJobCompletionToasts() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const seen = useRef<Map<string, string> | null>(null);
+  const seenActive = useRef<Set<string> | null>(null);
   const { data: jobs = [] } = useRecentJobs();
+  const { data: active } = useActiveJobs();
+
+  const refreshJobData = () => {
+    for (const key of REFRESHED_BY_JOBS) queryClient.invalidateQueries({ queryKey: [key] });
+  };
+
+  // A running job outside the recent window finishing just drops out of the
+  // active feed; refresh data when that happens too (no toast: status unknown).
+  useEffect(() => {
+    if (!active) return;
+    const prev = seenActive.current;
+    const next = new Set(active.active.map((a) => a.id));
+    if (prev && Array.from(prev).some((id) => !next.has(id))) refreshJobData();
+    seenActive.current = next;
+  }, [active]);
 
   // Notify when a job we last saw as active finishes. Seed the map on first
   // load (ref starts null) so we don't toast jobs that were already done.
@@ -65,8 +130,10 @@ export function useJobCompletionToasts() {
     const next = new Map<string, string>();
     for (const j of jobs) next.set(j.id, j.status);
     if (prev) {
+      let finished = false;
       for (const j of jobs) {
         if (isActive(prev.get(j.id) ?? "") && !isActive(j.status)) {
+          finished = true;
           if (j.status === "completed") {
             toast({ title: `${jobLabel(j.jobType)} finished`, description: j.targetName ?? undefined });
           } else if (j.status === "failed") {
@@ -74,6 +141,7 @@ export function useJobCompletionToasts() {
           }
         }
       }
+      if (finished) refreshJobData();
     }
     seen.current = next;
   }, [jobs, toast]);
@@ -83,10 +151,10 @@ export function useJobCompletionToasts() {
  * The one background-job indicator in the header (it replaced the separate
  * "active jobs" spinner). Surfaces the work Orbit is doing asynchronously
  * (crawls, monitors, regenerations) so users don't have to keep re-checking.
- * Reads the same /api/jobs/recent feed the Intelligence Health page uses.
+ * Reads recent history plus every still-running job (useJobFeed).
  */
 export function JobActivityIndicator({ className }: { className?: string }) {
-  const { data: jobs = [] } = useRecentJobs();
+  const jobs = useJobFeed();
 
   const inFlight = jobs.filter((j) => isActive(j.status)).length;
 

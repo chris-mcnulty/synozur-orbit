@@ -774,7 +774,7 @@ export default function ActionItems({ defaultSource }: { defaultSource?: "recomm
                               <p className="text-sm text-muted-foreground">{item.opportunity}</p>
                             </div>
                           )}
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             {isItemActionable(item) && (
                               <>
                                 <Button
