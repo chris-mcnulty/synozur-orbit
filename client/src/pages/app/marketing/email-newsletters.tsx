@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
+import AudienceCleanup, { SelectedContactsEmailPreview } from "@/components/marketing/AudienceCleanup";
 import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import {
   Mail,
@@ -3238,7 +3240,10 @@ export default function EmailNewslettersPage() {
                     <p className="text-xs text-muted-foreground mt-1">Leave blank to send immediately. Scheduled sends queue up and dispatch automatically.</p>
                   </div>
                   <ProspectCheckBanner listId={sendListId} />
-                  <SendDeliverabilityPreview listId={sendListId} />
+                  {sendMode === "list" && sendListId && <AudienceCleanup kind="list" id={sendListId} categories={sendSubscriptionTypeIds} previewOnly />}
+                  {sendMode === "contacts" && <SelectedContactsEmailPreview contactIds={pickedRecipientIds} categories={sendSubscriptionTypeIds} />}
+                  {sendMode === "segment" && sendSegmentId && <AudienceCleanup kind="marketing" id={sendSegmentId} categories={sendSubscriptionTypeIds} previewOnly />}
+                  {sendMode === "hubspot" && hubspotAudienceLists.find(l => l.listId === sendHubspotListId)?.linkedSegment?.id && <AudienceCleanup kind="marketing" id={hubspotAudienceLists.find(l => l.listId === sendHubspotListId)!.linkedSegment!.id} categories={sendSubscriptionTypeIds} previewOnly />}
                     <div className="space-y-2 pt-1 border-t">
                       <Label className="text-xs uppercase tracking-wide text-muted-foreground">From address</Label>
                       <select

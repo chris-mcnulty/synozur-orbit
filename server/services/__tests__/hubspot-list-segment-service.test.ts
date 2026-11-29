@@ -64,6 +64,7 @@ const { state, makeMockDb } = vi.hoisted(() => {
 
   function makeMockDb() {
     const db: any = {
+      execute: async () => ({ rows: [] }),
       select: mkChain,
       insert: mkChain,
       update: mkChain,

@@ -89,7 +89,7 @@ describe("upsertContact — retry on 23505 unique violation", () => {
         tenantDomain: "example.com",
         email: "user@example.com",
         source: "test",
-      });
+      }, db);
       assert.equal(mockReturning.mock.calls.length, 2, "should have retried exactly once");
       assert.equal(result.contact.email, "user@example.com");
       // The returned id differs from the generated uuid → created=false
@@ -113,7 +113,7 @@ describe("upsertContact — retry on 23505 unique violation", () => {
 
     try {
       await assert.rejects(
-        () => upsertContact({ tenantDomain: "example.com", email: "user@example.com" }),
+        () => upsertContact({ tenantDomain: "example.com", email: "user@example.com" }, db),
         (err: any) => err.code === "23505",
       );
       assert.equal(mockReturning.mock.calls.length, 3, "should have tried 3 times before giving up");
@@ -136,7 +136,7 @@ describe("upsertContact — retry on 23505 unique violation", () => {
 
     try {
       await assert.rejects(
-        () => upsertContact({ tenantDomain: "example.com", email: "user@example.com" }),
+        () => upsertContact({ tenantDomain: "example.com", email: "user@example.com" }, db),
         (err: any) => err.code === "08006",
       );
       assert.equal(mockReturning.mock.calls.length, 1, "should have thrown immediately without retry");

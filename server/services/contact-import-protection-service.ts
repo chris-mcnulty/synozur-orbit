@@ -287,23 +287,30 @@ export async function persistContactImport(input: ContactImportInput, tenant: st
   const rows = mergeImportDecisions(input);
   return db.transaction(async tx => {
     let created = 0, updated = 0, skipped = 0;
+    let identityLocked = false;
     for (const row of rows) {
       if (row.error) { skipped++; continue; }
       const i = row.identity;
       try {
+        if (!identityLocked) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenant + ":contact-person-identity"},0))`);
+          identityLocked = true;
+        }
         // Serialize competing imports, including LinkedIn-only identities.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenant + ":" + (i.email || i.linkedinUrl)},0))`);
-        const existing = await tx.execute(sql`SELECT id,email,email_opt_out_source FROM marketing_contacts
+        const existing = await tx.execute(sql`SELECT id,email,email_opt_out_source,metadata FROM marketing_contacts
           WHERE tenant_domain=${tenant} AND
-          ((${i.email}<>'' AND lower(email)=${i.email}) OR (${i.linkedinUrl}<>'' AND linkedin_url=${i.linkedinUrl}))
+          ((${i.email}<>'' AND (lower(email)=${i.email} OR coalesce(metadata->'previousEmails','[]'::jsonb) ? ${i.email}))
+            OR (${i.linkedinUrl}<>'' AND linkedin_url=${i.linkedinUrl}))
           FOR UPDATE`);
         if (existing.rows.length > 1) throw new Error("Email and LinkedIn match different contacts; review required");
-        const match = existing.rows[0] as { id: string; email: string | null } | undefined;
+        const match = existing.rows[0] as { id: string; email: string | null; metadata?: any } | undefined;
+        if (match?.metadata?.deletedAt) { skipped++; continue; }
         if (match?.email && i.email && match.email.toLowerCase() !== i.email) throw new Error("LinkedIn matches a different email; review required");
         const id = match?.id ?? randomUUID();
         if (match) {
           await tx.execute(sql`UPDATE marketing_contacts SET
-            email=COALESCE(email,NULLIF(${i.email},'')),
+            email=CASE WHEN metadata->>'emailManuallyManaged'='true' THEN email ELSE COALESCE(email,NULLIF(${i.email},'')) END,
             first_name=COALESCE(NULLIF(${i.firstName},''),first_name),
             last_name=COALESCE(NULLIF(${i.lastName},''),last_name),
             company=COALESCE(NULLIF(${i.company},''),company),

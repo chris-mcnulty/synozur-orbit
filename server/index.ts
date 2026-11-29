@@ -20,6 +20,10 @@ import { createJsonBodyParser } from "./json-body-parser";
 
 const app = express();
 const httpServer = createServer(app);
+// Isolated UI/startup verification must not resume CRM jobs or deliver queued
+// email/social posts. This switch never disables production workers.
+const verificationStartup = process.env.NODE_ENV !== "production" &&
+  process.env.ORBIT_VERIFY_READ_ONLY_STARTUP === "1";
 
 // Trust proxy for secure cookies behind reverse proxy (Replit, etc.)
 app.set('trust proxy', 1);
@@ -319,15 +323,15 @@ app.use((req, res, next) => {
   await storage.seedDefaultServicePlans();
   
   // Backfill organizations for existing competitors/baselines
-  storage.backfillOrganizations().catch(err => console.error("[Startup] Organization backfill error:", err));
+  if (!verificationStartup) storage.backfillOrganizations().catch(err => console.error("[Startup] Organization backfill error:", err));
   
   // Recover stuck "generating" briefings from previous server restarts
-  storage.recoverStuckBriefings().catch(err => console.error("[Startup] Briefing recovery error:", err));
+  if (!verificationStartup) storage.recoverStuckBriefings().catch(err => console.error("[Startup] Briefing recovery error:", err));
 
   // Resume any operator-triggered HubSpot population refresh from its
   // persisted page checkpoint before accepting new operator work.
   const { resumeFullHubSpotContactRefreshes } = await import("./services/hubspot-service");
-  await resumeFullHubSpotContactRefreshes();
+  if (!verificationStartup) await resumeFullHubSpotContactRefreshes();
   
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
@@ -363,8 +367,10 @@ app.use((req, res, next) => {
       
       // Start scheduled background jobs for website crawling and social monitoring
       // Jobs run in both development and production now
-      startScheduledJobs();
-      log("Scheduled jobs started");
+      if (!verificationStartup) {
+        startScheduledJobs();
+        log("Scheduled jobs started");
+      } else log("Verification startup: background jobs and CRM recovery disabled");
     },
   );
 })();

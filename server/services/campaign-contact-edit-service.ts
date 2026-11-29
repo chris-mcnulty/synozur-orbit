@@ -1,4 +1,5 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { activeContact } from "./contact-management";
 import { db } from "../db";
 import { marketingContacts, outreachCampaigns, prospects } from "@shared/schema";
 import { applyCampaignClassification } from "@shared/campaign-classification";
@@ -13,11 +14,12 @@ export async function editCampaignContact(
 ) {
   const metadata = newProspectMetadataSchema.parse(input);
   await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenantDomain + ":contact-person-identity"},0))`);
     const [row] = await tx.select().from(prospects).where(and(eq(prospects.id, prospectId), eq(prospects.tenantDomain, tenantDomain))).for("update");
     if (!row || row.removedAt) throw new ClassificationError("Contact not found.", 404);
     const [campaign] = await tx.select().from(outreachCampaigns).where(and(eq(outreachCampaigns.id, row.campaignId), eq(outreachCampaigns.tenantDomain, tenantDomain)));
     if (!campaign || (campaign.marketId && campaign.marketId !== marketId)) throw new ClassificationError("Campaign not found.", 404);
-    const [contact] = await tx.select().from(marketingContacts).where(and(eq(marketingContacts.id, row.contactId), eq(marketingContacts.tenantDomain, tenantDomain))).for("update");
+    const [contact] = await tx.select().from(marketingContacts).where(and(eq(marketingContacts.id, row.contactId), eq(marketingContacts.tenantDomain, tenantDomain), activeContact)).for("update");
     if (!contact) throw new ClassificationError("Contact not found.", 404);
     const settings = {
       ...(metadata.classification ? applyCampaignClassification(row.classification, row.meeting, metadata.classification) : {}),

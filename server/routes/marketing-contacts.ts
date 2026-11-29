@@ -51,6 +51,8 @@ import { canReviewImportHolds } from "@shared/contact-import-review";
 import { contactProtectionFilterSchema } from "@shared/contact-protection-filters";
 import { contactProtectionConditions, contactProtectionProjection } from "../services/contact-protection-filters";
 import { previewKnownMailboxes, confirmKnownMailboxes } from "../services/bulk-known-mailboxes";
+import { activeContact, findManagedContact, savePerson, validatePerson } from "../services/contact-management";
+import { registerContactManagement } from "./contact-management";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -237,6 +239,12 @@ async function guardContacts(req: Request, res: Response): Promise<boolean> {
   }
   try {
     const ctx = await getRequestContext(req);
+    if (!["GET", "HEAD"].includes(req.method)) {
+      if (ctx.userRole === "Analyst") {
+        res.status(403).json({ error: "Read-only users cannot change contacts." });
+        return false;
+      }
+    }
     const plan = await getTenantPlan(ctx.tenantDomain);
     const gate = await checkFeatureAccessAsync(plan, "marketingContacts");
     if (!gate.allowed) {
@@ -268,6 +276,9 @@ function normaliseLinkedInUrl(value: unknown): string | null {
 }
 
 function contactInputFromBody(body: Record<string, unknown>) {
+  if (body.email !== undefined && body.email !== null && typeof body.email !== "string") {
+    throw Object.assign(new Error("Enter a valid email address or leave it blank."), { statusCode: 400 });
+  }
   const lifecycleStage = optionalText(body.lifecycleStage) ?? "subscriber";
   if (!(LIFECYCLE_STAGES as readonly string[]).includes(lifecycleStage)) {
     const error = new Error("Invalid lifecycle stage");
@@ -357,6 +368,7 @@ async function importContactIntoMarketing(
 
 export function registerMarketingContactsRoutes(app: Express) {
   registerHubspotOutboundReadiness(app);
+  registerContactManagement(app, guardContacts);
   // ──────────────────────────────────────────────────────────
   // PUBLIC INGEST WEBHOOK (called by synozur-webbase)
   //
@@ -467,6 +479,7 @@ export function registerMarketingContactsRoutes(app: Express) {
 
     const conditions: any[] = [
       eq(marketingContacts.tenantDomain, ctx.tenantDomain),
+      activeContact,
       ...contactProtectionConditions(protectionFilters.data),
     ];
     if (lifecycle) conditions.push(eq(marketingContacts.lifecycleStage, lifecycle));
@@ -541,8 +554,24 @@ export function registerMarketingContactsRoutes(app: Express) {
     try {
       const ctx = await getRequestContext(req);
       const input = contactInputFromBody(req.body ?? {});
+      validatePerson(input);
+      if (input.email) {
+        const owner = await findManagedContact(ctx.tenantDomain, normaliseEmail(input.email));
+        if (owner && ((owner.metadata as any)?.deletedAt || owner.email !== normaliseEmail(input.email))) {
+          return res.status(409).json({ error: "This address belongs to an existing or deleted contact. Edit the original person instead." });
+        }
+      }
+      if (input.linkedinUrl) {
+        const [owner] = await db.select().from(marketingContacts).where(and(
+          eq(marketingContacts.tenantDomain, ctx.tenantDomain), eq(marketingContacts.linkedinUrl, input.linkedinUrl),
+        )).limit(1);
+        if ((owner?.metadata as any)?.deletedAt) return res.status(409).json({ error: "This LinkedIn profile belongs to a deleted contact." });
+      }
       if (!input.email && !input.linkedinUrl) {
-        return res.status(400).json({ error: "Add an email address or LinkedIn profile to create a contact." });
+        const [contact] = await db.insert(marketingContacts).values({
+          ...input, tenantDomain: ctx.tenantDomain, source: "manual",
+        }).returning();
+        return res.status(201).json({ contactId: contact.id, created: true });
       }
       const result = await importContactIntoMarketing(ctx.tenantDomain, input, "manual");
       res.status(result.created ? 201 : 200).json({ ok: true, ...result });
@@ -870,6 +899,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         and(
           eq(marketingContacts.id, req.params.id),
           eq(marketingContacts.tenantDomain, ctx.tenantDomain),
+          activeContact,
         ),
       )
       .limit(1);
@@ -890,28 +920,12 @@ export function registerMarketingContactsRoutes(app: Express) {
     if (!await guardContacts(req, res)) return;
     try {
       const ctx = await getRequestContext(req);
-      const input = contactInputFromBody(req.body ?? {});
-      if (!input.email && !input.linkedinUrl) {
-        return res.status(400).json({ error: "Add an email address or LinkedIn profile to save a contact." });
-      }
-      const [updated] = await db
-        .update(marketingContacts)
-        .set({
-          email: input.email ? normaliseEmail(input.email) : null,
-          firstName: input.firstName,
-          lastName: input.lastName,
-          company: input.company,
-          jobTitle: input.jobTitle,
-          linkedinUrl: input.linkedinUrl,
-          lifecycleStage: input.lifecycleStage,
-          updatedAt: new Date(),
-        })
-        .where(and(
-          eq(marketingContacts.id, req.params.id),
-          eq(marketingContacts.tenantDomain, ctx.tenantDomain),
-        ))
-        .returning();
-      if (!updated) return res.status(404).json({ error: "Contact not found" });
+      const [existing] = await db.select().from(marketingContacts).where(and(
+        eq(marketingContacts.tenantDomain, ctx.tenantDomain), eq(marketingContacts.id, req.params.id), activeContact,
+      )).limit(1);
+      if (!existing) return res.status(404).json({ error: "Contact not found" });
+      const input = contactInputFromBody({ ...existing, ...(req.body ?? {}) });
+      const updated = await savePerson(ctx.tenantDomain, req.params.id, input);
       res.json({ ok: true, contact: updated });
     } catch (err: any) {
       const status = err?.statusCode ?? (err?.code === "23505" ? 409 : 500);

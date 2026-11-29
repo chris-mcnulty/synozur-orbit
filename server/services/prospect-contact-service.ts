@@ -20,7 +20,7 @@
  */
 
 import { randomUUID } from "crypto";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   marketingContacts,
@@ -36,6 +36,8 @@ import {
 import { normaliseEmail } from "./marketing-contact-service";
 import { preWarmMarketingCache } from "./hubspot-contact-resolver";
 import { resolvedMessagingGroup } from "@shared/relationship-messaging-group";
+import { activeContact, findManagedContact, savePerson, withContactIdentityLock } from "./contact-management";
+type PersonExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 // ---------------------------------------------------------------------------
 // Person shape + helpers
@@ -132,10 +134,21 @@ export async function ensureContactForPerson(
   tenantDomain: string,
   person: IncomingPerson,
   source: string = "outreach",
+  executor?: PersonExecutor,
 ): Promise<{ contactId: string; created: boolean }> {
+  if (!executor) return withContactIdentityLock(tenantDomain, tx => ensureContactForPerson(tenantDomain, person, source, tx));
+  const db = executor;
   const email = normaliseEmail(person.email || "");
   const { firstName, lastName } = splitName(person.name);
   const now = new Date();
+  if (email) {
+    const managed = await findManagedContact(tenantDomain, email, person.hubspotContactId, executor);
+    if (managed && ((managed.metadata as any)?.deletedAt ||
+      ((managed.metadata as any)?.emailManuallyManaged && managed.email !== email))) {
+      if ((managed.metadata as any)?.deletedAt) throw Object.assign(new Error("This contact was deleted and cannot be added to active outreach."), { status: 409 });
+      return { contactId: managed.id, created: false };
+    }
+  }
 
   if (email && email.includes("@")) {
     const [existing] = await db
@@ -173,7 +186,7 @@ export async function ensureContactForPerson(
           if (linkedinHolder && linkedinHolder.id !== existing.id) {
             // Another contact holds this LinkedIn URL. Absorb it into the
             // keeper (email contact) — the merge also copies the linkedinUrl.
-            await mergeContacts(tenantDomain, existing.id, linkedinHolder.id);
+            await mergeContacts(tenantDomain, existing.id, linkedinHolder.id, executor);
           } else {
             // Safe to set directly (no conflicting holder, or it's already us).
             set.linkedinUrl = person.linkedinUrl;
@@ -255,6 +268,12 @@ export async function ensureContactForPerson(
             ),
           )
           .limit(1);
+        if ((byLinkedin?.metadata as any)?.deletedAt) {
+          throw Object.assign(new Error("This contact was deleted. Create or choose an active contact explicitly."), { statusCode: 409 });
+        }
+        if ((byLinkedin?.metadata as any)?.emailManuallyManaged) {
+          return { contactId: byLinkedin!.id, created: false };
+        }
         if (byLinkedin && !byLinkedin.emailOptOut) {
           // Apply the email and any other missing fields to the LinkedIn-only contact.
           const set: Partial<typeof marketingContacts.$inferInsert> = { email };
@@ -300,6 +319,7 @@ export async function ensureContactForPerson(
       .limit(1);
 
     if (byLinkedin) {
+      if ((byLinkedin.metadata as any)?.deletedAt) throw Object.assign(new Error("This contact was deleted."), { status: 409 });
       if (!byLinkedin.emailOptOut) {
         const set: Partial<typeof marketingContacts.$inferInsert> = {};
         if (!byLinkedin.firstName && firstName) set.firstName = firstName;
@@ -394,13 +414,15 @@ export async function mergeContacts(
   tenantDomain: string,
   keeperId: string,
   duplicateId: string,
+  executor?: PersonExecutor,
 ): Promise<MergeResult> {
   if (keeperId === duplicateId) throw new Error("keeperId and duplicateId must differ");
+  if (!executor) return withContactIdentityLock(tenantDomain, tx => mergeContacts(tenantDomain, keeperId, duplicateId, tx));
 
   // Pre-flight: load both contacts before entering the transaction.
   const [keeper, duplicate] = await Promise.all([
-    db.select().from(marketingContacts).where(eq(marketingContacts.id, keeperId)).limit(1),
-    db.select().from(marketingContacts).where(eq(marketingContacts.id, duplicateId)).limit(1),
+    executor.select().from(marketingContacts).where(eq(marketingContacts.id, keeperId)).limit(1),
+    executor.select().from(marketingContacts).where(eq(marketingContacts.id, duplicateId)).limit(1),
   ]);
 
   if (!keeper[0]) throw new Error(`Keeper contact ${keeperId} not found`);
@@ -408,14 +430,36 @@ export async function mergeContacts(
   if (keeper[0].tenantDomain !== tenantDomain) throw new Error("Keeper contact does not belong to this tenant");
   if (duplicate[0].tenantDomain !== tenantDomain) throw new Error("Duplicate contact does not belong to this tenant");
 
-  return db.transaction(async (tx) => {
+  const tx = executor;
+  {
     const k = keeper[0];
     const d = duplicate[0];
     const now = new Date();
+    const km = (k.metadata ?? {}) as Record<string, any>;
+    const dm = (d.metadata ?? {}) as Record<string, any>;
+    if (km.deletedAt || dm.deletedAt) throw Object.assign(new Error("Deleted contacts cannot be merged into active contacts."), { statusCode: 409 });
+    const aliases = new Set<string>([...(km.previousEmails ?? []), ...(dm.previousEmails ?? [])]
+      .filter((e): e is string => typeof e === "string").map(e => e.trim().toLowerCase()));
+    let finalEmail = k.email || (!km.emailManuallyManaged ? d.email : null);
+    // A current address may also be historical after A → B → A. Only a
+    // genuinely retired address on the other identity blocks a back-fill.
+    if (!k.email && finalEmail && (km.previousEmails ?? []).includes(finalEmail.toLowerCase())) finalEmail = null;
+    for (const email of [k.email, d.email]) if (email && email !== finalEmail) aliases.add(email.toLowerCase());
+    // Release duplicate unique identities only inside the same transaction.
+    await tx.update(marketingContacts).set({ email: null, linkedinUrl: null }).where(eq(marketingContacts.id, duplicateId));
 
     // 1. Back-fill missing person fields on the keeper.
     const contactSet: Partial<typeof marketingContacts.$inferInsert> = {};
-    if (!k.email && d.email) contactSet.email = d.email;
+    contactSet.email = finalEmail;
+    contactSet.metadata = { ...dm, ...km, previousEmails: [...aliases],
+      emailManuallyManaged: !!(km.emailManuallyManaged || dm.emailManuallyManaged || aliases.size),
+      ...((km.recoveryHold || dm.recoveryHold) ? { recoveryHold: true } : {}) };
+    if (d.outreachHold) contactSet.outreachHold = true;
+    for (const c of [k, d]) if (c.email && c.emailOptOut) await tx.execute(sql`
+      INSERT INTO email_suppressions(tenant_domain,email,reason,source)
+      SELECT ${tenantDomain},${c.email.toLowerCase()},'unsubscribe','contact_merge'
+      WHERE NOT EXISTS (SELECT 1 FROM email_suppressions WHERE tenant_domain=${tenantDomain} AND lower(email)=${c.email.toLowerCase()})
+      ON CONFLICT DO NOTHING`);
     if (!k.firstName && d.firstName) contactSet.firstName = d.firstName;
     if (!k.lastName && d.lastName) contactSet.lastName = d.lastName;
     if (!k.company && d.company) contactSet.company = d.company;
@@ -541,11 +585,20 @@ export async function mergeContacts(
       .set({ contactId: keeperId, updatedAt: now })
       .where(eq(marketingWorkflowEnrollments.contactId, duplicateId));
 
+    await tx.execute(sql`UPDATE contact_relationship_notes SET contact_id=${keeperId}
+      WHERE tenant_domain=${tenantDomain} AND contact_id=${duplicateId}`);
+    await tx.execute(sql`INSERT INTO audience_contact_exclusions(tenant_domain,audience_type,audience_id,contact_id)
+      SELECT tenant_domain,audience_type,audience_id,${keeperId} FROM audience_contact_exclusions
+      WHERE tenant_domain=${tenantDomain} AND contact_id=${duplicateId} ON CONFLICT DO NOTHING`);
+    await tx.execute(sql`DELETE FROM audience_contact_exclusions WHERE tenant_domain=${tenantDomain} AND contact_id=${duplicateId}`);
+    await tx.execute(sql`DELETE FROM marketing_segment_members m WHERE m.tenant_domain=${tenantDomain}
+      AND m.contact_id=${keeperId} AND EXISTS (SELECT 1 FROM audience_contact_exclusions x
+        WHERE x.tenant_domain=${tenantDomain} AND x.audience_type='marketing' AND x.audience_id=m.segment_id AND x.contact_id=${keeperId})`);
     // 6. Delete the duplicate contact (all FK children repointed above).
     await tx.delete(marketingContacts).where(eq(marketingContacts.id, duplicateId));
 
     return { keeperId, duplicateId, prospectsRepointed, eventsRepointed };
-  });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -600,8 +653,14 @@ export interface ContactPersonPatch {
 export async function updateContactPersonFields(
   contactId: string,
   patch: ContactPersonPatch,
-  executor: Pick<typeof db, "update"> = db,
+  executor: Pick<typeof db, "update" | "select" | "execute"> = db,
+  intent: "manual" | "automatic" = "manual",
 ): Promise<MarketingContact | null> {
+  if (patch.email !== undefined && executor === db) {
+    const [contact] = await db.select().from(marketingContacts).where(and(eq(marketingContacts.id, contactId), activeContact)).limit(1);
+    if (!contact) return null;
+    return withContactIdentityLock(contact.tenantDomain, tx => updateContactPersonFields(contactId, patch, tx, intent));
+  }
   const set: Partial<typeof marketingContacts.$inferInsert> = { updatedAt: new Date() };
   if (patch.name !== undefined) {
     const { firstName, lastName } = splitName(patch.name);
@@ -612,7 +671,24 @@ export async function updateContactPersonFields(
   if (patch.companyName !== undefined) set.company = patch.companyName;
   if (patch.email !== undefined) {
     const norm = patch.email ? normaliseEmail(patch.email) : "";
-    set.email = norm && norm.includes("@") ? norm : null;
+    if (intent === "automatic") {
+      const [contact] = await executor.select().from(marketingContacts).where(and(eq(marketingContacts.id, contactId), activeContact)).limit(1);
+      if (!contact) return null;
+      const owner = norm ? await findManagedContact(contact.tenantDomain, norm, undefined, executor) : null;
+      if (owner && owner.id !== contactId) throw Object.assign(new Error("This address is already associated with another contact."), { statusCode: 409 });
+      set.email = sql`CASE WHEN ${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.email} IS NOT NULL
+        THEN ${marketingContacts.email} ELSE ${norm && norm.includes("@") ? norm : null} END` as any;
+    } else {
+      const [contact] = await executor.select().from(marketingContacts).where(and(eq(marketingContacts.id, contactId), activeContact)).limit(1);
+      if (!contact) return null;
+      await savePerson(contact.tenantDomain, contact.id, {
+        email: patch.email?.trim() || null, firstName: set.firstName ?? contact.firstName,
+        lastName: set.lastName ?? contact.lastName, company: patch.companyName !== undefined ? patch.companyName : contact.company,
+        jobTitle: patch.title !== undefined ? patch.title : contact.jobTitle,
+        linkedinUrl: patch.linkedinUrl !== undefined ? patch.linkedinUrl : contact.linkedinUrl,
+        lifecycleStage: contact.lifecycleStage,
+      }, false, executor as PersonExecutor);
+    }
   }
   if (patch.linkedinUrl !== undefined) set.linkedinUrl = patch.linkedinUrl;
   if (patch.hubspotContactId !== undefined) set.hubspotContactId = patch.hubspotContactId;
@@ -621,7 +697,7 @@ export async function updateContactPersonFields(
   const [updated] = await executor
     .update(marketingContacts)
     .set(set)
-    .where(eq(marketingContacts.id, contactId))
+    .where(and(eq(marketingContacts.id, contactId), activeContact))
     .returning();
   return updated ?? null;
 }

@@ -12,6 +12,7 @@ const runtime = vi.hoisted(() => ({
 
 vi.mock("@/lib/tabContext", () => ({
   getTabContextSnapshot: () => runtime.context,
+  getTabContextEpoch: () => 0,
   getTabTenantId: () => JSON.parse(runtime.context)[0],
   getTabMarketId: () => JSON.parse(runtime.context)[1],
   subscribeTabContext: (listener: () => void) => {

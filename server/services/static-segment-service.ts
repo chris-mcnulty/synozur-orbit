@@ -1,6 +1,7 @@
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { marketingContacts, marketingSegmentMembers, marketingSegments } from "@shared/schema";
+import { activeContact } from "./contact-management";
 
 function audienceError(message: string, status: number): never {
   throw Object.assign(new Error(message), { status });
@@ -36,9 +37,13 @@ export async function editStaticSegmentMembers(
     if (segment.source !== "static") audienceError("Convert this segment to static before editing members.", 409);
     const contacts = await tx.select({ id: marketingContacts.id }).from(marketingContacts).where(and(
       eq(marketingContacts.tenantDomain, tenantDomain), inArray(marketingContacts.id, contactIds),
+      activeContact,
     ));
     if (contacts.length !== new Set(contactIds).size) audienceError("One or more contacts are not available in this workspace.", 400);
     if (action === "add") {
+      await tx.execute(sql`DELETE FROM audience_contact_exclusions WHERE tenant_domain=${tenantDomain}
+        AND audience_type='marketing' AND audience_id=${segmentId}
+        AND contact_id IN (${sql.join(contactIds.map(id => sql`${id}`), sql`,`)})`);
       await tx.insert(marketingSegmentMembers).values(contacts.map(c => ({
         segmentId, tenantDomain, contactId: c.id,
       }))).onConflictDoNothing();

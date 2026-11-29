@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,6 +16,7 @@ import { AlertTriangle, ArrowRight, RefreshCw, UserRoundPlus, X, Pencil, Trash2 
 import { SegmentDialog, type Segment } from "@/pages/app/marketing/segments";
 import SendsPage from "@/pages/app/marketing/sends";
 import { useUser } from "@/lib/userContext";
+import AudienceCleanup from "./AudienceCleanup";
 
 export interface MarketingSegment extends Partial<Omit<Segment, "source">> {
   id: string;
@@ -69,7 +71,7 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
   const client = useQueryClient();
   const { user: currentUser } = useUser();
   const [context, setContext] = useState(getTabContextSnapshot());
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("audience"));
   const [memberPage, setMemberPage] = useState(1);
   const [memberSearch, setMemberSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
@@ -225,6 +227,7 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
               </div>
                {selected.source === "hubspot_list" ? <div className="text-right"><Badge variant="secondary">Mirrored from HubSpot · read-only</Badge><p className="mt-1 text-xs text-muted-foreground">Manage this audience in HubSpot.</p></div> : <div className="flex flex-wrap gap-2">{selected.source === "static" ? <Button onClick={() => setAddOpen(true)}><UserRoundPlus className="mr-2 h-4 w-4" />Add contacts</Button> : <><Button variant="outline" onClick={() => { setEditingRuleSegment(selected as unknown as Segment); setRulesDialogOpen(true); }}>Edit rules</Button><Button variant="outline" onClick={() => setFreezeConfirm(selected)} disabled={freezeMutation.isPending}><RefreshCw className="mr-2 h-4 w-4" />Convert to static</Button></>}{canManageSelectedSegment && <><Button variant="outline" onClick={() => { setSegmentAction({ kind: "rename", segment: selected, context: getTabContextSnapshot() }); setSegmentNameDraft(selected.name); setSegmentActionError(""); }}><Pencil className="mr-2 h-4 w-4" />Rename</Button><Button variant="destructive" onClick={() => { setSegmentAction({ kind: "delete", segment: selected, context: getTabContextSnapshot() }); setSegmentActionError(""); }}><Trash2 className="mr-2 h-4 w-4" />Delete</Button></>}</div>}
             </header>
+            <AudienceCleanup kind="marketing" id={selected.id} />
             {freezeMutation.isError && <Alert variant="destructive"><AlertDescription>{freezeMutation.error instanceof Error ? freezeMutation.error.message : "Conversion failed."}</AlertDescription></Alert>}
             {addMutation.isError && <Alert variant="destructive"><AlertDescription>{addMutation.error instanceof Error ? addMutation.error.message : "Could not add contacts."}</AlertDescription></Alert>}
             {removeMutation.isError && <Alert variant="destructive"><AlertDescription>{removeMutation.error instanceof Error ? removeMutation.error.message : "Could not remove member."}</AlertDescription></Alert>}
@@ -285,7 +288,7 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
       </Dialog>
     </div>
     <section id="legacy-recipient-lists" className="mt-6 rounded-lg border bg-background"><SendsPage embeddedListManager /></section>
-    {legacyGroupsQuery.data && legacyGroupsQuery.data.length > 0 && <details className="mt-4 rounded-lg border bg-background p-4">
+    {legacyGroupsQuery.data && legacyGroupsQuery.data.length > 0 && <details open={new URLSearchParams(window.location.search).has("legacyAudience") || undefined} className="mt-4 rounded-lg border bg-background p-4">
       <summary className="cursor-pointer select-none text-sm font-medium">Earlier saved contact groups <span className="ml-1 text-xs font-normal text-muted-foreground">({legacyGroupsQuery.data.length})</span></summary>
       <div className="mt-4">{legacyGroupsManager}</div>
     </details>}

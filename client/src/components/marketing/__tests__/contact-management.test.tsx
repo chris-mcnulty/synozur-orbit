@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setTabTenantId, setTabMarketId } from "@/lib/tabContext";
+import { contactManagementRequest, getContactManagementScope } from "@/lib/contact-management-request";
+vi.mock("@/lib/userContext", () => ({ useUser: () => ({ user: { role: "Domain Admin" } }) }));
+import ContactRelationships from "../ContactRelationships";
+import AudienceCleanup, { SelectedContactsEmailPreview } from "../AudienceCleanup";
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+let fetchMock: ReturnType<typeof vi.fn>;
+function mount(node: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+  return client;
+}
+const preview = { name: "Friends", managed: false, total: 3, usable: 1, permissionNotice: "Availability is not permission.",
+  people: [{ id: "missing", name: "Phone friend", email: null, reasons: ["No email address"] },
+    { id: "bounced", name: "Bounced friend", email: "old@example.test", reasons: ["Bounce suppression"] },
+    { id: "ready", name: "Other friend", email: "ok@example.test", reasons: [] }] };
+beforeEach(() => {
+  sessionStorage.clear(); setTabTenantId("a"); setTabMarketId("one");
+  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/audience-cleanup")) return json(init?.method === "POST" ? { removed: 1 } : preview);
+    if (url.endsWith("/audiences")) return json([]);
+    if (init?.method === "POST") return json({ id: "note" });
+    return json([]);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+describe("contact management controls and context safety", () => {
+  it("previews usable recipients for an ad-hoc contact selection before an audience exists", async () => {
+    fetchMock.mockResolvedValueOnce(json(preview));
+    mount(<SelectedContactsEmailPreview contactIds={["one", "two", "three"]} categories={[]} />);
+    expect(await screen.findByText(/3 selected contacts · 1 usable email recipients · 2 currently unusable/)).toBeTruthy();
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({ contactIds: ["one", "two", "three"], categories: [] });
+  });
+  it("adds an ordinary note without an evidence form and clears the draft after save", async () => {
+    mount(<ContactRelationships contactId="friend" name="Old friend" onDeleted={vi.fn()} />);
+    await screen.findByText("No notes yet.");
+    fireEvent.change(screen.getByLabelText("New relationship note"), { target: { value: "Met at school" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url.endsWith("/notes") && init?.method === "POST")).toBe(true));
+    expect(JSON.parse(fetchMock.mock.calls.find(([, init]) => init?.method === "POST")![1]!.body as string)).toEqual({ body: "Met at school" });
+    await waitFor(() => expect((screen.getByLabelText("New relationship note") as HTMLTextAreaElement).value).toBe(""));
+  });
+  it("requires named confirmation for Delete and does nothing on cancel", async () => {
+    const deleted = vi.fn();
+    mount(<ContactRelationships contactId="friend" name="Old friend" onDeleted={deleted} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete contact" }));
+    expect(screen.getByRole("heading", { name: "Delete “Old friend”?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Delete contact" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete contact" }).at(-1)!);
+    await waitFor(() => expect(deleted).toHaveBeenCalledOnce());
+  });
+  it("previews cleanup counts, permits exceptions, and sends only one confirmed removal", async () => {
+    mount(<AudienceCleanup kind="marketing" id="static" />);
+    await screen.findByText("currently unusable", { exact: false });
+    fireEvent.click(screen.getByRole("button", { name: "Review unusable email recipients" }));
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(2);
+    fireEvent.click(checkboxes[0]);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal of 1 members" }));
+    await screen.findByRole("status");
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ ids: ["bounced"], confirmed: true });
+  });
+  it("discards drafts and cleanup selections on real tenant and market switches", async () => {
+    mount(<><ContactRelationships contactId="friend" name="Friend" onDeleted={vi.fn()} /><AudienceCleanup kind="list" id="list" /></>);
+    fireEvent.change(screen.getByLabelText("New relationship note"), { target: { value: "Private draft" } });
+    await screen.findByRole("button", { name: "Review unusable email recipients" });
+    fireEvent.click(screen.getByRole("button", { name: "Review unusable email recipients" }));
+    act(() => { setTabTenantId("b"); setTabMarketId("two"); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((screen.getByLabelText("New relationship note") as HTMLTextAreaElement).value).toBe("");
+  });
+  it("rejects queued old-scope requests before capturing headers, even after switching away and back", async () => {
+    const scope = getContactManagementScope();
+    act(() => { setTabTenantId("b"); setTabTenantId("a"); });
+    await expect(contactManagementRequest(scope, "/api/marketing-contacts/friend/notes", "POST", { body: "old" })).rejects.toThrow("cancelled");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("ignores late responses after switching away and back", async () => {
+    let resolve!: (value: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(r => { resolve = r; }));
+    const result = contactManagementRequest(getContactManagementScope(), "/api/audience-cleanup/list/list");
+    act(() => { setTabMarketId("two"); setTabMarketId("one"); });
+    resolve(json(preview));
+    await expect(result).rejects.toThrow("cancelled");
+  });
+  it("shows error and retry states without offering a silent empty cleanup", async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: "Unavailable" }, 503));
+    mount(<AudienceCleanup kind="marketing" id="static" />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Review unusable email recipients" });
+  });
+});

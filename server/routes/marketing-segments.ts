@@ -34,6 +34,7 @@ import {
 import { syncSegmentToHubSpotList } from "../services/hubspot-service";
 import { selectedContactIdsSchema } from "@shared/audience-selection";
 import { editStaticSegmentMembers, freezeSegment } from "../services/static-segment-service";
+import { activeContact } from "../services/contact-management";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -104,7 +105,8 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
           memberCount: count(marketingSegmentMembers.contactId),
         })
         .from(marketingSegmentMembers)
-        .where(eq(marketingSegmentMembers.tenantDomain, tenantDomain))
+        .innerJoin(marketingContacts, eq(marketingContacts.id, marketingSegmentMembers.contactId))
+        .where(and(eq(marketingSegmentMembers.tenantDomain, tenantDomain), activeContact))
         .groupBy(marketingSegmentMembers.segmentId);
 
       const countMap = new Map(counts.map((c) => [c.segmentId, Number(c.memberCount)]));
@@ -364,6 +366,7 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
         eq(marketingSegmentMembers.segmentId, req.params.id),
         eq(marketingSegmentMembers.tenantDomain, tenantDomain),
         eq(marketingContacts.tenantDomain, tenantDomain),
+        activeContact,
         q ? or(ilike(marketingContacts.email, pattern), ilike(marketingContacts.firstName, pattern),
           ilike(marketingContacts.lastName, pattern), ilike(marketingContacts.company, pattern)) : undefined,
       );

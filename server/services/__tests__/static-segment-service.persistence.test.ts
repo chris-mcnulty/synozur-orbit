@@ -20,6 +20,7 @@ describe.skipIf(!process.env.DATABASE_URL)("static audiences in PostgreSQL", () 
       CREATE TEMP TABLE marketing_contacts (LIKE public.marketing_contacts INCLUDING DEFAULTS);
       CREATE TEMP TABLE marketing_segment_members (LIKE public.marketing_segment_members INCLUDING DEFAULTS);
       ALTER TABLE pg_temp.marketing_segment_members ADD PRIMARY KEY(segment_id,contact_id);
+      CREATE TEMP TABLE audience_contact_exclusions (tenant_domain text,audience_type text,audience_id text,contact_id text);
     `);
   });
   afterAll(async () => { await client.end(); });

@@ -31,6 +31,7 @@ import {
 } from "@shared/schema";
 import { normaliseEmail } from "./marketing-contact-service";
 import { enqueue } from "./job-queue";
+import { activeContact, withContactIdentityLock } from "./contact-management";
 
 export const HUBSPOT_LIST_SEGMENT_SOURCE = "hubspot_list";
 
@@ -127,9 +128,20 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     // Dedupe by normalised email; contacts without an email can't receive
     // email and are skipped.
     const byEmail = new Map<string, (typeof hsContacts)[number]>();
+    const managedContacts = await db.select().from(marketingContacts).where(and(
+      eq(marketingContacts.tenantDomain, segment.tenantDomain),
+      sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL)`,
+    ));
+    const retiredAddresses = new Set(managedContacts.flatMap(c => {
+      const old = ((c.metadata as any)?.previousEmails ?? []) as string[];
+      return [...old.filter(e => e !== c.email), ...((c.metadata as any)?.deletedAt && c.email ? [c.email] : [])];
+    }));
+    const managedByHubspot = new Map(managedContacts.filter(c => c.hubspotContactId).map(c => [c.hubspotContactId, c]));
     for (const c of hsContacts) {
       if (!c.email) continue;
       const email = normaliseEmail(c.email);
+      const managed = managedByHubspot.get(c.hubspotContactId);
+      if (retiredAddresses.has(email) || (managed && (managed.email !== email || (managed.metadata as any)?.deletedAt))) continue;
       if (!byEmail.has(email)) byEmail.set(email, c);
     }
 
@@ -143,8 +155,19 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     const BATCH = 500;
     const now = new Date();
     for (let i = 0; i < members.length; i += BATCH) {
-      const batch = members.slice(i, i + BATCH);
-      const rows = await db
+      const rows = await withContactIdentityLock(segment.tenantDomain, async tx => {
+      const currentManaged = await tx.select().from(marketingContacts).where(and(
+        eq(marketingContacts.tenantDomain, segment.tenantDomain),
+        sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL)`,
+      ));
+      const batch = members.slice(i, i + BATCH).filter(([email, incoming]) => !currentManaged.some(c => {
+        const flags = c.metadata as any;
+        return (flags?.deletedAt && c.email === email) ||
+          (c.hubspotContactId && c.hubspotContactId === incoming.hubspotContactId && c.email !== email) ||
+          ((flags?.previousEmails ?? []).includes(email) && c.email !== email);
+      }));
+      if (!batch.length) return [];
+      return tx
         .insert(marketingContacts)
         .values(
           batch.map(([email, c]) => ({
@@ -175,6 +198,7 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
           },
         })
         .returning({ id: marketingContacts.id });
+      });
       contactIds.push(...rows.map((r) => r.id));
     }
 
@@ -302,6 +326,10 @@ export async function resolveMarketingSegmentContacts(
       and(
         eq(marketingSegmentMembers.segmentId, segment.id),
         eq(marketingSegmentMembers.tenantDomain, tenantDomain),
+        eq(marketingContacts.tenantDomain, tenantDomain),
+        activeContact,
+        sql`not exists (select 1 from audience_contact_exclusions x where x.tenant_domain=${tenantDomain}
+          and x.audience_type='marketing' and x.audience_id=${segment.id} and x.contact_id=${marketingContacts.id})`,
       ),
     )
     .limit(limit + 1);

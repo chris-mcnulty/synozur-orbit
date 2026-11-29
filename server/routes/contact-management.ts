@@ -1,0 +1,162 @@
+import type { Express, Request, Response } from "express";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { db } from "../db";
+import { getRequestContext } from "../context";
+import { storage } from "../storage";
+import { marketingContacts, marketingContactSegments, hubspotConnections } from "@shared/schema";
+import { activeContact, savePerson } from "../services/contact-management";
+import { cleanAudience, previewAudience, previewPeople, type AudienceKind } from "../services/audience-cleanup";
+import { evaluateSegmentRules, type SegmentRule } from "../services/marketing-contact-service";
+import { editStaticSegmentMembers } from "../services/static-segment-service";
+
+export function registerContactManagement(app: Express, guard: (req: Request, res: Response) => Promise<boolean>) {
+  const route = (fn: (req: Request, res: Response, ctx: Awaited<ReturnType<typeof getRequestContext>>) => Promise<any>) =>
+    async (req: Request, res: Response) => {
+      if (!await guard(req, res)) return;
+      try { await fn(req, res, await getRequestContext(req)); }
+      catch (e: any) {
+        if (!e.status && !e.statusCode) console.error("[Contact management]", e.cause?.message ?? e.message);
+        res.status(e.statusCode ?? e.status ?? 500).json({ error: e.status || e.statusCode ? e.message : "Contact management request failed." });
+      }
+    };
+  async function person(tenant: string, id: string) {
+    const [contact] = await db.select().from(marketingContacts).where(and(
+      eq(marketingContacts.id, id), eq(marketingContacts.tenantDomain, tenant), activeContact,
+    ));
+    if (!contact) throw Object.assign(new Error("Contact not found"), { status: 404 });
+    return contact;
+  }
+  async function admin(userId: string) {
+    const user = await storage.getUser(userId);
+    if (!user || !["Domain Admin", "Global Admin"].includes(user.role)) throw Object.assign(new Error("Domain Admin access required to manage audience membership."), { status: 403 });
+  }
+  app.post("/api/marketing-contacts/selected-email-preview", route(async (req, res, ctx) => {
+    const ids = req.body?.contactIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string")) {
+      return res.status(400).json({ error: "Select between 1 and 500 contacts." });
+    }
+    const contacts = await db.select().from(marketingContacts).where(and(
+      eq(marketingContacts.tenantDomain, ctx.tenantDomain), inArray(marketingContacts.id, ids), activeContact,
+    ));
+    if (contacts.length !== new Set(ids).size) return res.status(409).json({ error: "Some selected contacts are no longer available. Choose the audience again." });
+    const categories = Array.isArray(req.body?.categories) ? req.body.categories.filter((id: unknown) => typeof id === "string").slice(0, 20) : [];
+    res.json(await previewPeople(ctx.tenantDomain, contacts.map(c => ({
+      id: c.id, contactId: c.id, name: [c.firstName, c.lastName].filter(Boolean).join(" "), email: c.email, reasons: [],
+    })), categories, undefined, true));
+  }));
+  app.delete("/api/marketing-contacts/:id", route(async (req, res, ctx) => {
+    if (req.body?.confirmName !== req.params.id) return res.status(400).json({ error: "Confirm the selected contact before deleting." });
+    const contact = await person(ctx.tenantDomain, req.params.id);
+    await savePerson(ctx.tenantDomain, contact.id, contact, true);
+    res.json({ deleted: true });
+  }));
+  app.get("/api/marketing-contacts/:id/notes", route(async (req, res, ctx) => {
+    await person(ctx.tenantDomain, req.params.id);
+    const result = await db.execute(sql`SELECT id,body,author_name AS "authorName",author_id AS "authorId",
+      created_at AS "createdAt",updated_at AS "updatedAt" FROM contact_relationship_notes
+      WHERE tenant_domain=${ctx.tenantDomain} AND contact_id=${req.params.id} ORDER BY created_at DESC,id`);
+    res.json(result.rows);
+  }));
+  for (const method of ["post", "patch", "delete"] as const) {
+    app[method](`/api/marketing-contacts/:id/notes${method === "post" ? "" : "/:noteId"}`, route(async (req, res, ctx) => {
+      await person(ctx.tenantDomain, req.params.id);
+      const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+      if (method !== "delete" && (!body || body.length > 10000)) return res.status(400).json({ error: "Write a note between 1 and 10,000 characters." });
+      const user = await storage.getUser(req.session.userId!);
+      if (method === "post") {
+        const result = await db.execute(sql`INSERT INTO contact_relationship_notes(tenant_domain,contact_id,body,author_id,author_name)
+          VALUES (${ctx.tenantDomain},${req.params.id},${body},${ctx.userId},${user?.name || "Workspace member"}) RETURNING id`);
+        return res.status(201).json(result.rows[0]);
+      }
+      const result = method === "patch"
+        ? await db.execute(sql`UPDATE contact_relationship_notes SET body=${body},updated_at=now()
+          WHERE tenant_domain=${ctx.tenantDomain} AND contact_id=${req.params.id} AND id=${req.params.noteId} RETURNING id`)
+        : await db.execute(sql`DELETE FROM contact_relationship_notes
+          WHERE tenant_domain=${ctx.tenantDomain} AND contact_id=${req.params.id} AND id=${req.params.noteId} RETURNING id`);
+      if (!result.rows.length) return res.status(404).json({ error: "Note not found" });
+      res.json({ ok: true });
+    }));
+  }
+  app.get("/api/marketing-contacts/:id/audiences", route(async (req, res, ctx) => {
+    const contact = await person(ctx.tenantDomain, req.params.id);
+    const modern = await db.execute(sql`SELECT s.id,s.name,s.source AS type,s.rule_json AS rules,s.hubspot_list_id AS "sourceId",
+      h.hubspot_portal_id AS "portalId",
+      EXISTS (SELECT 1 FROM marketing_segment_members m WHERE m.segment_id=s.id AND m.contact_id=${contact.id}
+        AND m.tenant_domain=${ctx.tenantDomain}) AS member
+      FROM marketing_segments s LEFT JOIN hubspot_connections h ON h.tenant_domain=s.tenant_domain
+      WHERE s.tenant_domain=${ctx.tenantDomain} ORDER BY s.name`);
+    const legacy = await db.select().from(marketingContactSegments).where(eq(marketingContactSegments.tenantDomain, ctx.tenantDomain));
+    const memberships: any[] = modern.rows.map((r: any) => ({ ...r, kind: "marketing",
+      sourceUrl: r.type === "hubspot_list" && r.portalId && r.sourceId
+        ? `https://app.hubspot.com/contacts/${encodeURIComponent(r.portalId)}/lists/${encodeURIComponent(r.sourceId)}` : null }));
+    for (const segment of legacy) {
+      const matches = await evaluateSegmentRules(ctx.tenantDomain, segment.rules as SegmentRule[], 1, contact.id);
+      const exclusions = await db.execute(sql`SELECT 1 FROM audience_contact_exclusions WHERE tenant_domain=${ctx.tenantDomain}
+        AND audience_type='legacy' AND audience_id=${segment.id} AND contact_id=${contact.id}`);
+      memberships.push({ id: segment.id, name: segment.name, kind: "legacy", type: "Legacy rules",
+        rules: segment.rules, member: !exclusions.rows.length && matches.some(c => c.id === contact.id) });
+    }
+    const addresses = [...new Set([contact.email, ...((contact.metadata as any)?.previousEmails ?? [])].filter(Boolean))] as string[];
+    const lists = await db.execute(sql`SELECT l.id,l.name,r.id AS "entryId",r.email,r.status
+      FROM email_recipient_lists l LEFT JOIN email_recipients r ON r.list_id=l.id AND r.tenant_domain=l.tenant_domain
+        AND lower(r.email) IN (${addresses.length ? sql.join(addresses.map(e => sql`${e}`), sql`,`) : sql`NULL`})
+      WHERE l.tenant_domain=${ctx.tenantDomain} AND l.market_id=${ctx.marketId} ORDER BY l.name,r.id`);
+    memberships.push(...lists.rows.map((r: any) => ({ ...r, kind: "list", type: "Recipient list", member: !!r.entryId && r.status !== "manual_remove" })));
+    res.json(memberships);
+  }));
+  app.post("/api/marketing-contacts/:id/audiences", route(async (req, res, ctx) => {
+    await admin(req.session.userId!);
+    const contact = await person(ctx.tenantDomain, req.params.id);
+    const { kind, audienceId, action, entryId } = req.body ?? {};
+    if (!["add", "remove"].includes(action) || typeof audienceId !== "string") return res.status(400).json({ error: "Choose an audience and action." });
+    if (kind === "marketing") {
+      res.json(await editStaticSegmentMembers(ctx.tenantDomain, audienceId, [contact.id], action));
+    } else if (kind === "list") {
+      const { audienceDefinition } = await import("../services/audience-cleanup");
+      await audienceDefinition(ctx.tenantDomain, ctx.marketId, "list", audienceId);
+      const addresses = [contact.email, ...((contact.metadata as any)?.previousEmails ?? [])].filter(Boolean);
+      if (action === "add") {
+        if (!contact.email) return res.status(409).json({ error: "Add an email address before adding this person to a recipient list." });
+        // Reuse the list entry model without altering consent or subscription state.
+        await db.transaction(async tx => {
+          await tx.execute(sql`SELECT id FROM email_recipient_lists WHERE id=${audienceId}
+            AND tenant_domain=${ctx.tenantDomain} AND market_id=${ctx.marketId} FOR UPDATE`);
+          await tx.execute(sql`UPDATE email_recipients SET status='active' WHERE list_id=${audienceId}
+            AND tenant_domain=${ctx.tenantDomain} AND lower(email)=${contact.email} AND status='manual_remove'`);
+          await tx.execute(sql`INSERT INTO email_recipients(list_id,tenant_domain,email,name)
+            SELECT ${audienceId},${ctx.tenantDomain},${contact.email},${[contact.firstName,contact.lastName].filter(Boolean).join(" ")}
+            WHERE NOT EXISTS (SELECT 1 FROM email_recipients WHERE list_id=${audienceId} AND tenant_domain=${ctx.tenantDomain}
+              AND lower(email)=${contact.email}) ON CONFLICT DO NOTHING`);
+        });
+      } else {
+        if (!addresses.length || typeof entryId !== "string") return res.status(400).json({ error: "Select the list entry to remove." });
+        await db.execute(sql`INSERT INTO email_suppressions(tenant_domain,email,reason,source)
+          SELECT tenant_domain,lower(email),CASE WHEN status='unsubscribed' THEN 'unsubscribe' ELSE 'bounce' END,'audience_membership'
+          FROM email_recipients r WHERE list_id=${audienceId} AND tenant_domain=${ctx.tenantDomain}
+            AND id=${entryId} AND status IN ('unsubscribed','bounced')
+            AND lower(email) IN (${sql.join(addresses.map(e => sql`${e}`), sql`,`)})
+            AND NOT EXISTS (SELECT 1 FROM email_suppressions s WHERE s.tenant_domain=r.tenant_domain AND lower(s.email)=lower(r.email))`);
+        await db.execute(sql`UPDATE email_recipients SET status='manual_remove' WHERE list_id=${audienceId}
+          AND tenant_domain=${ctx.tenantDomain} AND id=${entryId} AND lower(email) IN (${sql.join(addresses.map(e => sql`${e}`), sql`,`)})`);
+      }
+      await db.execute(sql`UPDATE email_recipient_lists SET recipient_count=(SELECT count(*) FROM email_recipients
+        WHERE list_id=${audienceId} AND tenant_domain=${ctx.tenantDomain} AND status='active'),updated_at=now()
+        WHERE id=${audienceId} AND tenant_domain=${ctx.tenantDomain} AND market_id=${ctx.marketId}`);
+      res.json({ ok: true });
+    } else res.status(409).json({ error: "Edit the audience rules or manage its source instead." });
+  }));
+  app.get("/api/audience-cleanup/:kind/:id", route(async (req, res, ctx) => {
+    if (!["marketing", "legacy", "list"].includes(req.params.kind)) return res.status(400).json({ error: "Unknown audience type" });
+    const categories = typeof req.query.categories === "string" ? req.query.categories.split(",").filter(Boolean).slice(0, 20) : [];
+    res.json(await previewAudience(ctx.tenantDomain, ctx.marketId, req.params.kind as AudienceKind, req.params.id, categories, undefined, req.query.forSend === "1"));
+  }));
+  app.post("/api/audience-cleanup/:kind/:id", route(async (req, res, ctx) => {
+    await admin(req.session.userId!);
+    const ids = req.body?.ids;
+    if (!["marketing", "legacy", "list"].includes(req.params.kind) || !Array.isArray(ids) || !ids.length ||
+      ids.length > 10000 || ids.some(id => typeof id !== "string") || new Set(ids).size !== ids.length || req.body?.confirmed !== true) {
+      return res.status(400).json({ error: "Review and confirm the selected members." });
+    }
+    res.json(await cleanAudience(ctx.tenantDomain, ctx.marketId, req.params.kind as AudienceKind, req.params.id, ids));
+  }));
+}

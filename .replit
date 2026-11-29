@@ -63,7 +63,7 @@ outputType = "webview"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "npm run dev"
+args = "ORBIT_VERIFY_READ_ONLY_STARTUP=1 npm run dev"
 waitForPort = 5000
 
 [[workflows.workflow]]
