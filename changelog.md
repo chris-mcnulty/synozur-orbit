@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **One attention queue** (Home → Needs Attention): filter by Approvals, Failures, Stale data, Signals, or Action items. Stale sources and outdated artifacts can be refreshed in place. The header bell links to the queue, and the Research Overview card is now called "Stale data."
+- **AI Recommendations folded into Action Items**: voting, restore, delete, "create content," and admin clear-all moved over. `/app/recommendations` redirects to Action Items filtered to AI recommendations.
+- **Company workspace** (Research → Company Profile): profile, Analysis, Recommendations, Summary, GTM Plan, and Messaging are tabs on one page, matching Product Detail. The old Analysis, Executive Summary, GTM Plan, and Messaging Framework URLs redirect to their tab.
+- **Briefings** (Home → Briefings): the Executive and Market intelligence briefings share one page and one **Schedule & delivery** panel, which also holds the weekly competitor digest that used to sit in Settings. Old briefing URLs, including emailed links, redirect.
+- **Product executive summary** now appears in Product Detail's Summary tab.
+- **Same contact fields in Marketing and Sales**: both editors use First name and Last name. The Sales editor links to the full contact record, and Marketing's campaign links open the person inside the Sales campaign.
+
+### Fixed
+
+- The notification bell appeared twice on wide screens and was missing between 768 and 1023 px. There is now exactly one at every width, next to a single background-job indicator.
+- Editing a campaign contact's name from Sales no longer re-splits it, so "Mary Ann" / "Smith" stays as entered.
+- The product executive summary no longer opens as a page without app navigation, and `?tab=one_sheet` now restores on load.
+
 ## [3.2.0] - 2026-11-21
 
 ### Added
