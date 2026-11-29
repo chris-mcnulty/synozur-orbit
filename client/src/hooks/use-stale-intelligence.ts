@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { getFullStalenessInfo, checkArtifactFreshness } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
@@ -36,6 +37,17 @@ export function useStaleIntelligence() {
   const [refreshingIds, setRefreshingIds] = useState<Set<string>>(new Set());
   const marketId = getTabMarketId();
 
+  // Generated artifacts are plan-gated. Only query the ones this plan can
+  // use (and only once that's known): a gated request returns 403
+  // upgradeRequired, which the global fetch interceptor turns into an
+  // upgrade modal just for opening the page.
+  const battlecardsFlag = useFeatureFlagWithLoading("battlecards");
+  const gtmFlag = useFeatureFlagWithLoading("gtmPlan");
+  const messagingFlag = useFeatureFlagWithLoading("messagingFramework");
+  const canBattlecards = !battlecardsFlag.isLoading && battlecardsFlag.enabled;
+  const canGtm = !gtmFlag.isLoading && gtmFlag.enabled;
+  const canMessaging = !messagingFlag.isLoading && messagingFlag.enabled;
+
   const competitorsQ = useQuery<any[]>({
     queryKey: ["/api/competitors", marketId],
     queryFn: () => getJson("/api/competitors", []),
@@ -51,17 +63,18 @@ export function useStaleIntelligence() {
   const battleCardsQ = useQuery<any[]>({
     queryKey: ["/api/battlecards", marketId],
     queryFn: () => getJson("/api/battlecards", []),
+    enabled: canBattlecards,
   });
   const companyProfile = profileQ.data;
   const gtmQ = useQuery<any>({
     queryKey: ["/api/baseline/recommendations/gtm_plan", marketId],
     queryFn: () => getJson("/api/baseline/recommendations/gtm_plan", null),
-    enabled: !!companyProfile,
+    enabled: !!companyProfile && canGtm,
   });
   const messagingQ = useQuery<any>({
     queryKey: ["/api/baseline/recommendations/messaging_framework", marketId],
     queryFn: () => getJson("/api/baseline/recommendations/messaging_framework", null),
-    enabled: !!companyProfile,
+    enabled: !!companyProfile && canMessaging,
   });
 
   const competitors = competitorsQ.data ?? [];
@@ -209,18 +222,25 @@ export function useStaleIntelligence() {
   const refresh = async (item: StaleItem) => {
     setRefreshingIds((prev) => new Set(prev).add(item.id));
     try {
-      const post = (url: string, body?: unknown) =>
-        fetch(url, {
+      // Report success only when the server accepted the work.
+      const post = async (url: string, body?: unknown) => {
+        const res = await fetch(url, {
           method: "POST",
           credentials: "include",
           ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data?.error || `Request failed (${res.status})`);
+        }
+        return res;
+      };
       if (item.category === "baseline" && item.targetId) {
         await post(`/api/company-profile/${item.targetId}/crawl`);
       } else if (item.category === "competitor" && item.targetId) {
         await post(`/api/competitors/${item.targetId}/crawl`);
       } else if (item.category === "social" && item.targetId) {
-        await post(`/api/competitors/${item.targetId}/refresh-social`);
+        await post(`/api/competitors/${item.targetId}/monitor-social`);
       } else if (item.category === "analysis") {
         await post("/api/analysis/generate", { analysisType: "full" });
       } else if (item.category === "battlecard") {
@@ -232,6 +252,8 @@ export function useStaleIntelligence() {
       } else if (item.category === "messaging") {
         await post("/api/baseline/recommendations/messaging_framework/generate");
       }
+      // Crawls answer 202 and finish later; the job indicator's completion
+      // hook (useJobCompletionToasts) refetches this data when they're done.
       toast({ title: "Refresh started", description: `${item.name} is being refreshed` });
       for (const key of [
         "/api/analysis",
@@ -243,8 +265,12 @@ export function useStaleIntelligence() {
       ]) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
-    } catch {
-      toast({ title: "Error", description: "Failed to start refresh", variant: "destructive" });
+    } catch (error) {
+      toast({
+        title: `Couldn't refresh ${item.name}`,
+        description: error instanceof Error ? error.message : "Failed to start refresh",
+        variant: "destructive",
+      });
     } finally {
       setRefreshingIds((prev) => {
         const next = new Set(prev);

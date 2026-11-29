@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { getTabMarketId } from "@/lib/tabContext";
 import { useUser } from "@/lib/userContext";
 import { useStaleIntelligence, type StaleItem } from "@/hooks/use-stale-intelligence";
+import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 
 interface CalendarPost {
   id: string; status: string; scheduledDate: string | null; publishedAt: string | null;
@@ -84,6 +85,14 @@ export default function InboxPage() {
   const { user } = useUser();
   const stale = useStaleIntelligence();
 
+  // Only query areas this plan includes, once that's known: a gated request
+  // returns 403 upgradeRequired, which the global fetch interceptor turns into
+  // an upgrade modal just for opening the queue.
+  const postsFlag = useFeatureFlagWithLoading("socialPosts");
+  const outreachFlag = useFeatureFlagWithLoading("salesOutreachCampaigns");
+  const canPosts = !postsFlag.isLoading && postsFlag.enabled;
+  const canOutreach = !outreachFlag.isLoading && outreachFlag.enabled;
+
   const { data: posts = [], isLoading: postsLoading } = useQuery<CalendarPost[]>({
     queryKey: ["/api/generated-posts/calendar", getTabMarketId(), "inbox"],
     queryFn: async () => {
@@ -93,6 +102,7 @@ export default function InboxPage() {
       const r = await fetch(`/api/generated-posts/calendar?${p}`, { credentials: "include" });
       return r.ok ? r.json() : [];
     },
+    enabled: canPosts,
   });
   const { data: activity = [], isLoading: actLoading } = useQuery<ActivityItem[]>({
     queryKey: ["/api/activity", getTabMarketId()],
@@ -107,6 +117,7 @@ export default function InboxPage() {
       const r = await fetch("/api/sales-outreach/pending-approvals", { credentials: "include" });
       return r.ok ? r.json() : [];
     },
+    enabled: canOutreach,
   });
   // Same key as the Action Items page, so the two share one cached fetch.
   const { data: actionItems = [], isLoading: actionsLoading } = useQuery<ActionItemRow[]>({
@@ -117,7 +128,8 @@ export default function InboxPage() {
     },
   });
 
-  const isLoading = postsLoading || actLoading || outLoading || actionsLoading || stale.isLoading;
+  const isLoading = postsFlag.isLoading || outreachFlag.isLoading
+    || postsLoading || actLoading || outLoading || actionsLoading || stale.isLoading;
 
   const sections = useMemo<Section[]>(() => {
     const postHref = (p: CalendarPost, fallback: string) =>
@@ -253,7 +265,9 @@ export default function InboxPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter what needs attention" data-testid="inbox-filters">
+        {/* Filters over one queue, so toggle buttons (aria-pressed) in a
+            labelled group rather than tab semantics. */}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter what needs attention" data-testid="inbox-filters">
           {FILTERS.map((f) => {
             const active = filter === f.id;
             const count = countByGroup[f.id];
@@ -261,8 +275,7 @@ export default function InboxPage() {
               <button
                 key={f.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                aria-pressed={active}
                 onClick={() => setFilter(f.id)}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",

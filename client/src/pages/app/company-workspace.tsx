@@ -1,10 +1,12 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import {
   Building2, BarChart2, Star, FileText, Rocket, MessageCircle, Check, Loader2,
 } from "lucide-react";
 import AppLayout, { NestedLayoutProvider } from "@/components/layout/AppLayout";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { Badge } from "@/components/ui/badge";
 import { getTabMarketId } from "@/lib/tabContext";
 import {
@@ -26,6 +28,15 @@ const TAB_META: Record<CompanyWorkspaceTab, { label: string; icon: typeof Buildi
   summary: { label: "Summary", icon: FileText },
   "gtm-plan": { label: "GTM Plan", icon: Rocket },
   messaging: { label: "Messaging", icon: MessageCircle },
+};
+
+const TAB_PANELS: Record<CompanyWorkspaceTab, () => ReactNode> = {
+  overview: () => <CompanyBaseline />,
+  analysis: () => <Analysis />,
+  recommendations: () => <ActionItems defaultSource="recommendations" />,
+  summary: () => <BaselineSummaryPage />,
+  "gtm-plan": () => <GtmPlanPage />,
+  messaging: () => <MessagingFrameworkPage />,
 };
 
 async function getJson<T>(url: string, fallback: T): Promise<T> {
@@ -60,6 +71,17 @@ export default function CompanyWorkspacePage() {
   const tab: CompanyWorkspaceTab = isCompanyWorkspaceTab(requested) ? requested : "overview";
   const marketId = getTabMarketId();
 
+  // The "generated" checks only query artifacts this plan can use, once the
+  // plan's features are known. A gated request returns 403 upgradeRequired,
+  // which the global fetch interceptor turns into an upgrade modal just for
+  // visiting the workspace. (Each tab's own page handles its own gating.)
+  const summaryFlag = useFeatureFlagWithLoading("recommendations");
+  const gtmFlag = useFeatureFlagWithLoading("gtmPlan");
+  const messagingFlag = useFeatureFlagWithLoading("messagingFramework");
+  const canSummary = !summaryFlag.isLoading && summaryFlag.enabled;
+  const canGtm = !gtmFlag.isLoading && gtmFlag.enabled;
+  const canMessaging = !messagingFlag.isLoading && messagingFlag.enabled;
+
   // Same keys the embedded pages use, so these are shared cache entries.
   const { data: profile, isLoading: profileLoading } = useQuery<any>({
     queryKey: ["/api/company-profile", marketId],
@@ -72,16 +94,17 @@ export default function CompanyWorkspacePage() {
   const { data: summary } = useQuery<any>({
     queryKey: ["/api/baseline/executive-summary", marketId],
     queryFn: () => getJson("/api/baseline/executive-summary", null),
+    enabled: canSummary,
   });
   const { data: gtmPlan } = useQuery<any>({
     queryKey: ["/api/baseline/recommendations/gtm_plan", marketId],
     queryFn: () => getJson("/api/baseline/recommendations/gtm_plan", null),
-    enabled: !!profile,
+    enabled: !!profile && canGtm,
   });
   const { data: messaging } = useQuery<any>({
     queryKey: ["/api/baseline/recommendations/messaging_framework", marketId],
     queryFn: () => getJson("/api/baseline/recommendations/messaging_framework", null),
-    enabled: !!profile,
+    enabled: !!profile && canMessaging,
   });
 
   const generated: Partial<Record<CompanyWorkspaceTab, boolean>> = {
@@ -132,21 +155,24 @@ export default function CompanyWorkspacePage() {
               );
             })}
           </TabsList>
-        </Tabs>
 
-        {/* Only the active tab mounts, so inactive tabs don't fetch. */}
-        <NestedLayoutProvider>
-          {/* Embedded pages keep their own titles as section headings; scale
-              them below the workspace title so the hierarchy reads correctly. */}
-          <div className="[&_h1]:text-xl [&_h1]:font-semibold" data-testid={`company-tab-panel-${tab}`}>
-            {tab === "overview" && <CompanyBaseline />}
-            {tab === "analysis" && <Analysis />}
-            {tab === "recommendations" && <ActionItems defaultSource="recommendations" />}
-            {tab === "summary" && <BaselineSummaryPage />}
-            {tab === "gtm-plan" && <GtmPlanPage />}
-            {tab === "messaging" && <MessagingFrameworkPage />}
-          </div>
-        </NestedLayoutProvider>
+          {/* Each page sits in its tab's labelled tabpanel. Radix mounts only
+              the active TabsContent, so inactive tabs don't fetch. Embedded
+              pages keep their own titles as section headings, scaled below
+              the workspace title so the hierarchy reads correctly. */}
+          <NestedLayoutProvider>
+            {(Object.keys(TAB_PANELS) as CompanyWorkspaceTab[]).map((id) => (
+              <TabsContent
+                key={id}
+                value={id}
+                className="mt-6 [&_h1]:text-xl [&_h1]:font-semibold"
+                data-testid={`company-tab-panel-${id}`}
+              >
+                {TAB_PANELS[id]()}
+              </TabsContent>
+            ))}
+          </NestedLayoutProvider>
+        </Tabs>
       </div>
     </AppLayout>
   );

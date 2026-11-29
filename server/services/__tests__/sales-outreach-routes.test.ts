@@ -1577,7 +1577,25 @@ describe("sales-outreach routes", () => {
       );
     });
 
-    it("rejects an edit that clears both name parts", async () => {
+    it("saves an email-only contact without inventing a name", async () => {
+      const EMAIL_ONLY = { ...PROSPECT, name: "pat@example.com", firstName: null, lastName: null, email: "pat@example.com" };
+      pushDb(EMAIL_ONLY);
+      pushDb(EMAIL_ONLY);
+      const { updateContactPersonFields } = await import("../prospect-contact-service");
+
+      const res = await request(app)
+        .patch("/api/sales-outreach/prospects/pr-7")
+        .send({ firstName: "", lastName: "", email: "pat@example.com", title: "CFO" });
+
+      expect(res.status).toBe(200);
+      expect(updateContactPersonFields).toHaveBeenCalledWith(
+        "contact-7",
+        expect.objectContaining({ firstName: null, lastName: null, email: "pat@example.com", title: "CFO" }),
+      );
+      expect(vi.mocked(updateContactPersonFields).mock.calls[0][1]).not.toHaveProperty("name");
+    });
+
+    it("rejects an edit that leaves no name, email, or LinkedIn", async () => {
       pushDb(PROSPECT);
       const { updateContactPersonFields } = await import("../prospect-contact-service");
 

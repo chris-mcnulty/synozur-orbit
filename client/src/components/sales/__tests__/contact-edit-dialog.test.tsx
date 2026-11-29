@@ -105,11 +105,28 @@ describe("one reviewed contact editing flow", () => {
     expect(onSave.mock.calls[0][0]).toMatchObject({ firstName: "Mary Ann", lastName: "Smith-Jones", name: "Mary Ann Smith-Jones" });
   });
 
-  it("requires at least one name part before saving", () => {
+  it("requires a name, email or LinkedIn before saving (Marketing's rule)", () => {
     render(<ContactEditDialog contact={person} onClose={vi.fn()} onSave={vi.fn()} />);
+    const save = () => screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
     fireEvent.change(screen.getByLabelText("First name"), { target: { value: " " } });
     fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "" } });
-    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(save().disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "" } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "maya@example.com" } });
+    expect(save().disabled).toBe(false);
+  });
+
+  it("does not turn an email-only contact's address into a first name", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<ContactEditDialog contact={{ ...person, name: "maya@example.com", firstName: null, lastName: null }}
+      onClose={vi.fn()} onSave={onSave} />);
+    expect((screen.getByLabelText("First name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Last name") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Job title"), { target: { value: "CTO" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0][0]).toMatchObject({ firstName: "", lastName: "", name: "", title: "CTO", email: "maya@example.com" });
   });
 
   it("keeps create/import omission semantics separate from explicit edit clearing", () => {

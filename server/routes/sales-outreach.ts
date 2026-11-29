@@ -559,7 +559,8 @@ export function registerSalesOutreachRoutes(app: Express) {
 
       // Name: explicit firstName/lastName (the shared contact editor sends
       // these) win over the single display `name`, which the server can only
-      // split heuristically. At least one name part is required.
+      // split heuristically. With name parts, a person needs a name, email or
+      // LinkedIn (Marketing's rule); the legacy `name` path still needs a name.
       const hasNameParts = body.firstName !== undefined || body.lastName !== undefined;
       const namePart = (value: unknown, fallback: string | null | undefined) =>
         value === undefined ? (fallback ?? null) : (typeof value === "string" && value.trim() ? value.trim().slice(0, 150) : null);
@@ -568,7 +569,7 @@ export function registerSalesOutreachRoutes(app: Express) {
       const rawName = hasNameParts
         ? [firstName, lastName].filter(Boolean).join(" ")
         : body.name !== undefined ? String(body.name).trim() : prospect.name;
-      if (!rawName) return res.status(400).json({ error: "Prospect name is required" });
+      if (!hasNameParts && !rawName) return res.status(400).json({ error: "Prospect name is required" });
 
       // email: validate format when a non-empty value is provided
       let email = prospect.email;
@@ -596,6 +597,10 @@ export function registerSalesOutreachRoutes(app: Express) {
           }
           linkedinUrl = rawLi;
         }
+      }
+
+      if (hasNameParts && !rawName && !email && !linkedinUrl) {
+        return res.status(400).json({ error: "Add a name, email, or LinkedIn profile for this contact" });
       }
 
       // Person fields live on the shared marketing contact now.

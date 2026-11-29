@@ -47,9 +47,15 @@ export function reviewedContactSettings(value: NewProspectClassificationValue) {
     familiarity: value.familiarity ?? "unknown",
   };
 }
-/** Person fields for the shared editor, preferring the contact's own first/last name. */
+/**
+ * Person fields for the shared editor, preferring the contact's own
+ * first/last name. Responses that include the name-part fields are used as-is
+ * even when both are null (an email-only contact, whose display `name` is the
+ * email address); only older responses without the fields fall back to
+ * splitting the display name.
+ */
 export function initialPersonFields(contact: EditableCampaignContact): PersonFieldValues {
-  const hasParts = contact.firstName != null || contact.lastName != null;
+  const hasParts = contact.firstName !== undefined || contact.lastName !== undefined;
   const { firstName, lastName } = hasParts
     ? { firstName: contact.firstName ?? "", lastName: contact.lastName ?? "" }
     : splitDisplayName(contact.name);
@@ -67,6 +73,8 @@ export default function ContactEditDialog({ contact, onClose, onSave, contactRec
   // Parent keys by tenant/user/campaign/contact. Reopening starts a fresh review.
   const [details, setDetails] = useState<PersonFieldValues>(() => initialPersonFields(contact));
   const displayName = joinName(details);
+  // Same rule as Marketing's editor: a person needs a name, email or LinkedIn.
+  const hasIdentity = !!(displayName || details.email.trim() || details.linkedinUrl.trim());
   const [settings, setSettings] = useState(() => initialContactSettings(contact));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -93,11 +101,11 @@ export default function ContactEditDialog({ contact, onClose, onSave, contactRec
         finally { setSaving(false); }
       }}>
         <fieldset disabled={saving} className="space-y-4">
-          <PersonFields value={details} onChange={setDetails} idPrefix="prospect-edit" testIdPrefix="input-edit-prospect" nameRequired />
+          <PersonFields value={details} onChange={setDetails} idPrefix="prospect-edit" testIdPrefix="input-edit-prospect" />
           <NewProspectClassification mode="edit" value={settings} onChange={setSettings} />
         </fieldset>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <DialogFooter className="gap-2"><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || !displayName} data-testid="button-save-prospect-edit">{saving ? "Saving…" : "Save changes"}</Button></DialogFooter>
+        <DialogFooter className="gap-2"><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || !hasIdentity} data-testid="button-save-prospect-edit">{saving ? "Saving…" : "Save changes"}</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;
