@@ -33,17 +33,14 @@ import { useQuery } from "@tanstack/react-query";
 import CompanySetupDialog from "@/components/onboarding/CompanySetupDialog";
 import ProfileCompletionDialog from "@/components/onboarding/ProfileCompletionDialog";
 import ContextBar from "@/components/layout/ContextBar";
-import RefreshStatusIndicator from "@/components/layout/RefreshStatusIndicator";
 import NotificationCentre from "@/components/layout/NotificationCentre";
-import { JobActivityIndicator } from "@/components/layout/JobActivityIndicator";
+import { JobActivityIndicator, useJobCompletionToasts } from "@/components/layout/JobActivityIndicator";
 import CommandPalette from "@/components/CommandPalette";
-import SmartSuggestions from "@/components/SmartSuggestions";
 import WhatsNewModal from "@/components/WhatsNewModal";
 import { SynozurAppSwitcher } from "@/components/SynozurAppSwitcher";
 import { calculateStaleness } from "@/lib/staleness";
 import PageBreadcrumbs, { type BreadcrumbCrumb } from "@/components/layout/PageBreadcrumbs";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
-import { useIsMobile } from "@/hooks/use-mobile";
 
 import { buildAreas, getActiveArea, type AppArea, type AreaNavItem } from "@/lib/areaNavigation";
 
@@ -76,8 +73,10 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [profileCompleted, setProfileCompleted] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const isMobile = useIsMobile();
   const { user, logout, loading, refetch: refetchUser } = useUser();
+  // Background-job completion toasts — mounted once here because the job
+  // indicator is rendered in both the mobile and desktop headers.
+  useJobCompletionToasts();
   
   // Keyboard shortcuts (Cmd/Ctrl + K for command palette, Ctrl+Shift+R for refresh center, etc.)
   useEffect(() => {
@@ -495,9 +494,6 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
             <span className="text-sidebar-foreground/50 text-lg">|</span>
             <span className="font-semibold text-lg tracking-tight text-sidebar-foreground">Orbit</span>
           </Link>
-          <div className="ml-auto hidden lg:flex items-center gap-1">
-            <RefreshStatusIndicator />
-          </div>
           <button 
             className="ml-auto lg:hidden text-sidebar-foreground/50 hover:text-sidebar-foreground"
             onClick={() => setSidebarOpen(false)}
@@ -689,8 +685,11 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
             <span className="font-semibold text-base text-sidebar-foreground">Orbit</span>
           </div>
           <div className="ml-auto flex items-center gap-1">
-            {isMobile && <NotificationCentre />}
-            <RefreshStatusIndicator />
+            {/* This header is lg:hidden, so the bell shows at every width below
+                1024px (previously gated on the 768px JS breakpoint, which left
+                768–1023px with no bell at all). */}
+            <NotificationCentre />
+            <JobActivityIndicator className="text-sidebar-foreground/70 hover:text-sidebar-foreground" />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -781,8 +780,8 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
             })}
           </nav>
           <div className="flex items-center gap-1">
-          {!isMobile && <JobActivityIndicator />}
-          {!isMobile && <NotificationCentre />}
+          <JobActivityIndicator />
+          <NotificationCentre />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -920,7 +919,6 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
         onOpenChange={setCommandPaletteOpen}
       />
       
-      <SmartSuggestions />
       <WhatsNewModal />
     </div>
   );

@@ -31,14 +31,28 @@ import {
   Download,
   Upload,
   Loader2,
+  ThumbsUp,
+  ThumbsDown,
+  RotateCcw,
+  Trash2,
+  MoreHorizontal,
+  Mail,
+  Share2,
+  Handshake,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId } from "@/lib/tabContext";
 import { exportToCSV, type CSVExportItem } from "@/lib/csv-export";
 import { useToast } from "@/hooks/use-toast";
 import { AssigneePicker, CommentPopoverButton, OwnerAvatar, useCollabUsers } from "@/components/collaboration/CollabComponents";
 import { useUser } from "@/lib/userContext";
-import { useSearch } from "wouter";
+import { useSearch, useLocation } from "wouter";
 
 interface ActionItem {
   id: string;
@@ -59,6 +73,12 @@ interface ActionItem {
   assignedTo: string | null;
   createdAt: string | null;
 }
+
+const SOURCE_PARAM: Record<string, string> = {
+  recommendations: "Competitive Intelligence",
+  product: "Product Roadmap",
+  gaps: "Gap Analysis",
+};
 
 type DismissTarget = { mode: "single"; item: ActionItem } | { mode: "bulk" };
 
@@ -144,10 +164,18 @@ export default function ActionItems() {
     onSuccess: () => toast({ title: "HubSpot task created", description: "Added as a Task in HubSpot." }),
     onError: (e: any) => toast({ title: "HubSpot task failed", description: e.message, variant: "destructive" }),
   });
+  const [, navigate] = useLocation();
   const idFromUrl = new URLSearchParams(search).get("id");
+  // ?source=recommendations (the retired AI Recommendations page redirects
+  // here), ?source=product or ?source=gaps preselect the source filter.
+  const sourceFromUrl = SOURCE_PARAM[new URLSearchParams(search).get("source") ?? ""] ?? "all";
   const isReadOnlyRole = user?.role === "Consultant";
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterSource, setFilterSource] = useState("all");
+  const [filterSource, setFilterSource] = useState(sourceFromUrl);
+  // Follow later ?source= changes (e.g. a link clicked while already here).
+  useEffect(() => { setFilterSource(sourceFromUrl); }, [sourceFromUrl]);
+  const [clearAllOpen, setClearAllOpen] = useState(false);
+  const isAdmin = user?.role === "Domain Admin" || user?.role === "Global Admin";
   const [filterImpact, setFilterImpact] = useState("all");
   const [filterStatus, setFilterStatus] = useState("active");
   const [filterAssignee, setFilterAssignee] = useState<string>("all"); // "all" | "__mine__" | "__none__" | userId
@@ -254,6 +282,93 @@ export default function ActionItems() {
       queryClient.invalidateQueries({ queryKey: ["/api/action-items"] });
       queryClient.invalidateQueries({ queryKey: ["/api/recommendations"] });
     },
+  });
+
+  const invalidateItems = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/action-items"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/recommendations"] });
+  };
+
+  const voteMutation = useMutation({
+    mutationFn: async ({ id, vote }: { id: string; vote: "up" | "down" }) => {
+      const response = await fetch(`/api/recommendations/${id}/vote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ vote }),
+      });
+      if (!response.ok) throw new Error("Failed to vote");
+      return response.json();
+    },
+    onSuccess: invalidateItems,
+    onError: () => toast({ title: "Couldn't record your vote", variant: "destructive" }),
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await fetch(`/api/recommendations/${id}/restore`, { method: "POST", credentials: "include" });
+      if (!response.ok) throw new Error("Failed to restore");
+      return response.json();
+    },
+    onSuccess: () => {
+      invalidateItems();
+      toast({ title: "Recommendation restored" });
+    },
+    onError: () => toast({ title: "Couldn't restore that recommendation", variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await fetch(`/api/recommendations/${id}`, { method: "DELETE", credentials: "include" });
+      if (!response.ok) throw new Error("Failed to delete");
+      return response.json();
+    },
+    onSuccess: () => {
+      invalidateItems();
+      toast({ title: "Recommendation deleted" });
+    },
+    onError: () => toast({ title: "Couldn't delete that recommendation", variant: "destructive" }),
+  });
+
+  // Records which kind of content a recommendation was turned into, then
+  // opens the matching creation flow pre-filled with the recommendation.
+  const actionMutation = useMutation({
+    mutationFn: async ({ id, actionType }: { id: string; actionType: string }) => {
+      const response = await fetch(`/api/recommendations/${id}/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ actionType }),
+      });
+      if (!response.ok) throw new Error("Failed to mark as actioned");
+      return response.json();
+    },
+    onSuccess: invalidateItems,
+  });
+
+  const createContentFrom = (item: ActionItem, actionType: "email" | "social_campaign" | "outreach") => {
+    const brief = encodeURIComponent(`${item.title}: ${item.description}`.slice(0, 500));
+    actionMutation.mutate({ id: item.id, actionType });
+    if (actionType === "email") navigate(`/app/marketing/email-newsletters?recommendation=${brief}`);
+    else if (actionType === "social_campaign") navigate(`/app/marketing/campaigns?recommendation=${brief}`);
+    else navigate(`/app/sales/outreach/new?goal=${brief}`);
+  };
+
+  const clearAllMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/recommendations/clear", { method: "DELETE", credentials: "include" });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.error || "Failed to clear recommendations");
+      }
+      return response.json();
+    },
+    onSuccess: (data) => {
+      invalidateItems();
+      setClearAllOpen(false);
+      toast({ title: data?.message || "All AI recommendations cleared" });
+    },
+    onError: (error: Error) => toast({ title: error.message, variant: "destructive" }),
   });
 
   const toggleExpanded = (id: string) => {
@@ -379,6 +494,11 @@ export default function ActionItems() {
     };
   }, [actionItems]);
 
+  const recommendationCountDismissed = useMemo(
+    () => actionItems.filter((i) => i.type === "recommendation" && (i.status === "dismissed" || i.status === "hidden")).length,
+    [actionItems],
+  );
+
   const handleExportCSV = () => {
     const items: CSVExportItem[] = filteredItems.map(item => ({
       title: item.title,
@@ -409,12 +529,25 @@ export default function ActionItems() {
         <div className="flex items-center justify-between mb-2">
           <div>
             <h1 className="text-3xl font-bold tracking-tight" data-testid="text-page-title">Action Items</h1>
-            <p className="text-muted-foreground">Consolidated view of all recommendations, gaps, and roadmap suggestions</p>
+            <p className="text-muted-foreground">AI recommendations, gaps, and roadmap suggestions in one list. Filter by source to focus on one kind.</p>
           </div>
-          <Button variant="outline" size="sm" onClick={handleExportCSV} data-testid="button-export-csv">
-            <Download className="w-4 h-4 mr-2" />
-            Export CSV
-          </Button>
+          <div className="flex items-center gap-2">
+            {isAdmin && stats.bySource.recommendations + recommendationCountDismissed > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setClearAllOpen(true)}
+                data-testid="clear-all-recommendations"
+              >
+                <Trash2 className="w-4 h-4 mr-2" />
+                Clear AI recommendations
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={handleExportCSV} data-testid="button-export-csv">
+              <Download className="w-4 h-4 mr-2" />
+              Export CSV
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -665,17 +798,75 @@ export default function ActionItems() {
                                 </Button>
                               </>
                             )}
-                            {item.type === "recommendation" && isItemActionable(item) && (
+                            {item.type === "recommendation" && !isItemActionable(item) && (
                               <Button
-                                variant="ghost"
+                                variant="outline"
                                 size="sm"
                                 className="text-xs h-7"
-                                onClick={() => priorityMutation.mutate(item.id)}
-                                data-testid={`button-priority-${item.id}`}
+                                onClick={() => restoreMutation.mutate(item.id)}
+                                disabled={restoreMutation.isPending}
+                                data-testid={`restore-${item.id}`}
                               >
-                                <Star className={`w-3 h-3 mr-1 ${item.isPriority ? "fill-amber-400 text-amber-400" : ""}`} />
-                                {item.isPriority ? "Unstar" : "Star"}
+                                <RotateCcw className="w-3 h-3 mr-1" />
+                                Restore
                               </Button>
+                            )}
+                            {item.type === "recommendation" && isItemActionable(item) && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-xs h-7"
+                                  onClick={() => priorityMutation.mutate(item.id)}
+                                  data-testid={`button-priority-${item.id}`}
+                                >
+                                  <Star className={`w-3 h-3 mr-1 ${item.isPriority ? "fill-amber-400 text-amber-400" : ""}`} />
+                                  {item.isPriority ? "Unstar" : "Star"}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-xs h-7 px-2"
+                                  onClick={() => voteMutation.mutate({ id: item.id, vote: "up" })}
+                                  disabled={voteMutation.isPending}
+                                  aria-label="Helpful"
+                                  data-testid={`vote-up-${item.id}`}
+                                >
+                                  <ThumbsUp className="w-3 h-3 mr-1" />
+                                  {item.thumbsUp || 0}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-xs h-7 px-2"
+                                  onClick={() => voteMutation.mutate({ id: item.id, vote: "down" })}
+                                  disabled={voteMutation.isPending}
+                                  aria-label="Not helpful"
+                                  data-testid={`vote-down-${item.id}`}
+                                >
+                                  <ThumbsDown className="w-3 h-3 mr-1" />
+                                  {item.thumbsDown || 0}
+                                </Button>
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button variant="ghost" size="sm" className="text-xs h-7" data-testid={`create-content-${item.id}`}>
+                                      <ArrowRight className="w-3 h-3 mr-1" />
+                                      Create content
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="start">
+                                    <DropdownMenuItem onClick={() => createContentFrom(item, "email")}>
+                                      <Mail className="h-4 w-4 mr-2" /> Create email
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => createContentFrom(item, "social_campaign")}>
+                                      <Share2 className="h-4 w-4 mr-2" /> Create social campaign
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => createContentFrom(item, "outreach")}>
+                                      <Handshake className="h-4 w-4 mr-2" /> Start sales outreach
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </>
                             )}
                             {(item.type === "recommendation" || item.type === "feature_recommendation") && (
                               <>
@@ -709,6 +900,25 @@ export default function ActionItems() {
                                 HubSpot task
                               </Button>
                             )}
+                            {item.type === "recommendation" && !isReadOnlyRole && (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" size="icon" className="h-7 w-7 ml-auto" aria-label="More actions" data-testid={`more-actions-${item.id}`}>
+                                    <MoreHorizontal className="w-3.5 h-3.5" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem
+                                    onClick={() => deleteMutation.mutate(item.id)}
+                                    className="text-destructive focus:text-destructive"
+                                    data-testid={`delete-${item.id}`}
+                                  >
+                                    <Trash2 className="h-4 w-4 mr-2" />
+                                    Delete permanently
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
                           </div>
                         </div>
                       )}
@@ -731,6 +941,30 @@ export default function ActionItems() {
       <div className="mt-4 text-xs text-muted-foreground text-center">
         Showing {filteredItems.length} of {actionItems.length} action items
       </div>
+
+      <AlertDialog open={clearAllOpen} onOpenChange={setClearAllOpen}>
+        <AlertDialogContent data-testid="dialog-clear-recommendations">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear all AI recommendations?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes every AI recommendation for this market, including dismissed ones. Gaps and product roadmap suggestions are not affected. This can't be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button variant="outline" onClick={() => setClearAllOpen(false)} data-testid="button-clear-recommendations-cancel">
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => clearAllMutation.mutate()}
+              disabled={clearAllMutation.isPending}
+              data-testid="button-clear-recommendations-confirm"
+            >
+              {clearAllMutation.isPending ? "Clearing..." : "Clear all"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={dismissDialogOpen} onOpenChange={setDismissDialogOpen}>
         <AlertDialogContent data-testid="dialog-dismiss-reason">
