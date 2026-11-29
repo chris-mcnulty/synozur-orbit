@@ -211,7 +211,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     { id: "nav-data-sources", label: "Data Sources", description: "Manage data sources and freshness", icon: <Database className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/data-sources", "nav-data-sources"), keywords: ["freshness", "crawl"] },
     { id: "nav-activity", label: "Activity", description: "Recent competitor activity", icon: <Activity className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/activity", "nav-activity") },
     { id: "nav-refresh-center", label: "Intelligence Health", description: "Refresh center", icon: <RefreshCw className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/refresh-center", "nav-refresh-center"), keywords: ["refresh", "health"] },
-    { id: "nav-intelligence", label: "Intelligence", description: "AI intelligence briefings", icon: <Brain className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/intelligence", "nav-intelligence"), keywords: ["briefing"] },
+    { id: "nav-intelligence", label: "Briefings", description: "Executive and market intelligence briefings", icon: <Brain className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/briefings", "nav-intelligence"), keywords: ["briefing", "intelligence", "executive", "digest", "schedule"] },
     { id: "nav-marketing", label: "Marketing Home", description: "Marketing overview", icon: <Megaphone className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing", "nav-marketing") },
     { id: "nav-messaging", label: "Messaging Framework", description: "Brand messaging strategy", icon: <MessageCircle className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("messaging"), "nav-messaging") },
     { id: "nav-gtm", label: "GTM Plan", description: "Go-to-market strategy", icon: <Rocket className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("gtm-plan"), "nav-gtm"), keywords: ["go to market"] },
@@ -344,7 +344,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
       description: "Create an intelligence briefing",
       icon: <Sparkles className="w-4 h-4" />,
       category: "Quick Actions",
-      action: () => nav("/app/intelligence", "action-generate-briefing"),
+      action: () => nav("/app/briefings?view=market", "action-generate-briefing"),
       keywords: ["intelligence", "ai"],
     },
     {

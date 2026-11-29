@@ -9,7 +9,6 @@ import {
   Target,
   BarChart2,
   Lightbulb,
-  Sparkles,
   Activity,
   Brain,
   Map,
@@ -62,6 +61,7 @@ import {
   Crosshair,
   Network,
   Lock,
+  Newspaper,
 } from "lucide-react";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
 
@@ -113,7 +113,7 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       inHeader: true,
       items: [
         { label: "Home", icon: Home, href: "/app", description: "Your company at a glance: signals, summary, and what needs attention." },
-        { label: "Executive Briefing", icon: Sparkles, href: "/app/executive-briefing", description: "One unified summary across market position, strategy, marketing, and sales." },
+        { label: "Briefings", icon: Newspaper, href: "/app/briefings", description: "Executive and market intelligence briefings, with one schedule for every recurring report and digest." },
         { label: "Ask Orbit", icon: Brain, href: "/app/ask-orbit", enterprise: true, description: "Question your existing intelligence records and verify every answer against its sources." },
         { label: "Needs Attention", icon: Inbox, href: "/app/inbox", description: "One queue for approvals, failures, stale data, signals, and action items across every area." },
         { label: "Getting Started", icon: Rocket, href: "/app/getting-started" },
@@ -134,7 +134,6 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
         { label: "Competitors", icon: Target, href: "/app/competitors", section: "Workspace" },
         { label: "Action Items", icon: Lightbulb, href: "/app/action-items", section: "Analysis", description: "AI recommendations, gaps, and roadmap suggestions in one list." },
         { label: "Activity", icon: Activity, href: "/app/activity", section: "Signals" },
-        { label: "Intelligence Feed", icon: Brain, href: "/app/intelligence", section: "Signals" },
         { label: "SEO & Share of Voice", icon: LineChart, href: "/app/seo-dashboard", section: "Signals", description: "Keyword rankings (SERP) and competitive share-of-voice tracking." },
         { label: "Positioning Map", icon: Map, href: "/app/positioning-map", section: "Insights" },
         { label: "Visualizations", icon: BarChart2, href: "/app/insights/visualizations", section: "Insights" },

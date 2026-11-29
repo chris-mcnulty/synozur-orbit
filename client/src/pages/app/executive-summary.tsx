@@ -117,9 +117,13 @@ function ScoreBar({ score, label }: { score: number; label: string }) {
   );
 }
 
-export default function ExecutiveSummary() {
+/**
+ * Product executive summary report. Rendered inside Product Detail's Summary
+ * tab (`embedded`); the old standalone route redirects there.
+ */
+export default function ExecutiveSummary({ projectId: projectIdProp, embedded = false }: { projectId?: string; embedded?: boolean } = {}) {
   const { productId, projectId: routeProjectId } = useParams<{ productId?: string; projectId?: string }>();
-  const projectId = productId || routeProjectId;
+  const projectId = projectIdProp || productId || routeProjectId;
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -169,7 +173,7 @@ export default function ExecutiveSummary() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-full">
+      <div className={`flex items-center justify-center ${embedded ? "py-12" : "h-full"}`}>
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
@@ -177,7 +181,7 @@ export default function ExecutiveSummary() {
 
   if (error || !summary) {
     return (
-      <div className="p-6">
+      <div className={embedded ? "" : "p-6"}>
         <Card className="border-destructive">
           <CardContent className="pt-6">
             <p className="text-destructive">Failed to load executive summary</p>
@@ -190,21 +194,27 @@ export default function ExecutiveSummary() {
   const { project, baseline, analytics, rankings, insights, competitors } = summary;
 
   return (
-    <div className="p-6 space-y-6">
+    <div className={embedded ? "space-y-6" : "p-6 space-y-6"} data-testid="product-executive-summary">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate(`/app/products/${projectId}`)}
-            data-testid="back-to-project"
-          >
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Back to Product
-          </Button>
+          {!embedded && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate(`/app/products/${projectId}`)}
+              data-testid="back-to-project"
+            >
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Back to Product
+            </Button>
+          )}
           <div>
-            <h1 className="text-2xl font-bold">{project.name}</h1>
-            <p className="text-muted-foreground">Executive Summary - {project.clientName}</p>
+            {embedded ? (
+              <h2 className="text-lg font-semibold">Executive summary</h2>
+            ) : (
+              <h1 className="text-2xl font-bold">{project.name}</h1>
+            )}
+            <p className="text-muted-foreground">{embedded ? `Scores, rankings and insights for ${project.name}` : `Executive Summary - ${project.clientName}`}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">

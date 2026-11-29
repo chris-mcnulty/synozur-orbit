@@ -1,17 +1,18 @@
 /**
  * Unified Executive Summary ("Briefing Room") — one cross-area, market-scoped
  * AI-synthesized report spanning Research, Strategy, Marketing, and Sales.
- * On-demand generation; optional weekly auto-runs (plan-gated).
+ * On-demand generation here; the optional weekly auto-run (plan-gated) is set
+ * in Briefings → Schedule & delivery with every other recurring report.
+ * Rendered as the "Executive" view of /app/briefings.
  */
 import React from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { Link } from "wouter";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { getTabMarketId, getTabTenantId } from "@/lib/tabContext";
@@ -47,11 +48,9 @@ const SECTION_ICONS: Record<string, React.ElementType> = {
 export default function CompanyBriefingPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const canAutoRun = useFeatureFlag("executiveSummaryAuto");
   const marketId = getTabMarketId();
   const tenantId = getTabTenantId();
   const latestKey = ["/api/executive-summary/latest", tenantId, marketId];
-  const settingsKey = ["/api/executive-summary/settings", tenantId];
   const scopeHeaders: Record<string, string> = {
     ...(tenantId ? { "X-Active-Tenant-Id": tenantId } : {}),
     ...(marketId ? { "X-Active-Market-Id": marketId } : {}),
@@ -66,16 +65,6 @@ export default function CompanyBriefingPage() {
     },
     // Poll while a run is in flight so the report appears without a refresh.
     refetchInterval: (query) => (query.state.data?.status === "generating" ? 4000 : false),
-  });
-
-  const { data: settings } = useQuery<{ autoEnabled: boolean }>({
-    queryKey: settingsKey,
-    queryFn: async () => {
-      const res = await fetch("/api/executive-summary/settings", { credentials: "include" });
-      if (!res.ok) return { autoEnabled: false };
-      return res.json();
-    },
-    enabled: canAutoRun,
   });
 
   const generate = useMutation({
@@ -94,37 +83,13 @@ export default function CompanyBriefingPage() {
     onError: (error: Error) => toast({ title: "Error", description: error.message, variant: "destructive" }),
   });
 
-  const toggleAuto = useMutation({
-    mutationFn: async (autoEnabled: boolean) => {
-      const res = await fetch("/api/executive-summary/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ autoEnabled }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || "Failed to update setting");
-      }
-      return res.json();
-    },
-    onSuccess: (row: { autoEnabled: boolean }) => {
-      queryClient.setQueryData(settingsKey, row);
-      toast({
-        title: row.autoEnabled ? "Weekly auto-run enabled" : "Weekly auto-run disabled",
-        description: row.autoEnabled ? "A separate summary will be generated weekly for each active market in this account." : undefined,
-      });
-    },
-    onError: (error: Error) => toast({ title: "Error", description: error.message, variant: "destructive" }),
-  });
-
   const isGenerating = latest?.status === "generating" || generate.isPending;
   const report = latest?.status === "completed" && latest.summaryData?.scope
     && (!marketId || latest.summaryData.scope.marketId === marketId) ? latest.summaryData : null;
 
   return (
     <AppLayout>
-      <div className="max-w-4xl mx-auto space-y-6 p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold flex items-center gap-2">
@@ -136,18 +101,11 @@ export default function CompanyBriefingPage() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {canAutoRun && (
-              <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                <CalendarClock className="h-4 w-4" />
-                Weekly auto-run (all active markets)
-                <Switch
-                  checked={settings?.autoEnabled ?? false}
-                  disabled={toggleAuto.isPending}
-                  onCheckedChange={(v) => toggleAuto.mutate(v)}
-                  data-testid="switch-auto-run"
-                />
-              </label>
-            )}
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/app/briefings?view=schedule" data-testid="link-briefing-schedule">
+                <CalendarClock className="h-4 w-4 mr-2" /> Schedule &amp; delivery
+              </Link>
+            </Button>
             <Button onClick={() => generate.mutate()} disabled={isGenerating} data-testid="button-generate-summary">
               {isGenerating ? (
                 <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Generating…</>

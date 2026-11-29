@@ -1,4 +1,4 @@
-import { Switch, Route, useParams, Redirect } from "wouter";
+import { Switch, Route, useParams, Redirect, useSearch } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -42,7 +42,6 @@ import AdminPage from "@/pages/app/admin";
 import ProductsPage from "@/pages/app/products";
 import ProductCollateralPage from "@/pages/app/products/collateral";
 import ProductDetail from "@/pages/app/product-detail";
-import ExecutiveSummary from "@/pages/app/executive-summary";
 import UserGuidePage from "@/pages/app/user-guide";
 import BattleCardsPage from "@/pages/app/battlecards";
 import UsagePage from "@/pages/app/usage";
@@ -82,9 +81,8 @@ import MarketStudyDetailPage from "@/pages/app/marketing/market-study-detail";
 import ContactsPage from "@/pages/app/marketing/contacts";
 import RefreshCenter from "@/pages/app/refresh-center";
 import ActionItems from "@/pages/app/action-items";
-import IntelligenceBriefingPage from "@/pages/app/intelligence-briefing";
 import GettingStartedPage from "@/pages/app/getting-started";
-import CompanyBriefingPage from "@/pages/app/company-briefing";
+import BriefingsPage from "@/pages/app/briefings";
 import InboxPage from "@/pages/app/inbox";
 import Pricing from "@/pages/pricing";
 import AdminOrganizationsPage from "@/pages/app/admin/organizations";
@@ -112,9 +110,22 @@ function GlobalAdminOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** Redirect that carries the current query string over, plus/overriding `set`. */
+function RedirectKeepingQuery({ to, set }: { to: string; set: Record<string, string> }) {
+  const params = new URLSearchParams(useSearch());
+  for (const [key, value] of Object.entries(set)) params.set(key, value);
+  return <Redirect to={`${to}?${params.toString()}`} />;
+}
+
 function ProductFeaturesRedirect() {
   const { id } = useParams<{ id: string }>();
   return <Redirect to={`/app/products/${id}?tab=features`} />;
+}
+
+// The product executive summary is part of Product Detail's Summary tab.
+function ProductExecutiveSummaryRedirect() {
+  const { productId } = useParams<{ productId: string }>();
+  return <Redirect to={`/app/products/${productId}?tab=summary`} />;
 }
 
 function ProductRoadmapRedirect() {
@@ -185,7 +196,7 @@ function Router() {
       <Route path="/app/products/collateral">{() => <PageFeatureGate featureKey="clientProjects" label="Product Collateral" description="Generated strategy and go-to-market artifacts across your products. Upgrade to unlock this feature."><ProductCollateralPage /></PageFeatureGate>}</Route>
       <Route path="/app/products/:id/features" component={ProductFeaturesRedirect} />
       <Route path="/app/products/:id/roadmap" component={ProductRoadmapRedirect} />
-      <Route path="/app/products/:productId/executive-summary" component={ExecutiveSummary} />
+      <Route path="/app/products/:productId/executive-summary" component={ProductExecutiveSummaryRedirect} />
       <Route path="/app/executive-summary"><Redirect to={companyWorkspaceHref("summary")} /></Route>
       <Route path="/app/products/:id" component={ProductDetail} />
       <Route path="/app/guide" component={UserGuidePage} />
@@ -244,9 +255,13 @@ function Router() {
       <Route path="/app/refresh-center" component={RefreshCenter} />
       {/* Render function (not component=) because ActionItems takes optional props. */}
       <Route path="/app/action-items">{() => <ActionItems />}</Route>
-      <Route path="/app/intelligence">{() => <PageFeatureGate featureKey="intelligenceBriefings" label="Intelligence Briefings" description="AI-synthesized periodic market intelligence reports. Upgrade to unlock this feature."><IntelligenceBriefingPage /></PageFeatureGate>}</Route>
+      {/* Briefings: Executive + Market intelligence + one Schedule & delivery
+          panel. Old URLs redirect, keeping their query (emails link to
+          /app/intelligence?id=…). Feature gates are applied per view. */}
+      <Route path="/app/briefings" component={BriefingsPage} />
+      <Route path="/app/intelligence">{() => <RedirectKeepingQuery to="/app/briefings" set={{ view: "market" }} />}</Route>
       <Route path="/app/getting-started" component={GettingStartedPage} />
-      <Route path="/app/executive-briefing">{() => <PageFeatureGate featureKey="executiveSummary" label="Executive Briefing" description="One unified AI summary across market position, strategy, marketing, and sales. Upgrade to unlock this feature."><CompanyBriefingPage /></PageFeatureGate>}</Route>
+      <Route path="/app/executive-briefing">{() => <RedirectKeepingQuery to="/app/briefings" set={{ view: "executive" }} />}</Route>
       <Route path="/app/inbox" component={InboxPage} />
       <Route path="/app/positioning-map" component={PositioningMapPage} />
       <Route path="/app/seo-dashboard">{() => <PageFeatureGate featureKey="seoTracking" label="SEO &amp; Share of Voice" description="Track keyword rankings and competitive share-of-voice. Upgrade to unlock this feature."><SeoDashboard /></PageFeatureGate>}</Route>
