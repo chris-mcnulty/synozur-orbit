@@ -72,6 +72,8 @@ export function flattenProspect(membership: Prospect, contact: MarketingContact)
     ...membership,
     ...resolvedMessagingGroup(membership),
     name: contactDisplayName(contact),
+    firstName: contact.firstName,
+    lastName: contact.lastName,
     title: contact.jobTitle,
     companyName: contact.company,
     email: contact.email,
@@ -636,7 +638,12 @@ export async function addCampaignMembership(
 // ---------------------------------------------------------------------------
 
 export interface ContactPersonPatch {
+  /** Display name; split heuristically into first/last. Prefer firstName/lastName. */
   name?: string;
+  /** Explicit name parts. When present they win over `name`, so an edit never
+   *  re-splits "Mary Ann Smith" into "Mary" / "Ann Smith". */
+  firstName?: string | null;
+  lastName?: string | null;
   title?: string | null;
   companyName?: string | null;
   email?: string | null;
@@ -667,6 +674,8 @@ export async function updateContactPersonFields(
     set.firstName = firstName;
     set.lastName = lastName;
   }
+  if (patch.firstName !== undefined) set.firstName = patch.firstName;
+  if (patch.lastName !== undefined) set.lastName = patch.lastName;
   if (patch.title !== undefined) set.jobTitle = patch.title;
   if (patch.companyName !== undefined) set.company = patch.companyName;
   if (patch.email !== undefined) {

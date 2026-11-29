@@ -131,6 +131,7 @@ import {
   type OutreachIntent,
 } from "@shared/linkedin-outreach";
 import type { ApolloRevealPreview as ApolloRevealPreviewType } from "@shared/apollo-reveal";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 
 interface OutreachCampaign {
   id: string;
@@ -242,6 +243,10 @@ function TagInput({
 
 interface Prospect {
   id: string;
+  /** Shared marketing contact this campaign membership points at. */
+  contactId?: string;
+  firstName?: string | null;
+  lastName?: string | null;
   externalActivitySummary?: ExternalActivitySummary;
   messagingGroup?: MessagingGroup | null;
   messagingGroupAutomatic?: boolean;
@@ -582,6 +587,13 @@ export default function OutreachCampaignDetailPage() {
   const [historyContact, setHistoryContact] = useState<Prospect | null>(null);
   const draftOutreachContext = useOutreachContext(draftProspect?.id ?? null);
   const canEditOutreach = ["Analyst", "Domain Admin", "Global Admin"].includes(user?.role ?? "");
+  // Sales and Marketing edit the same contact record; link to Marketing's full
+  // view (timeline, lifecycle, HubSpot) when this tenant has Contacts.
+  const marketingContactsEnabled = useFeatureFlag("marketingContacts");
+  const contactRecordHref = (p: Pick<Prospect, "email" | "name">) => {
+    const query = p.email?.trim() || p.name?.trim();
+    return marketingContactsEnabled && query ? `/app/marketing/contacts?search=${encodeURIComponent(query)}` : undefined;
+  };
   const [draftSubject, setDraftSubject] = useState("");
   const [draftBody, setDraftBody] = useState("");
   const [sharpenResult, setSharpenResult] = useState<{ body: string; subject: string | null; changelog: string[] } | null>(null);
@@ -2452,6 +2464,7 @@ export default function OutreachCampaignDetailPage() {
       {editingProspect && editContactScope === composeScope && canEditOutreach && <ContactEditDialog
         key={`${composeScope}:${editingProspect.id}`}
         contact={editingProspect}
+        contactRecordHref={contactRecordHref(editingProspect)}
         onClose={() => setEditingProspect(null)}
         onSave={payload => editProspectMutation.mutateAsync({ id: editingProspect.id, payload, scope: composeScope })}
       />}
