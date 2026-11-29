@@ -1,16 +1,20 @@
 import { useMemo } from "react";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
   Inbox as InboxIcon, CheckCircle2, AlertTriangle, CalendarClock, Eye,
-  Megaphone, Handshake, Telescope, ArrowRight, Loader2,
+  Megaphone, Handshake, Telescope, ArrowRight, Loader2, RefreshCw, Database,
+  Sparkles, Lightbulb,
 } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getTabMarketId } from "@/lib/tabContext";
+import { useUser } from "@/lib/userContext";
+import { useStaleIntelligence, type StaleItem } from "@/hooks/use-stale-intelligence";
 
 interface CalendarPost {
   id: string; status: string; scheduledDate: string | null; publishedAt: string | null;
@@ -26,12 +30,41 @@ interface OutreachPending {
   id: string; campaignId: string | null; channel: string; subject: string | null;
   createdAt: string | null; prospectName: string | null; companyName: string | null; campaignName: string | null;
 }
+interface ActionItemRow {
+  id: string; type: string; title: string; area: string; impact: string; status: string;
+  isPriority: boolean; source: string; productName: string | null; assignedTo: string | null; createdAt: string | null;
+}
+
+/**
+ * The one attention queue. Approvals, failures, stale data, high-impact
+ * signals and action items that need someone, gathered from every area.
+ * The header bell links here; the Research Overview's stale-data card opens
+ * it pre-filtered (?filter=stale).
+ */
+export type AttentionFilter = "all" | "approvals" | "failures" | "stale" | "signals" | "actions";
+
+const FILTERS: { id: AttentionFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "approvals", label: "Approvals" },
+  { id: "failures", label: "Failures" },
+  { id: "stale", label: "Stale data" },
+  { id: "signals", label: "Signals" },
+  { id: "actions", label: "Action items" },
+];
+
+function parseFilter(value: string | null): AttentionFilter {
+  return FILTERS.some((f) => f.id === value) ? (value as AttentionFilter) : "all";
+}
 
 type Tone = "amber" | "red" | "sky";
-interface Item { id: string; title: string; subtitle?: string; href: string; when?: string | null; }
+interface Item {
+  id: string; title: string; subtitle?: string; href: string; when?: string | null;
+  /** Inline action (e.g. Refresh) shown at the end of the row instead of the arrow. */
+  action?: { label: string; busy: boolean; onClick: () => void };
+}
 interface Section {
-  key: string; label: string; icon: typeof InboxIcon; area: string; areaIcon: typeof Megaphone;
-  tone: Tone; items: Item[]; viewAllHref: string;
+  key: string; group: Exclude<AttentionFilter, "all">; label: string; icon: typeof InboxIcon;
+  area: string; areaIcon: typeof Megaphone; tone: Tone; items: Item[]; viewAllHref: string;
 }
 
 const TONE: Record<Tone, { dot: string; ring: string }> = {
@@ -41,6 +74,16 @@ const TONE: Record<Tone, { dot: string; ring: string }> = {
 };
 
 export default function InboxPage() {
+  const search = useSearch();
+  const [location, navigate] = useLocation();
+  const filter = parseFilter(new URLSearchParams(search).get("filter"));
+  const setFilter = (next: AttentionFilter) => {
+    const path = location.split("?")[0];
+    navigate(next === "all" ? path : `${path}?filter=${next}`, { replace: true });
+  };
+  const { user } = useUser();
+  const stale = useStaleIntelligence();
+
   const { data: posts = [], isLoading: postsLoading } = useQuery<CalendarPost[]>({
     queryKey: ["/api/generated-posts/calendar", getTabMarketId(), "inbox"],
     queryFn: async () => {
@@ -65,8 +108,16 @@ export default function InboxPage() {
       return r.ok ? r.json() : [];
     },
   });
+  // Same key as the Action Items page, so the two share one cached fetch.
+  const { data: actionItems = [], isLoading: actionsLoading } = useQuery<ActionItemRow[]>({
+    queryKey: ["/api/action-items", getTabMarketId()],
+    queryFn: async () => {
+      const r = await fetch("/api/action-items", { credentials: "include" });
+      return r.ok ? r.json() : [];
+    },
+  });
 
-  const isLoading = postsLoading || actLoading || outLoading;
+  const isLoading = postsLoading || actLoading || outLoading || actionsLoading || stale.isLoading;
 
   const sections = useMemo<Section[]>(() => {
     const postHref = (p: CalendarPost, fallback: string) =>
@@ -76,10 +127,28 @@ export default function InboxPage() {
     const failed = posts.filter((p) => p.status === "publish_failed" || p.publishError);
     const unscheduled = posts.filter((p) => p.status === "approved" && !p.scheduledDate && p.deliveryMode !== "csv");
     const highSignals = activity.filter((a) => a.impact === "High");
+    // Action items that plausibly need someone now: assigned to me, starred,
+    // or high impact. The full list (and its filters) lives on Action Items.
+    const urgentActions = actionItems.filter((i) =>
+      i.status !== "dismissed" && i.status !== "hidden" && i.status !== "accepted" &&
+      ((user?.id && i.assignedTo === user.id) || i.isPriority || i.impact === "High"),
+    );
+
+    const staleRow = (s: StaleItem): Item => ({
+      id: s.id,
+      title: s.name,
+      subtitle: s.message,
+      href: s.href,
+      action: {
+        label: s.type === "artifact" ? "Rebuild" : "Refresh",
+        busy: stale.refreshingIds.has(s.id),
+        onClick: () => stale.refresh(s),
+      },
+    });
 
     const out: Section[] = [
       {
-        key: "post-approvals", label: "Posts awaiting approval", icon: CheckCircle2,
+        key: "post-approvals", group: "approvals", label: "Posts awaiting approval", icon: CheckCircle2,
         area: "Marketing", areaIcon: Megaphone, tone: "amber", viewAllHref: "/app/marketing/pipeline",
         items: drafts.map((p) => ({
           id: p.id,
@@ -89,7 +158,7 @@ export default function InboxPage() {
         })),
       },
       {
-        key: "outreach-approvals", label: "Outreach drafts awaiting approval", icon: CheckCircle2,
+        key: "outreach-approvals", group: "approvals", label: "Outreach drafts awaiting approval", icon: CheckCircle2,
         area: "Sales", areaIcon: Handshake, tone: "amber", viewAllHref: "/app/sales/outreach",
         items: outreach.map((t) => ({
           id: t.id,
@@ -100,7 +169,7 @@ export default function InboxPage() {
         })),
       },
       {
-        key: "failed", label: "Posts that failed to publish", icon: AlertTriangle,
+        key: "failed", group: "failures", label: "Posts that failed to publish", icon: AlertTriangle,
         area: "Marketing", areaIcon: Megaphone, tone: "red", viewAllHref: "/app/marketing/queue",
         items: failed.map((p) => ({
           id: p.id,
@@ -110,7 +179,7 @@ export default function InboxPage() {
         })),
       },
       {
-        key: "unscheduled", label: "Approved posts not yet scheduled", icon: CalendarClock,
+        key: "unscheduled", group: "approvals", label: "Approved posts not yet scheduled", icon: CalendarClock,
         area: "Marketing", areaIcon: Megaphone, tone: "sky", viewAllHref: "/app/marketing/queue",
         items: unscheduled.map((p) => ({
           id: p.id,
@@ -120,7 +189,17 @@ export default function InboxPage() {
         })),
       },
       {
-        key: "signals", label: "High-impact competitive signals", icon: Eye,
+        key: "stale-sources", group: "stale", label: "Stale sources", icon: Database,
+        area: "Research", areaIcon: Telescope, tone: "amber", viewAllHref: "/app/refresh-center",
+        items: stale.sources.map(staleRow),
+      },
+      {
+        key: "stale-artifacts", group: "stale", label: "Outdated generated artifacts", icon: Sparkles,
+        area: "Research", areaIcon: Telescope, tone: "amber", viewAllHref: "/app/refresh-center",
+        items: stale.artifacts.map(staleRow),
+      },
+      {
+        key: "signals", group: "signals", label: "High-impact competitive signals", icon: Eye,
         area: "Research", areaIcon: Telescope, tone: "sky", viewAllHref: "/app/activity",
         items: highSignals.map((a) => ({
           id: a.id,
@@ -130,11 +209,36 @@ export default function InboxPage() {
           when: a.createdAt,
         })),
       },
+      {
+        key: "action-items", group: "actions", label: "Action items assigned to you, starred, or high impact", icon: Lightbulb,
+        area: "Research", areaIcon: Telescope, tone: "sky", viewAllHref: "/app/action-items",
+        items: urgentActions.map((i) => ({
+          id: i.id,
+          title: i.title,
+          subtitle: [
+            user?.id && i.assignedTo === user.id ? "Assigned to you" : i.isPriority ? "Starred" : `${i.impact} impact`,
+            i.source,
+            i.productName,
+          ].filter(Boolean).join(" · "),
+          href: `/app/action-items?id=${encodeURIComponent(i.id)}`,
+          when: i.createdAt,
+        })),
+      },
     ];
     return out.filter((s) => s.items.length > 0);
-  }, [posts, activity, outreach]);
+  }, [posts, activity, outreach, actionItems, user?.id, stale.sources, stale.artifacts, stale.refreshingIds, stale.refresh]);
 
-  const total = sections.reduce((sum, s) => sum + s.items.length, 0);
+  const countByGroup = useMemo(() => {
+    const counts: Record<AttentionFilter, number> = { all: 0, approvals: 0, failures: 0, stale: 0, signals: 0, actions: 0 };
+    for (const s of sections) {
+      counts[s.group] += s.items.length;
+      counts.all += s.items.length;
+    }
+    return counts;
+  }, [sections]);
+
+  const visible = filter === "all" ? sections : sections.filter((s) => s.group === filter);
+  const total = visible.reduce((sum, s) => sum + s.items.length, 0);
   const MAX_ROWS = 6;
 
   return (
@@ -145,8 +249,34 @@ export default function InboxPage() {
             <InboxIcon className="w-6 h-6" /> Needs your attention
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Approvals and alerts that need you, gathered from Marketing, Sales, and Research.
+            Approvals, failures, stale data, signals and action items from Marketing, Sales and Research, in one queue.
           </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter what needs attention" data-testid="inbox-filters">
+          {FILTERS.map((f) => {
+            const active = filter === f.id;
+            const count = countByGroup[f.id];
+            return (
+              <button
+                key={f.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setFilter(f.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  active ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground hover:text-foreground",
+                )}
+                data-testid={`inbox-filter-${f.id}`}
+              >
+                {f.label}
+                {!isLoading && count > 0 && (
+                  <span className={cn("tabular-nums", active ? "opacity-90" : "text-foreground")}>{count}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {isLoading ? (
@@ -158,11 +288,15 @@ export default function InboxPage() {
             <CardContent className="text-center py-16">
               <CheckCircle2 className="w-10 h-10 mx-auto mb-3 text-emerald-500" />
               <p className="text-sm font-medium">You're all caught up</p>
-              <p className="text-xs text-muted-foreground mt-1">No approvals or alerts waiting right now.</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {filter === "all"
+                  ? "Nothing is waiting on you right now."
+                  : `Nothing under "${FILTERS.find((f) => f.id === filter)?.label}" right now.`}
+              </p>
             </CardContent>
           </Card>
         ) : (
-          sections.map((s) => {
+          visible.map((s) => {
             const tone = TONE[s.tone];
             const shown = s.items.slice(0, MAX_ROWS);
             const rest = s.items.length - shown.length;
@@ -179,24 +313,38 @@ export default function InboxPage() {
                   </div>
                   <div className="divide-y divide-border">
                     {shown.map((it) => (
-                      <Link
-                        key={it.id}
-                        href={it.href}
-                        className="flex items-center gap-3 px-4 py-2.5 hover:bg-muted/40 transition-colors"
-                        data-testid={`inbox-item-${it.id}`}
-                      >
-                        <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", tone.dot)} />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm truncate">{it.title}</div>
-                          {it.subtitle && <div className="text-xs text-muted-foreground truncate">{it.subtitle}</div>}
-                        </div>
-                        {it.when && (
-                          <span className="text-[10px] text-muted-foreground shrink-0">
-                            {formatDistanceToNow(new Date(it.when), { addSuffix: true })}
-                          </span>
+                      <div key={it.id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-muted/40 transition-colors">
+                        <Link
+                          href={it.href}
+                          className="flex min-w-0 flex-1 items-center gap-3"
+                          data-testid={`inbox-item-${it.id}`}
+                        >
+                          <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", tone.dot)} />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm truncate">{it.title}</div>
+                            {it.subtitle && <div className="text-xs text-muted-foreground truncate">{it.subtitle}</div>}
+                          </div>
+                          {it.when && (
+                            <span className="text-[10px] text-muted-foreground shrink-0">
+                              {formatDistanceToNow(new Date(it.when), { addSuffix: true })}
+                            </span>
+                          )}
+                          {!it.action && <ArrowRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />}
+                        </Link>
+                        {it.action && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="gap-1 h-7 text-xs shrink-0"
+                            onClick={it.action.onClick}
+                            disabled={it.action.busy}
+                            data-testid={`inbox-action-${it.id}`}
+                          >
+                            {it.action.busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                            {it.action.label}
+                          </Button>
                         )}
-                        <ArrowRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                      </Link>
+                      </div>
                     ))}
                   </div>
                   {rest > 0 && (

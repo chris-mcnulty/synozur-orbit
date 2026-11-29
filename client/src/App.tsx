@@ -29,7 +29,6 @@ import OutreachInterviewPage from "@/pages/app/sales/outreach-interview";
 import OutreachCampaignDetailPage from "@/pages/app/sales/campaign-detail";
 import OutreachSettingsPage from "@/pages/app/sales/outreach-settings";
 import Analysis from "@/pages/app/analysis";
-import Recommendations from "@/pages/app/recommendations";
 import Activity from "@/pages/app/activity";
 import Reports from "@/pages/app/reports";
 import RelationshipReportsPage from "@/pages/app/relationship-reports";
@@ -161,7 +160,8 @@ function Router() {
       <Route path="/app/company-profile" component={CompanyBaseline} />
       <Route path="/app/competitors/:id" component={CompetitorDetail} />
       <Route path="/app/analysis" component={Analysis} />
-      <Route path="/app/recommendations" component={Recommendations} />
+      {/* AI Recommendations was folded into Action Items (source filter). */}
+      <Route path="/app/recommendations"><Redirect to="/app/action-items?source=recommendations" /></Route>
       <Route path="/app/activity" component={Activity} />
       <Route path="/app/reports">{() => <PageFeatureGate featureKey="pdfReports" label="PDF Reports" description="Generate branded PDF competitive reports. Upgrade to unlock this feature."><Reports /></PageFeatureGate>}</Route>
       <Route path="/app/relationship-reports">{() => <PageFeatureGate featureKey="relationshipReports" label="Relationship Reports" description="On-demand 12-month engagement plans for competitors and market peers. Upgrade to unlock this feature."><RelationshipReportsPage /></PageFeatureGate>}</Route>

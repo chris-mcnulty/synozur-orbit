@@ -35,17 +35,8 @@ function statusIcon(status: string) {
   return <Clock className="w-4 h-4 text-muted-foreground" />;
 }
 
-/**
- * Global background-job indicator for the header. Surfaces the work Orbit is
- * doing asynchronously (crawls, monitors, regenerations) so users don't have
- * to keep re-checking, and toasts the moment a job finishes. Reads the same
- * /api/jobs/recent feed the Intelligence Health page uses.
- */
-export function JobActivityIndicator() {
-  const { toast } = useToast();
-  const seen = useRef<Map<string, string> | null>(null);
-
-  const { data: jobs = [] } = useQuery<Job[]>({
+function useRecentJobs() {
+  return useQuery<Job[]>({
     queryKey: ["/api/jobs/recent"],
     queryFn: async () => {
       const r = await fetch("/api/jobs/recent?limit=10", { credentials: "include" });
@@ -54,6 +45,18 @@ export function JobActivityIndicator() {
     },
     refetchInterval: 8000,
   });
+}
+
+/**
+ * Toasts the moment a background job finishes. Mount exactly once (AppLayout
+ * does) — the indicator itself is rendered in both the mobile and desktop
+ * headers, so keeping the toast side effect here avoids duplicate toasts.
+ * Shares the indicator's query key, so React Query makes one request.
+ */
+export function useJobCompletionToasts() {
+  const { toast } = useToast();
+  const seen = useRef<Map<string, string> | null>(null);
+  const { data: jobs = [] } = useRecentJobs();
 
   // Notify when a job we last saw as active finishes. Seed the map on first
   // load (ref starts null) so we don't toast jobs that were already done.
@@ -74,6 +77,16 @@ export function JobActivityIndicator() {
     }
     seen.current = next;
   }, [jobs, toast]);
+}
+
+/**
+ * The one background-job indicator in the header (it replaced the separate
+ * "active jobs" spinner). Surfaces the work Orbit is doing asynchronously
+ * (crawls, monitors, regenerations) so users don't have to keep re-checking.
+ * Reads the same /api/jobs/recent feed the Intelligence Health page uses.
+ */
+export function JobActivityIndicator({ className }: { className?: string }) {
+  const { data: jobs = [] } = useRecentJobs();
 
   const inFlight = jobs.filter((j) => isActive(j.status)).length;
 
@@ -83,7 +96,7 @@ export function JobActivityIndicator() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative h-8 w-8 text-muted-foreground hover:text-foreground"
+          className={cn("relative h-8 w-8 text-muted-foreground hover:text-foreground", className)}
           aria-label={inFlight > 0 ? `${inFlight} background job${inFlight === 1 ? "" : "s"} running` : "Background jobs"}
           data-testid="job-activity-trigger"
         >
@@ -118,11 +131,15 @@ export function JobActivityIndicator() {
                   <div className="text-sm font-medium truncate">{jobLabel(j.jobType)}</div>
                   {j.targetName && <div className="text-xs text-muted-foreground truncate">{j.targetName}</div>}
                 </div>
-                {j.completedAt && (
+                {isActive(j.status) && j.startedAt ? (
+                  <span className="text-[10px] text-muted-foreground shrink-0">
+                    started {new Date(j.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                  </span>
+                ) : j.completedAt ? (
                   <span className="text-[10px] text-muted-foreground shrink-0">
                     {new Date(j.completedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
                   </span>
-                )}
+                ) : null}
               </div>
             ))
           )}
