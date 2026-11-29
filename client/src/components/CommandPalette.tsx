@@ -60,6 +60,7 @@ import {
 import { useLocation } from "wouter";
 import { getFullStalenessInfo } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 interface CommandAction {
   id: string;
@@ -204,7 +205,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     { id: "nav-competitors", label: "Competitors", description: "View and manage competitors", icon: <Target className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/competitors", "nav-competitors") },
     { id: "nav-products", label: "Products", description: "Product management", icon: <Package className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/products", "nav-products") },
     { id: "nav-documents", label: "Documents", description: "Grounding documents", icon: <BookOpen className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/documents", "nav-documents") },
-    { id: "nav-analysis", label: "Analysis", description: "Competitive analysis", icon: <BarChart2 className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/analysis", "nav-analysis"), keywords: ["themes", "gaps"] },
+    { id: "nav-analysis", label: "Analysis", description: "Competitive analysis", icon: <BarChart2 className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("analysis"), "nav-analysis"), keywords: ["themes", "gaps"] },
     { id: "nav-action-items", label: "Action Items", description: "Recommendations & tasks", icon: <Lightbulb className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/action-items", "nav-action-items"), keywords: ["recommendations", "tasks"] },
     { id: "nav-battlecards", label: "Battle Cards", description: "Sales battlecards", icon: <Swords className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/battlecards", "nav-battlecards"), keywords: ["sales"] },
     { id: "nav-data-sources", label: "Data Sources", description: "Manage data sources and freshness", icon: <Database className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/data-sources", "nav-data-sources"), keywords: ["freshness", "crawl"] },
@@ -212,8 +213,8 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     { id: "nav-refresh-center", label: "Intelligence Health", description: "Refresh center", icon: <RefreshCw className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/refresh-center", "nav-refresh-center"), keywords: ["refresh", "health"] },
     { id: "nav-intelligence", label: "Intelligence", description: "AI intelligence briefings", icon: <Brain className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/intelligence", "nav-intelligence"), keywords: ["briefing"] },
     { id: "nav-marketing", label: "Marketing Home", description: "Marketing overview", icon: <Megaphone className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing", "nav-marketing") },
-    { id: "nav-messaging", label: "Messaging Framework", description: "Brand messaging strategy", icon: <MessageCircle className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing/messaging-framework", "nav-messaging") },
-    { id: "nav-gtm", label: "GTM Plan", description: "Go-to-market strategy", icon: <Rocket className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing/gtm-plan", "nav-gtm"), keywords: ["go to market"] },
+    { id: "nav-messaging", label: "Messaging Framework", description: "Brand messaging strategy", icon: <MessageCircle className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("messaging"), "nav-messaging") },
+    { id: "nav-gtm", label: "GTM Plan", description: "Go-to-market strategy", icon: <Rocket className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("gtm-plan"), "nav-gtm"), keywords: ["go to market"] },
     { id: "nav-personas", label: "Personas", description: "Buyer personas & ICPs", icon: <UserCircle className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing/personas", "nav-personas"), keywords: ["icp", "buyer"] },
     { id: "nav-marketing-planner", label: "Marketing Projects", description: "Strategic marketing plans", icon: <Gem className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing/projects", "nav-marketing-planner"), keywords: ["planner", "plan", "projects"] },
     { id: "nav-campaigns", label: "Social Campaigns", description: "Social media campaigns", icon: <LayoutList className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing/campaigns", "nav-campaigns") },
@@ -334,7 +335,7 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
       description: "Generate competitive analysis",
       icon: <Play className="w-4 h-4" />,
       category: "Quick Actions",
-      action: () => nav("/app/analysis", "action-run-analysis"),
+      action: () => nav(companyWorkspaceHref("analysis"), "action-run-analysis"),
       keywords: ["analyze", "generate"],
     },
     {

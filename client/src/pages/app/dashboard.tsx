@@ -28,6 +28,7 @@ import RecentJobsPanel from "@/components/RecentJobsPanel";
 import { NeedsAttentionCard } from "@/components/SmartSuggestions";
 import { computeIntelligenceHealth, checkArtifactFreshness, formatShortDate } from "@/lib/staleness";
 import { calculateStaleness } from "@/lib/staleness";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 const hasAdminAccess = (role: string) => 
   role === "Global Admin" || role === "Domain Admin";
@@ -473,7 +474,7 @@ export default function Dashboard() {
                 <FileText className="w-4 h-4 mr-2" /> Reports
               </Button>
             </Link>
-            <Link href="/app/analysis">
+            <Link href={companyWorkspaceHref("analysis")}>
               <Button size="sm" data-testid="button-run-analysis">
                 <Sparkles className="w-4 h-4 mr-2" /> Run Analysis
               </Button>
@@ -598,7 +599,7 @@ export default function Dashboard() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <Link href="/app/executive-summary">
+                <Link href={companyWorkspaceHref("summary")}>
                   <Button variant="outline" size="sm" data-testid="button-view-exec-summary">
                     View & Edit <ChevronRight className="w-4 h-4 ml-1" />
                   </Button>
@@ -778,7 +779,7 @@ export default function Dashboard() {
           </Card>
         </Link>
 
-        <Link href="/app/analysis">
+        <Link href={companyWorkspaceHref("analysis")}>
           <Card className="cursor-pointer hover:border-primary/50 transition-all duration-300 group h-full" data-testid="card-orbit-score">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">Your Orbit Score</CardTitle>
@@ -990,7 +991,7 @@ export default function Dashboard() {
               </CardTitle>
               <CardDescription>Your brand vs competitors on key axes. Click any point for details.</CardDescription>
             </div>
-            <Link href="/app/analysis">
+            <Link href={companyWorkspaceHref("analysis")}>
               <Button variant="ghost" size="sm" className="text-xs" data-testid="link-full-analysis">
                 Full Analysis <ChevronRight className="w-4 h-4 ml-1" />
               </Button>
@@ -1318,7 +1319,7 @@ export default function Dashboard() {
                 <Sparkles className="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-50" />
                 <p className="text-sm text-muted-foreground">No insights yet</p>
                 <p className="text-xs text-muted-foreground mb-4">Run an analysis to get AI recommendations</p>
-                <Link href="/app/analysis">
+                <Link href={companyWorkspaceHref("analysis")}>
                   <Button size="sm" variant="outline">
                     <Sparkles className="w-4 h-4 mr-2" /> Run Analysis
                   </Button>
@@ -1649,7 +1650,7 @@ export default function Dashboard() {
                   </div>
                 </Button>
               </Link>
-              <Link href="/app/analysis">
+              <Link href={companyWorkspaceHref("analysis")}>
                 <Button variant="outline" className="w-full justify-start h-auto py-3" data-testid="action-run-analysis">
                   <Sparkles className="w-4 h-4 mr-3 text-primary" />
                   <div className="text-left">

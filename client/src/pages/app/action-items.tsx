@@ -129,7 +129,7 @@ function StatusIcon({ status }: { status: string }) {
   }
 }
 
-export default function ActionItems() {
+export default function ActionItems({ defaultSource }: { defaultSource?: "recommendations" | "product" | "gaps" } = {}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user } = useUser();
@@ -168,7 +168,8 @@ export default function ActionItems() {
   const idFromUrl = new URLSearchParams(search).get("id");
   // ?source=recommendations (the retired AI Recommendations page redirects
   // here), ?source=product or ?source=gaps preselect the source filter.
-  const sourceFromUrl = SOURCE_PARAM[new URLSearchParams(search).get("source") ?? ""] ?? "all";
+  // The company workspace embeds this page with defaultSource="recommendations".
+  const sourceFromUrl = SOURCE_PARAM[new URLSearchParams(search).get("source") ?? defaultSource ?? ""] ?? "all";
   const isReadOnlyRole = user?.role === "Consultant";
   const [searchQuery, setSearchQuery] = useState("");
   const [filterSource, setFilterSource] = useState(sourceFromUrl);

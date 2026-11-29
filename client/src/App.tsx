@@ -28,7 +28,6 @@ import OutreachCampaignsPage from "@/pages/app/sales/outreach-campaigns";
 import OutreachInterviewPage from "@/pages/app/sales/outreach-interview";
 import OutreachCampaignDetailPage from "@/pages/app/sales/campaign-detail";
 import OutreachSettingsPage from "@/pages/app/sales/outreach-settings";
-import Analysis from "@/pages/app/analysis";
 import Activity from "@/pages/app/activity";
 import Reports from "@/pages/app/reports";
 import RelationshipReportsPage from "@/pages/app/relationship-reports";
@@ -44,7 +43,6 @@ import ProductsPage from "@/pages/app/products";
 import ProductCollateralPage from "@/pages/app/products/collateral";
 import ProductDetail from "@/pages/app/product-detail";
 import ExecutiveSummary from "@/pages/app/executive-summary";
-import BaselineSummary from "@/pages/app/baseline-summary";
 import UserGuidePage from "@/pages/app/user-guide";
 import BattleCardsPage from "@/pages/app/battlecards";
 import UsagePage from "@/pages/app/usage";
@@ -53,11 +51,8 @@ import SupportPage from "@/pages/app/support";
 import AppChangelogPage from "@/pages/app/changelog";
 import AppRoadmapPage from "@/pages/app/roadmap";
 import DataSourcesPage from "@/pages/app/data-sources";
-import CompanyBaseline from "@/pages/app/company-baseline";
 import MarketingPlannerPage from "@/pages/app/marketing-planner";
 import MarketingPlanDetail from "@/pages/app/marketing-plan-detail";
-import GtmPlanPage from "@/pages/app/marketing/gtm-plan";
-import MessagingFrameworkPage from "@/pages/app/marketing/messaging-framework";
 import EmailNewslettersPage from "@/pages/app/marketing/email-newsletters";
 import EditorialCalendarPage from "@/pages/app/marketing/editorial-calendar";
 import MarketingCalendarPage from "@/pages/app/marketing/marketing-calendar";
@@ -96,6 +91,8 @@ import AdminOrganizationsPage from "@/pages/app/admin/organizations";
 import AISettingsPage from "@/pages/app/admin/ai-settings";
 import SpeStoragePage from "@/pages/app/admin/spe-storage";
 import CompanyRosterPage from "@/pages/app/company-roster";
+import CompanyWorkspacePage from "@/pages/app/company-workspace";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 import PositioningMapPage from "@/pages/app/positioning-map";
 import PublicFeedbackPage from "@/pages/feedback-public";
 import SeoDashboard from "@/pages/app/seo-dashboard";
@@ -157,9 +154,12 @@ function Router() {
       <Route path="/app/overview" component={Dashboard} />
       <Route path="/app/dashboard" component={Dashboard} />
       <Route path="/app/competitors" component={Competitors} />
-      <Route path="/app/company-profile" component={CompanyBaseline} />
+      {/* Company workspace: profile + analysis, recommendations, summary, GTM
+          plan and messaging as tabs (mirrors Product Detail). The old
+          per-artifact pages redirect to their tab. */}
+      <Route path="/app/company-profile" component={CompanyWorkspacePage} />
       <Route path="/app/competitors/:id" component={CompetitorDetail} />
-      <Route path="/app/analysis" component={Analysis} />
+      <Route path="/app/analysis"><Redirect to={companyWorkspaceHref("analysis")} /></Route>
       {/* AI Recommendations was folded into Action Items (source filter). */}
       <Route path="/app/recommendations"><Redirect to="/app/action-items?source=recommendations" /></Route>
       <Route path="/app/activity" component={Activity} />
@@ -186,7 +186,7 @@ function Router() {
       <Route path="/app/products/:id/features" component={ProductFeaturesRedirect} />
       <Route path="/app/products/:id/roadmap" component={ProductRoadmapRedirect} />
       <Route path="/app/products/:productId/executive-summary" component={ExecutiveSummary} />
-      <Route path="/app/executive-summary" component={BaselineSummary} />
+      <Route path="/app/executive-summary"><Redirect to={companyWorkspaceHref("summary")} /></Route>
       <Route path="/app/products/:id" component={ProductDetail} />
       <Route path="/app/guide" component={UserGuidePage} />
       <Route path="/app/support" component={SupportPage} />
@@ -205,8 +205,8 @@ function Router() {
       <Route path="/app/marketing" component={MarketingLandingPage} />
       <Route path="/app/marketing/pipeline" component={ContentPipelinePage} />
       <Route path="/app/marketing/queue" component={QueuePage} />
-      <Route path="/app/marketing/gtm-plan" component={GtmPlanPage} />
-      <Route path="/app/marketing/messaging-framework" component={MessagingFrameworkPage} />
+      <Route path="/app/marketing/gtm-plan"><Redirect to={companyWorkspaceHref("gtm-plan")} /></Route>
+      <Route path="/app/marketing/messaging-framework"><Redirect to={companyWorkspaceHref("messaging")} /></Route>
       <Route path="/app/marketing/social-posts"><Redirect to="/app/marketing/campaigns" /></Route>
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
       <Route path="/app/marketing/subscription-types">{() => <PageFeatureGate featureKey="directEmailDelivery" label="Email Subscriptions" description="Manage subscription types and recipient preferences. Upgrade to unlock this feature."><SubscriptionTypesPage /></PageFeatureGate>}</Route>
@@ -242,7 +242,8 @@ function Router() {
       <Route path="/app/marketing-planner"><Redirect to="/app/marketing/projects" /></Route>
       <Route path="/app/marketing-planner/:id" component={MarketingProjectsDetailRedirect} />
       <Route path="/app/refresh-center" component={RefreshCenter} />
-      <Route path="/app/action-items" component={ActionItems} />
+      {/* Render function (not component=) because ActionItems takes optional props. */}
+      <Route path="/app/action-items">{() => <ActionItems />}</Route>
       <Route path="/app/intelligence">{() => <PageFeatureGate featureKey="intelligenceBriefings" label="Intelligence Briefings" description="AI-synthesized periodic market intelligence reports. Upgrade to unlock this feature."><IntelligenceBriefingPage /></PageFeatureGate>}</Route>
       <Route path="/app/getting-started" component={GettingStartedPage} />
       <Route path="/app/executive-briefing">{() => <PageFeatureGate featureKey="executiveSummary" label="Executive Briefing" description="One unified AI summary across market position, strategy, marketing, and sales. Upgrade to unlock this feature."><CompanyBriefingPage /></PageFeatureGate>}</Route>

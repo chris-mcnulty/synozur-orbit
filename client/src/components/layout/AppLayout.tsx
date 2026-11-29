@@ -43,6 +43,7 @@ import PageBreadcrumbs, { type BreadcrumbCrumb } from "@/components/layout/PageB
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 
 import { buildAreas, getActiveArea, type AppArea, type AreaNavItem } from "@/lib/areaNavigation";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 type NavIndicator = {
   type: "action" | "new" | "count";
@@ -61,7 +62,30 @@ export interface AppLayoutProps {
   breadcrumbs?: BreadcrumbCrumb[];
 }
 
-export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
+/**
+ * Set by a page that hosts other pages inside its own AppLayout (e.g. the
+ * company workspace embeds Analysis, GTM Plan, Messaging…). Any AppLayout
+ * rendered underneath becomes a pass-through, so embedded pages keep their
+ * own loading/empty states without drawing a second header and sidebar.
+ */
+const NestedLayoutContext = React.createContext(false);
+
+export function NestedLayoutProvider({ children }: { children: React.ReactNode }) {
+  return <NestedLayoutContext.Provider value={true}>{children}</NestedLayoutContext.Provider>;
+}
+
+/** True when the page is embedded inside another page's layout (e.g. a workspace tab). */
+export function useIsNestedLayout() {
+  return React.useContext(NestedLayoutContext);
+}
+
+export default function AppLayout(props: AppLayoutProps) {
+  const nested = React.useContext(NestedLayoutContext);
+  if (nested) return <>{props.children}</>;
+  return <AppLayoutShell {...props} />;
+}
+
+function AppLayoutShell({ children, breadcrumbs }: AppLayoutProps) {
   const [location, setLocation] = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Reset the main scroll container to the top whenever the route changes.
@@ -103,7 +127,7 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
       // Ctrl/Cmd + Shift + A: Run analysis
       if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey) && e.shiftKey) {
         e.preventDefault();
-        setLocation("/app/analysis");
+        setLocation(companyWorkspaceHref("analysis"));
       }
     };
 
@@ -376,8 +400,10 @@ export default function AppLayout({ children, breadcrumbs }: AppLayoutProps) {
       indicators["/app/competitors"] = { type: "action" };
     }
     
-    if (!analysis?.themes) {
-      indicators["/app/analysis"] = { type: "action" };
+    // Analysis is a tab of the company workspace now, so a missing analysis
+    // flags the Company Profile nav item (unless it's already flagged).
+    if (!analysis?.themes && !indicators["/app/company-profile"]) {
+      indicators["/app/company-profile"] = { type: "action" };
     }
     
     const pendingRecs = recommendations.filter((r: any) => r.status === "Open" || r.status === "In Progress" || r.status === "pending");
