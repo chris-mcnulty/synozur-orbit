@@ -7,6 +7,7 @@ import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { marketingContacts, scheduledJobRuns } from "@shared/schema";
 import { enqueue } from "./job-queue";
+import { activeContact, findManagedContact, withContactIdentityLock } from "./contact-management";
 
 let connectionSettings: any;
 
@@ -603,6 +604,7 @@ export async function syncSingleContactWithHubSpot(opts: {
       and(
         eq(marketingContacts.id, contactId),
         eq(marketingContacts.tenantDomain, tenantDomain),
+        activeContact,
       ),
     )
     .limit(1);
@@ -795,6 +797,7 @@ async function mergeFullHubSpotContact(
   tenantDomain: string,
   hubspotContact: FullHubSpotContact,
 ): Promise<"created" | "updated" | "skipped"> {
+  return withContactIdentityLock(tenantDomain, async tx => {
   const props = hubspotContact.properties;
   const email = props.email?.trim() ? normaliseFullRefreshEmail(props.email) : null;
   const linkedinUrl = normaliseFullRefreshLinkedInUrl(props.hs_linkedin_url);
@@ -803,7 +806,7 @@ async function mergeFullHubSpotContact(
   if (email) identifiers.push(eq(marketingContacts.email, email));
   if (linkedinUrl) identifiers.push(eq(marketingContacts.linkedinUrl, linkedinUrl));
 
-  const matches = await db
+  const matches = await tx
     .select()
     .from(marketingContacts)
     .where(and(eq(marketingContacts.tenantDomain, tenantDomain), or(...identifiers)));
@@ -818,6 +821,11 @@ async function mergeFullHubSpotContact(
   }
 
   const existing = matches[0];
+  if ((existing?.metadata as any)?.deletedAt) return "skipped";
+  if (!existing && email) {
+    const managed = await findManagedContact(tenantDomain, email, hubspotContact.id, tx);
+    if (managed) return "skipped";
+  }
   const firstName = props.firstname?.trim() || null;
   const lastName = props.lastname?.trim() || null;
   const company = props.company?.trim() || null;
@@ -862,11 +870,11 @@ async function mergeFullHubSpotContact(
       update.lifecycleStage = incomingStage;
     }
 
-    await db.update(marketingContacts).set(update).where(eq(marketingContacts.id, existing.id));
+    await tx.update(marketingContacts).set(update).where(eq(marketingContacts.id, existing.id));
     return "updated";
   }
 
-  await db.insert(marketingContacts).values({
+  await tx.insert(marketingContacts).values({
     id: randomUUID(),
     tenantDomain,
     email,
@@ -882,6 +890,7 @@ async function mergeFullHubSpotContact(
     lastEventAt: new Date(),
   });
   return "created";
+  });
 }
 
 interface FullHubSpotRefreshCheckpoint extends FullHubSpotRefreshCounts {

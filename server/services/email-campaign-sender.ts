@@ -25,6 +25,7 @@ import { secureEmailBaseUrl } from "./email-public-origin";
 import { resolveEmailSenderIdentity } from "./email-sender-identity";
 import { constrainEmailImages } from "./email-image-layout";
 import { db } from "../db";
+import { lifecycleAddressRestrictions } from "./audience-cleanup";
 import { and, or, eq, inArray, lte, isNotNull, notInArray, sql } from "drizzle-orm";
 import {
   generatedEmails,
@@ -1021,6 +1022,13 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
         }
 
         const dispatchExclusions: SuppressedRecipient[] = [];
+        const localBlocks = await lifecycleAddressRestrictions(tenantDomain, deliverable.map(r => r.email));
+        deliverable = deliverable.filter(r => {
+          const reasons = localBlocks.get(r.email);
+          if (!reasons?.length) return true;
+          dispatchExclusions.push({ email: r.email, reason: "contact_restriction", detail: reasons.join("; ") });
+          return false;
+        });
         if (deliverable.length > 0) {
           const suppressed = await db.select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
             .from(emailSuppressions)
@@ -1315,6 +1323,16 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
   // recipient who unsubscribes between dispatch and a delayed B/holdback
   // delivery must still be excluded here.
   if (recipients.length > 0) {
+    // Also applies to immutable A/B cohorts and workflow recipients. A deleted
+    // person or deliberately retired address cannot re-enter through a list.
+    const lifecycleBlocks = await lifecycleAddressRestrictions(tenantDomain, recipients.map(r => r.email));
+    for (let i = recipients.length - 1; i >= 0; i--) {
+      const reasons = lifecycleBlocks.get(recipients[i].email);
+      if (reasons?.length) {
+        suppressedFromSend.push({ email: recipients[i].email, reason: "contact_restriction", detail: reasons.join("; ") });
+        recipients.splice(i, 1);
+      }
+    }
     const importBlocked = await importedDeliveryBlocks(tenantDomain, recipients.map(r => r.email));
     for (let i = recipients.length - 1; i >= 0; i--) {
       if (importBlocked.has(recipients[i].email.toLowerCase())) {
@@ -1742,6 +1760,13 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
     try {
       // Recheck immediately before each provider call: an import can finish
       // after the audience was prepared, including delayed A/B and workflow sends.
+      const currentRestrictions = (await lifecycleAddressRestrictions(tenantDomain, [r.email])).get(r.email.toLowerCase());
+      if (currentRestrictions?.length) {
+        suppressedFromSend.push({ email: r.email, reason: "contact_restriction" });
+        await db.update(emailSendRecipients).set({ status: "suppressed", suppressionReason: "contact_restriction", errorMessage: currentRestrictions.join("; ") })
+          .where(and(eq(emailSendRecipients.sendId, send.id), eq(emailSendRecipients.email, r.email)));
+        continue;
+      }
       if ((await importedDeliveryBlocks(tenantDomain, [r.email])).has(r.email.toLowerCase())) {
         suppressedFromSend.push({ email: r.email, reason: "import_protection" });
         const reasons = await importedDeliveryReasons(tenantDomain, [r.email]);

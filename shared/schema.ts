@@ -5778,6 +5778,29 @@ export const marketingContacts = pgTable(
   }),
 );
 
+export const contactRelationshipNotes = pgTable("contact_relationship_notes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  contactId: varchar("contact_id").notNull().references(() => marketingContacts.id),
+  body: text("body").notNull(),
+  authorId: text("author_id").notNull(),
+  authorName: text("author_name").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, table => ({
+  contactIdx: index("contact_relationship_notes_contact").on(table.tenantDomain, table.contactId),
+}));
+
+export const audienceContactExclusions = pgTable("audience_contact_exclusions", {
+  tenantDomain: text("tenant_domain").notNull(),
+  audienceType: text("audience_type").notNull(),
+  audienceId: varchar("audience_id").notNull(),
+  contactId: varchar("contact_id").notNull().references(() => marketingContacts.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, table => ({
+  pk: primaryKey({ columns: [table.tenantDomain, table.audienceType, table.audienceId, table.contactId] }),
+}));
+
 export const contactImportProtections = pgTable("contact_import_protections", {
   id: text("id").primaryKey(),
   tenantDomain: text("tenant_domain").notNull(),

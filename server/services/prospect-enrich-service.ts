@@ -283,7 +283,7 @@ export async function enrichProspectContact(
 
   let updated = prospect;
   if (Object.keys(contactPatch).length > 0) {
-    await updateContactPersonFields(effectiveContactId, contactPatch);
+    await updateContactPersonFields(effectiveContactId, contactPatch, undefined, "automatic");
   }
   if (Object.keys(contactPatch).length > 0 || effectiveContactId !== prospect.contactId) {
     const signals: ProspectSignals = { ...(prospect.signals ?? {}) };

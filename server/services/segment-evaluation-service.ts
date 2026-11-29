@@ -38,6 +38,7 @@ import {
   type MarketingSegment,
 } from "@shared/schema";
 import { eq, and, or, inArray, notInArray, ilike, isNull, isNotNull, sql, count } from "drizzle-orm";
+import { activeContact } from "./contact-management";
 
 // ─── Rule types ───────────────────────────────────────────────────────────────
 
@@ -156,7 +157,7 @@ function buildFieldWhere(
   conditions: FieldCondition[],
   logic: "AND" | "OR",
 ): any {
-  const clauses: any[] = [eq(marketingContacts.tenantDomain, tenantDomain)];
+  const clauses: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), activeContact];
 
   const condClauses = conditions.map((cond) => buildSingleFieldClause(cond)).filter(Boolean);
 
@@ -165,7 +166,7 @@ function buildFieldWhere(
   if (logic === "AND") {
     return and(...clauses, ...condClauses);
   } else {
-    return and(eq(marketingContacts.tenantDomain, tenantDomain), or(...condClauses));
+    return and(...clauses, or(...condClauses));
   }
 }
 
@@ -222,7 +223,10 @@ async function resolveEventContactIds(
     .from(marketingContactEvents)
     .where(and(...whereParts));
 
-  const contactIdsWithEvent = eventRows.map((r) => r.contactId);
+  const active = await db.select({ id: marketingContacts.id }).from(marketingContacts)
+    .where(and(eq(marketingContacts.tenantDomain, tenantDomain), activeContact));
+  const activeIds = new Set(active.map(c => c.id));
+  const contactIdsWithEvent = eventRows.map((r) => r.contactId).filter(id => activeIds.has(id));
 
   if (cond.operator === "has_done") {
     return contactIdsWithEvent;
@@ -231,7 +235,7 @@ async function resolveEventContactIds(
     const allRows = await db
       .select({ id: marketingContacts.id })
       .from(marketingContacts)
-      .where(eq(marketingContacts.tenantDomain, tenantDomain));
+      .where(and(eq(marketingContacts.tenantDomain, tenantDomain), activeContact));
 
     if (contactIdsWithEvent.length === 0) return allRows.map((r) => r.id);
 
@@ -262,7 +266,7 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
 
   const rule = parseRule(segment.ruleJson);
 
-  const contactIds = await evaluateSegmentRule(segment.tenantDomain, rule);
+  let contactIds = await evaluateSegmentRule(segment.tenantDomain, rule);
 
   // Replace the entire member set in a transaction
   return db.transaction(async (tx) => {
@@ -278,6 +282,10 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
           eq(marketingSegmentMembers.tenantDomain, segment.tenantDomain)));
       return Number(total.memberCount);
     }
+    const exclusions = await tx.execute(sql`SELECT contact_id FROM audience_contact_exclusions
+      WHERE tenant_domain=${segment.tenantDomain} AND audience_type='marketing' AND audience_id=${segment.id}`);
+    const excludedIds = new Set(exclusions.rows.map((r: any) => r.contact_id));
+    contactIds = contactIds.filter(id => !excludedIds.has(id));
     // Delete current members
     await tx
       .delete(marketingSegmentMembers)

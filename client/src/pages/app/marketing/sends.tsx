@@ -9,12 +9,14 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTabContextSnapshot, getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
 import { Lock, Send, ListPlus, Users, Ban, Trash2, Plus, AlertTriangle, ChevronDown, ChevronRight, Download, Pencil, Check, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { format } from "date-fns";
+import AudienceCleanup from "@/components/marketing/AudienceCleanup";
 
 interface RecipientList {
   id: string;
@@ -744,6 +746,7 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
               <DialogTitle>{recipientsForList?.name}</DialogTitle>
               <DialogDescription>Manage the recipients in this list.</DialogDescription>
             </DialogHeader>
+            {recipientsForList && <AudienceCleanup kind="list" id={recipientsForList.id} />}
             <div className="space-y-4">
               <Card>
                 <CardHeader className="pb-2"><CardTitle className="text-sm">Add a single recipient</CardTitle></CardHeader>

@@ -30,6 +30,7 @@ import {
   type InsertMarketingContactEvent,
 } from "@shared/schema";
 import { pullSubscriptionStatus } from "./hubspot-email-sync";
+import { activeContact, findManagedContact, withContactIdentityLock } from "./contact-management";
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit tests)
@@ -121,9 +122,22 @@ export async function upsertContact(opts: {
   lifecycleStage?: string | null;
   metadata?: Record<string, unknown> | null;
   lastEventAt?: Date | null;
-}): Promise<UpsertContactResult> {
+}, executor?: Pick<typeof db, "select" | "insert">): Promise<UpsertContactResult> {
+  if (!executor) {
+    for (let attempt = 1; ; attempt++) {
+      try { return await withContactIdentityLock(opts.tenantDomain, tx => upsertContact(opts, tx)); }
+      catch (error: any) {
+        if (attempt >= 3 || (error?.code ?? error?.cause?.code) !== "23505") throw error;
+      }
+    }
+  }
   const now = new Date();
   const id = randomUUID();
+  const managed = await findManagedContact(opts.tenantDomain, normaliseEmail(opts.email), opts.hubspotContactId, executor);
+  if (managed && ((managed.metadata as any)?.deletedAt ||
+    ((managed.metadata as any)?.emailManuallyManaged && managed.email !== normaliseEmail(opts.email)))) {
+    return { contact: managed, created: false };
+  }
 
   const insertValues: InsertMarketingContact = {
     id,
@@ -166,7 +180,8 @@ export async function upsertContact(opts: {
       ELSE ${marketingContacts.lifecycleStage}
     END`;
   }
-  if (opts.metadata) updateSet.metadata = opts.metadata;
+  if (opts.metadata) updateSet.metadata = sql`coalesce(${marketingContacts.metadata},'{}'::jsonb) ||
+    (${JSON.stringify(opts.metadata)}::jsonb - 'deletedAt' - 'emailManuallyManaged' - 'previousEmails')`;
   if (opts.lastEventAt) updateSet.lastEventAt = opts.lastEventAt;
 
   // Retry loop: two concurrent ingest requests for the same (tenantDomain, email)
@@ -177,7 +192,7 @@ export async function upsertContact(opts: {
   const MAX_ATTEMPTS = 3;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      const [row] = await db
+      const [row] = await executor
         .insert(marketingContacts)
         .values(insertValues)
         .onConflictDoUpdate({
@@ -194,7 +209,7 @@ export async function upsertContact(opts: {
       return { contact: row, created };
     } catch (err: any) {
       // 23505 = unique_violation — retry so the next attempt hits ON CONFLICT DO UPDATE.
-      if (attempt < MAX_ATTEMPTS && err?.code === "23505") {
+      if (executor === db && attempt < MAX_ATTEMPTS && err?.code === "23505") {
         continue;
       }
       throw err;
@@ -611,6 +626,8 @@ export async function enrichContactFromHubSpot(opts: {
   jobTitle?: string | null;
   lifecycleStage?: string | null;
 }): Promise<void> {
+  const managed = await findManagedContact(opts.tenantDomain, normaliseEmail(opts.email), opts.hubspotContactId);
+  if ((managed?.metadata as any)?.deletedAt || ((managed?.metadata as any)?.emailManuallyManaged && managed?.email !== normaliseEmail(opts.email))) return;
   const [existing] = await db
     .select()
     .from(marketingContacts)
@@ -685,7 +702,11 @@ export async function resolveSegmentContacts(
   if (!segment) throw Object.assign(new Error("Segment not found"), { status: 404 });
 
   const rules = (segment.rules as SegmentRule[]) ?? [];
-  const contacts = await evaluateSegmentRules(tenantDomain, rules, limit);
+  const candidates = await evaluateSegmentRules(tenantDomain, rules, limit);
+  const excluded = await db.execute(sql`SELECT contact_id FROM audience_contact_exclusions
+    WHERE tenant_domain=${tenantDomain} AND audience_type='legacy' AND audience_id=${segmentId}`);
+  const excludedIds = new Set(excluded.rows.map((r: any) => r.contact_id));
+  const contacts = candidates.filter(c => !excludedIds.has(c.id));
 
   // Update cached count
   await db
@@ -716,9 +737,12 @@ export async function evaluateSegmentRules(
   tenantDomain: string,
   rules: SegmentRule[],
   limit = 2000,
+  contactId?: string,
+  executor: Pick<typeof db, "select"> = db,
 ): Promise<MarketingContact[]> {
   // Build WHERE conditions incrementally.
-  const conditions: any[] = [eq(marketingContacts.tenantDomain, tenantDomain)];
+  const conditions: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), activeContact];
+  if (contactId) conditions.push(eq(marketingContacts.id, contactId));
 
   // Separate event-based rules — they require subquery joins.
   const seenEventTypes: string[] = [];
@@ -827,7 +851,7 @@ export async function evaluateSegmentRules(
     );
   }
 
-  const rows = await db
+  const rows = await executor
     .select()
     .from(marketingContacts)
     .where(and(...conditions))

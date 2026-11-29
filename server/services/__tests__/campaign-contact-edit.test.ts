@@ -12,7 +12,7 @@ function setup(overrides: Record<string, unknown> = {}, campaignMarket = "market
     [{ id: "contact" }],
   ];
   const set = vi.fn(() => ({ where: async () => [] }));
-  const tx = {
+  const tx = { execute: async () => ({ rows: [] }),
     select: () => {
       const value = results.shift();
       const chain: any = { from: () => chain, where: () => chain, for: () => Promise.resolve(value), then: (resolve: (v: unknown) => unknown) => Promise.resolve(value).then(resolve) };

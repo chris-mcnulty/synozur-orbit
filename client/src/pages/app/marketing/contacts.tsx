@@ -79,6 +79,9 @@ import type { ContactProtectionSummary as ProtectionSummary } from "@shared/cont
 import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
 import BulkKnownMailboxConfirmation, { type SelectedMailboxContact } from "@/components/marketing/BulkKnownMailboxConfirmation";
 import AudienceMembersPanel from "@/components/marketing/AudienceMembersPanel";
+import ContactRelationships from "@/components/marketing/ContactRelationships";
+import AudienceCleanup from "@/components/marketing/AudienceCleanup";
+import { contactManagementRequest, getContactManagementScope } from "@/lib/contact-management-request";
 import { useContactReviewFilters } from "@/hooks/use-contact-review-filters";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -99,7 +102,7 @@ interface MarketingContact {
   protectionSummary?: ProtectionSummary;
   id: string;
   tenantDomain: string;
-  email: string;
+  email: string | null;
   firstName: string | null;
   lastName: string | null;
   company: string | null;
@@ -256,7 +259,7 @@ function LifecycleBadge({ stage }: { stage: string }) {
 
 function ContactDisplayName({ contact }: { contact: MarketingContact }) {
   const name = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
-  return <span className="font-medium">{name || contact.email}</span>;
+  return <span className="font-medium">{name || contact.email || "No email address"}</span>;
 }
 
 function EventIcon({ eventType }: { eventType: string }) {
@@ -634,26 +637,21 @@ function TimelinePanel({
   const [dossierProspectId, setDossierProspectId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const context = getContactManagementScope();
 
   // Fetch the full contact detail to get all campaign memberships.
   // The list endpoint only returns the latest membership.
   const { data: fullContact } = useQuery<MarketingContact>({
-    queryKey: ["/api/marketing-contacts", contact?.id, "detail"],
-    queryFn: async () => {
-      const res = await fetch(`/api/marketing-contacts/${contact!.id}`);
-      if (!res.ok) throw new Error("Failed to load contact detail");
-      return res.json();
-    },
+    queryKey: ["/api/marketing-contacts", contact?.id, "detail", context],
+    queryFn: () => contactManagementRequest(context, `/api/marketing-contacts/${contact!.id}`),
     enabled: !!contact && open,
   });
 
   const { data: events, isLoading } = useQuery<ContactEvent[]>({
-    queryKey: ["/api/marketing-contacts", contact?.id, "events"],
+    queryKey: ["/api/marketing-contacts", contact?.id, "events", context],
     queryFn: async () => {
       if (!contact) return [];
-      const res = await fetch(`/api/marketing-contacts/${contact.id}/events`);
-      if (!res.ok) throw new Error("Failed to load events");
-      return res.json();
+      return contactManagementRequest(context, `/api/marketing-contacts/${contact.id}/events`);
     },
     enabled: !!contact && open,
   });
@@ -661,15 +659,11 @@ function TimelinePanel({
   const syncHubspotMutation = useMutation({
     mutationFn: async () => {
       if (!contact) throw new Error("No contact selected");
-      const res = await fetch(`/api/marketing-contacts/${contact.id}/sync-hubspot`, {
-        method: "POST",
-        credentials: "include",
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || "HubSpot sync failed");
+      const body = await contactManagementRequest(context, `/api/marketing-contacts/${contact.id}/sync-hubspot`, "POST");
       return body as { status: "matched" | "not_found"; email: string; hubspotContactId?: string };
     },
     onSuccess: (result) => {
+      if (getContactManagementScope() !== context) return;
       queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts"] });
       queryClient.invalidateQueries({
         queryKey: ["/api/marketing-contacts", contact?.id, "detail"],
@@ -774,7 +768,9 @@ function TimelinePanel({
                   <ExternalLink className="h-3 w-3" />
                 </a>
               )}
-              <ContactImportEvidence contactId={displayedContact.id} />
+              {!displayedContact.email && <p className="text-sm text-muted-foreground">No email address</p>}
+              <ContactRelationships contactId={displayedContact.id} name={[displayedContact.firstName, displayedContact.lastName].filter(Boolean).join(" ") || displayedContact.email || "this contact"} onDeleted={onClose} />
+              <details><summary className="text-xs text-muted-foreground cursor-pointer">Import and protection history</summary><ContactImportEvidence contactId={displayedContact.id} /></details>
             </div>
           )}
         </SheetHeader>
@@ -984,9 +980,10 @@ export default function ContactsPage() {
   const [selectedContact, setSelectedContact] = useState<MarketingContact | null>(null);
   const [selectedMailboxes, setSelectedMailboxes] = useState<Record<string, SelectedMailboxContact>>({});
   const scope = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot);
+  const lifecycleScope = useSyncExternalStore(subscribeTabContext, getContactManagementScope);
   const filterSignature = JSON.stringify([q, lifecycle, origin, subscription, importHold, contactView]);
   const lastFilterSignature = useRef(filterSignature);
-  const previousScope = useRef(scope);
+  const previousScope = useRef(lifecycleScope);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<MarketingContact | null>(null);
   const [hubspotImportOpen, setHubspotImportOpen] = useState(false);
@@ -1004,8 +1001,8 @@ export default function ContactsPage() {
     }
   }, [filterSignature]);
   useEffect(() => {
-    if (previousScope.current !== scope) {
-      previousScope.current = scope;
+    if (previousScope.current !== lifecycleScope) {
+      previousScope.current = lifecycleScope;
       setSelectedMailboxes({});
       setSelectedContact(null);
       setContactEditorOpen(false);
@@ -1014,9 +1011,9 @@ export default function ContactsPage() {
       setHubspotImportOpen(false);
       setHubspotFullRefreshOpen(false);
     }
-  }, [scope]);
+  }, [lifecycleScope]);
   const activeMailboxSelection =
-    previousScope.current === scope && lastFilterSignature.current === filterSignature
+    previousScope.current === lifecycleScope && lastFilterSignature.current === filterSignature
       ? selectedMailboxes
       : {};
 
@@ -1057,8 +1054,8 @@ export default function ContactsPage() {
       if (checked) {
         next[contact.id] = {
           id: contact.id,
-          email: contact.email,
-          name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email,
+          email: contact.email!,
+          name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email!,
         };
       } else {
         delete next[contact.id];
@@ -1287,8 +1284,8 @@ export default function ContactsPage() {
                                   selectableContacts.forEach((contact) => {
                                     if (nextChecked) next[contact.id] = {
                                       id: contact.id,
-                                      email: contact.email,
-                                      name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email,
+                                      email: contact.email!,
+                                      name: [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email!,
                                     };
                                     else delete next[contact.id];
                                   });
@@ -1340,9 +1337,9 @@ export default function ContactsPage() {
                                 <ContactDisplayName contact={contact} />
                                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                                   <Mail className="h-3 w-3" />
-                                  {contact.email}
+                                  {contact.email || "No email address"}
                                 </span>
-                                <ContactProtectionSummary summary={contact.protectionSummary} />
+                                {contact.email && <ContactProtectionSummary summary={contact.protectionSummary} />}
                               </div>
                             </td>
                             <td className="px-4 py-3 hidden sm:table-cell text-muted-foreground">
@@ -1450,12 +1447,14 @@ export default function ContactsPage() {
 
       {/* Slide-out timeline panel */}
       <TimelinePanel
+        key={`timeline:${lifecycleScope}`}
         contact={selectedContact}
         open={!!selectedContact}
         onClose={() => setSelectedContact(null)}
         onEditContact={openEditContact}
       />
       <ContactEditorDialog
+        key={`editor:${lifecycleScope}`}
         open={contactEditorOpen}
         contact={editingContact}
         onClose={() => setContactEditorOpen(false)}
@@ -1688,6 +1687,7 @@ function ContactEditorDialog({
 }) {
   const { toast } = useToast();
   const [form, setForm] = useState<ContactForm>(() => formFromContact(contact));
+  const context = getContactManagementScope();
 
   useEffect(() => {
     if (open) setForm(formFromContact(contact));
@@ -1698,17 +1698,11 @@ function ContactEditorDialog({
       const endpoint = contact
         ? `/api/marketing-contacts/${contact.id}`
         : "/api/marketing-contacts";
-      const res = await fetch(endpoint, {
-        method: contact ? "PATCH" : "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || "Could not save contact");
+      const body = await contactManagementRequest(context, endpoint, contact ? "PATCH" : "POST", form);
       return body as { contactId?: string; contact?: { id: string } };
     },
     onSuccess: (result) => {
+      if (getContactManagementScope() !== context) return;
       toast({ title: contact ? "Contact updated" : "Contact added" });
       const contactId = result.contact?.id ?? result.contactId;
       if (contactId) onSaved(contactId);
@@ -1801,7 +1795,7 @@ function ContactEditorDialog({
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button
             onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending || (!form.email.trim() && !form.linkedinUrl.trim())}
+            disabled={saveMutation.isPending || (!form.email.trim() && !form.linkedinUrl.trim() && !form.firstName.trim() && !form.lastName.trim())}
           >
             {saveMutation.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
             {contact ? "Save changes" : "Add contact"}
@@ -2124,6 +2118,7 @@ function SegmentsPanel() {
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingSegment, setEditingSegment] = useState<ContactSegment | null>(null);
+  const openedFromLink = useRef(false);
 
   const { data: segments = [], isLoading } = useQuery<ContactSegment[]>({
     queryKey: ["/api/marketing-contacts/segments", getTabTenantId(), getTabMarketId()],
@@ -2136,6 +2131,15 @@ function SegmentsPanel() {
       return data;
     },
   });
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("legacyAudience");
+    const match = segments.find(s => s.id === id);
+    if (match && !openedFromLink.current) {
+      openedFromLink.current = true;
+      setEditingSegment(match);
+      setDialogOpen(true);
+    }
+  }, [segments]);
 
   const deleteMutation = useMutation({
     mutationFn: async ({ id, context }: { id: string; context: string }) => {
@@ -2253,6 +2257,7 @@ function SegmentsPanel() {
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <AudienceCleanup kind="legacy" id={seg.id} />
                     <Button
                       variant="ghost"
                       size="icon"

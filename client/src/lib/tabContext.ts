@@ -1,5 +1,8 @@
 const TENANT_KEY = "orbit.activeTenantId";
 const MARKET_KEY = "orbit.activeMarketId";
+let contextEpoch = 0;
+/** Distinguishes a context switch away and back from an unchanged scope. */
+export function getTabContextEpoch(): number { return contextEpoch; }
 
 function safeGet(key: string): string | null {
   try {
@@ -10,6 +13,7 @@ function safeGet(key: string): string | null {
 }
 
 function safeSet(key: string, value: string | null) {
+  if (safeGet(key) !== (value || null)) contextEpoch++;
   try {
     if (value) sessionStorage.setItem(key, value);
     else sessionStorage.removeItem(key);

@@ -1,3 +1,4 @@
+vi.mock("../audience-cleanup", () => ({ lifecycleAddressRestrictions: vi.fn(async () => new Map()) }));
 /**
  * A/B dispatch with a segment audience (incl. HubSpot-list-backed segments).
  *
@@ -114,6 +115,7 @@ vi.mock("../marketing-contact-service", () => ({ resolveSegmentContacts }));
 
 import { dispatchEmailSend, resolveDeliveryRecipients, deliverEmailSend, tickEmailSendWorker } from "../email-campaign-sender";
 import sgMail from "@sendgrid/mail";
+import { lifecycleAddressRestrictions } from "../audience-cleanup";
 
 const email: any = {
   id: "email-1",
@@ -135,6 +137,7 @@ function baseOpts(): any {
 }
 
 beforeEach(() => {
+  vi.mocked(lifecycleAddressRestrictions).mockReset().mockResolvedValue(new Map());
   resolveEmailSenderIdentity.mockReset().mockResolvedValue(undefined);
   state.selectQ.length = 0;
   state.deletes = 0;
@@ -295,6 +298,19 @@ describe("dispatchEmailSend — A/B test with a segment audience", () => {
 });
 
 describe("resolveDeliveryRecipients — delivery-time recipient assembly", () => {
+  it("retains a suppression ledger when a queued contact was deleted or its address retired", async () => {
+    state.selectQ.push([{ plan: "enterprise" }], [{ mailingAddress: "1 Main St" }], [], []);
+    vi.mocked(lifecycleAddressRestrictions).mockResolvedValue(new Map([["old@example.test", ["Address removed or replaced on contact"]]]));
+    const result = await deliverEmailSend({
+      ...baseOpts(), segmentId: null, email: { ...email, abTestEnabled: false },
+      workflowRecipients: [{ email: "old@example.test", name: "Friend" }],
+    });
+    expect(result).toMatchObject({ totalRecipients: 0, sentCount: 0, failedCount: 0 });
+    expect(sgMail.send).not.toHaveBeenCalled();
+    expect(state.insertedRecipients.flat()).toContainEqual(expect.objectContaining({
+      email: "old@example.test", status: "suppressed", suppressionReason: "contact_restriction",
+    }));
+  });
   it("retains a catch-all exclusion beside three real deliveries in a normal send", async () => {
     vi.stubEnv("REPLIT_CONNECTORS_HOSTNAME", "connector.invalid");
     vi.stubEnv("REPL_IDENTITY", "test-only");
