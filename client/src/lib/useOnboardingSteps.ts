@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Building2, Users, Sparkles, Swords, FileText, RefreshCw } from "lucide-react";
 import { calculateStaleness } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 /**
  * Single source of truth for the onboarding checklist.
@@ -122,7 +123,7 @@ export function useOnboardingSteps(): OnboardingState {
       description: "Generate competitive insights",
       detail: "Once you have a baseline and at least one competitor, run an AI-powered analysis to uncover themes, gaps, and strategic opportunities.",
       complete: hasAnalysis,
-      href: "/app/analysis",
+      href: companyWorkspaceHref("analysis"),
       icon: Sparkles,
       cta: "Run Analysis",
     },

@@ -20,6 +20,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import SharedSourceFreshnessRow, { type SourceFreshnessItem, type SourceFreshnessData } from "@/components/SourceFreshnessRow";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 // StalenessDot is now handled by shared SourceFreshnessRow component
 
@@ -1342,13 +1343,13 @@ export default function Analysis() {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <Link href="/app/marketing/gtm-plan">
+                    <Link href={companyWorkspaceHref("gtm-plan")}>
                       <Button variant="outline" size="sm" data-testid="link-gtm-plan">
                         <Rocket className="mr-2 h-4 w-4" />
                         GTM Plan
                       </Button>
                     </Link>
-                    <Link href="/app/marketing/messaging-framework">
+                    <Link href={companyWorkspaceHref("messaging")}>
                       <Button variant="outline" size="sm" data-testid="link-messaging-framework">
                         <MessageCircle className="mr-2 h-4 w-4" />
                         Messaging

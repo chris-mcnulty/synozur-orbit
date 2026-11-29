@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import AppLayout from "@/components/layout/AppLayout";
+import AppLayout, { useIsNestedLayout } from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -27,8 +27,10 @@ import StalenessDot from "@/components/ui/StalenessDot";
 import RefreshStrategyDialog from "@/components/RefreshStrategyDialog";
 import RecentUpdatesCard from "@/components/RecentUpdatesCard";
 import { ActionCostTooltip } from "@/components/ui/ActionCostTooltip";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 export default function CompanyBaseline() {
+  const isNested = useIsNestedLayout();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [isProfileDialogOpen, setIsProfileDialogOpen] = useState(false);
@@ -555,6 +557,8 @@ export default function CompanyBaseline() {
   return (
     <AppLayout>
       <div className="space-y-6">
+        {/* Inside the company workspace the workspace header already names the company. */}
+        {!isNested && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
@@ -566,6 +570,7 @@ export default function CompanyBaseline() {
             </div>
           </div>
         </div>
+        )}
 
         {isLoadingProfile ? (
           <div className="flex items-center justify-center py-12">
@@ -1783,7 +1788,7 @@ export default function CompanyBaseline() {
                       Add Competitors
                     </Button>
                   </Link>
-                  <Link href="/app/analysis">
+                  <Link href={companyWorkspaceHref("analysis")}>
                     <Button variant="outline" className="w-full justify-start" data-testid="link-view-analysis">
                       <Sparkles className="w-4 h-4 mr-2" />
                       View Analysis

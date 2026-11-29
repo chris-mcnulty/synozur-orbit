@@ -38,6 +38,7 @@ import { checkArtifactFreshness, formatShortDate, getFullStalenessInfo } from "@
 import { getTabMarketId } from "@/lib/tabContext";
 import { getHubspotEnrichmentHistorySummary } from "@/lib/hubspot-enrichment";
 import StalenessDot from "@/components/ui/StalenessDot";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 interface QuickAction {
   id: string;
@@ -683,10 +684,10 @@ export default function RefreshCenter() {
               ].filter(Boolean);
 
               const artifacts = [
-                { icon: <BarChart2 className="w-4 h-4" />, label: "Competitive Analysis", date: analysis?.generatedFromDataAsOf || analysis?.createdAt, link: "/app/analysis" },
+                { icon: <BarChart2 className="w-4 h-4" />, label: "Competitive Analysis", date: analysis?.generatedFromDataAsOf || analysis?.createdAt, link: companyWorkspaceHref("analysis") },
                 { icon: <FileText className="w-4 h-4" />, label: "Battle Cards", date: battleCards.length > 0 ? new Date(Math.min(...battleCards.map((bc: any) => new Date(bc.generatedFromDataAsOf || bc.lastGeneratedAt || bc.createdAt).getTime()))).toISOString() : null, link: "/app/battlecards" },
-                { icon: <Rocket className="w-4 h-4" />, label: "GTM Plan", date: gtmPlan?.generatedFromDataAsOf || gtmPlan?.lastGeneratedAt, link: "/app/marketing/gtm-plan" },
-                { icon: <MessageCircle className="w-4 h-4" />, label: "Messaging Framework", date: messagingFramework?.generatedFromDataAsOf || messagingFramework?.lastGeneratedAt, link: "/app/marketing/messaging-framework" },
+                { icon: <Rocket className="w-4 h-4" />, label: "GTM Plan", date: gtmPlan?.generatedFromDataAsOf || gtmPlan?.lastGeneratedAt, link: companyWorkspaceHref("gtm-plan") },
+                { icon: <MessageCircle className="w-4 h-4" />, label: "Messaging Framework", date: messagingFramework?.generatedFromDataAsOf || messagingFramework?.lastGeneratedAt, link: companyWorkspaceHref("messaging") },
                 { icon: <Brain className="w-4 h-4" />, label: "Intelligence Report", date: latestBriefing?.generatedAt || latestBriefing?.createdAt, link: "/app/intelligence" },
               ];
 

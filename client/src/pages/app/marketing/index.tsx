@@ -36,6 +36,7 @@ import { MarketingHubNextActions } from "@/components/marketing/NextActionsByBat
 import { buildAreas } from "@/lib/areaNavigation";
 import { useQuery } from "@tanstack/react-query";
 import { getTabMarketId } from "@/lib/tabContext";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 type LongFormRecommendation = {
   id: string;
@@ -187,13 +188,13 @@ export default function MarketingLandingPage() {
     string,
     { generated?: boolean; loading?: boolean; lastUpdated?: string | null; actionLabel?: string }
   > = {
-    "/app/marketing/messaging-framework": {
+    [companyWorkspaceHref("messaging")]: {
       generated: msgGenerated,
       loading: msgLoading,
       lastUpdated: messagingFramework?.lastGeneratedAt ?? null,
       actionLabel: msgGenerated ? "View Framework" : "Generate Framework",
     },
-    "/app/marketing/gtm-plan": {
+    [companyWorkspaceHref("gtm-plan")]: {
       generated: gtmGenerated,
       loading: gtmLoading,
       lastUpdated: gtmPlan?.lastGeneratedAt ?? null,

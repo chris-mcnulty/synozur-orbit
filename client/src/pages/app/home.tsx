@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useUser } from "@/lib/userContext";
 import { PositioningScatter, ScoreTrend, type PositioningPoint, type ScorePoint } from "@/components/hub/hub-charts";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 /**
  * Global Home — the company at a glance. A pure landing page, not a
@@ -345,7 +346,7 @@ export default function HomePage() {
               <Sparkles className="w-4 h-4 text-primary" />
               Executive summary
             </CardTitle>
-            <Link href="/app/executive-summary">
+            <Link href={companyWorkspaceHref("summary")}>
               <Button variant="ghost" size="sm" className="text-xs">
                 Open full <ChevronRight className="w-4 h-4 ml-1" />
               </Button>
@@ -357,7 +358,7 @@ export default function HomePage() {
                 <p className="text-sm text-muted-foreground mb-3">
                   No executive summary yet. Run an analysis to generate your baseline summary.
                 </p>
-                <Link href="/app/analysis">
+                <Link href={companyWorkspaceHref("analysis")}>
                   <Button size="sm" variant="outline">
                     Run analysis <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
                   </Button>
