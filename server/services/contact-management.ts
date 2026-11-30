@@ -6,6 +6,54 @@ import { setContactChangeActor, type ContactChangeActor } from "./contact-change
 
 // Lifecycle flags live independently of address-level consent and suppression.
 export const activeContact = sql`${marketingContacts.metadata}->>'deletedAt' IS NULL`;
+// Restored records are visible people, not automatically targetable people.
+export const targetableContact = sql`(${activeContact} AND ${marketingContacts.metadata}->>'restorationHold' IS NULL)`;
+export function contactConfirmationName(contact: { firstName: string | null; lastName: string | null; email: string | null; id: string }) {
+  return [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email || contact.id;
+}
+
+/** Explicit restoration never writes consent, memberships, or queued messages. */
+export async function restorePerson(tenant: string, id: string, confirmName: unknown, actor: ContactChangeActor) {
+  return withContactIdentityLock(tenant, async tx => {
+    await setContactChangeActor(tx, actor);
+    const [current] = await tx.select().from(marketingContacts).where(and(
+      eq(marketingContacts.id, id), eq(marketingContacts.tenantDomain, tenant),
+    )).for("update");
+    if (!current) throw Object.assign(new Error("Deleted contact not found."), { statusCode: 404 });
+    const metadata = { ...(current.metadata ?? {}) } as Record<string, any>;
+    if (!metadata.deletedAt) throw Object.assign(new Error("This contact is no longer deleted. Refresh the deleted contacts view."), { statusCode: 409 });
+    if (confirmName !== contactConfirmationName(current)) {
+      throw Object.assign(new Error("Type the selected contact's name exactly to confirm restoration."), { statusCode: 400 });
+    }
+    const addresses = [...new Set([current.email, ...(Array.isArray(metadata.previousEmails) ? metadata.previousEmails : [])]
+      .filter((email): email is string => typeof email === "string" && !!email.trim())
+      .map(email => email.trim().toLowerCase()))];
+    // Check *all* retained identities, including tombstones and retired aliases.
+    const [owner] = await tx.select({ id: marketingContacts.id }).from(marketingContacts).where(and(
+      eq(marketingContacts.tenantDomain, tenant), sql`${marketingContacts.id} <> ${id}`,
+      or(
+        addresses.length ? sql`(lower(${marketingContacts.email}) IN (${sql.join(addresses.map(email => sql`${email}`), sql`,`)})
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(${marketingContacts.metadata}->'previousEmails','[]'::jsonb)) alias(email)
+            WHERE lower(alias.email) IN (${sql.join(addresses.map(email => sql`${email}`), sql`,`)})))` : undefined,
+        current.hubspotContactId ? eq(marketingContacts.hubspotContactId, current.hubspotContactId) : undefined,
+        current.linkedinUrl ? sql`lower(rtrim(${marketingContacts.linkedinUrl},'/')) = lower(rtrim(${current.linkedinUrl},'/'))` : undefined,
+        // Do not treat matching names as identity conflicts.
+        sql`false`,
+      ),
+    )).limit(1);
+    if (owner) throw Object.assign(new Error("This identity is associated with another contact. Resolve the conflict before restoring."), { statusCode: 409 });
+    const deletedAt = metadata.deletedAt;
+    delete metadata.deletedAt;
+    const now = new Date();
+    const [restored] = await tx.update(marketingContacts).set({
+      metadata: { ...metadata, restorationHold: true, restoredAt: now.toISOString(), restoredBy: actor.id, lastDeletedAt: deletedAt },
+      outreachHold: true, updatedAt: now,
+    }).where(and(eq(marketingContacts.id, id), eq(marketingContacts.tenantDomain, tenant))).returning();
+    // Also cover old retained records and a stale audience refresh during deletion.
+    await tx.execute(sql`DELETE FROM marketing_segment_members WHERE tenant_domain=${tenant} AND contact_id=${id}`);
+    return restored;
+  });
+}
 export const validContactEmail = z.string().email().max(254);
 export function validatePerson(input: { email: string | null; linkedinUrl: string | null; firstName: string | null; lastName: string | null }) {
   if (input.email && !validContactEmail.safeParse(input.email).success) {
@@ -102,18 +150,4 @@ export async function savePerson(tenant: string, id: string, input: {
     return updated;
   };
   return executor ? persist(executor) : withContactIdentityLock(tenant, persist);
-}
-
-/** Restoration never restores membership, consent, or queued delivery. */
-export async function restorePerson(tenant: string, id: string, actor: ContactChangeActor) {
-  return withContactIdentityLock(tenant, async tx => {
-    await setContactChangeActor(tx, actor);
-    const [restored] = await tx.update(marketingContacts).set({
-      metadata: sql`coalesce(${marketingContacts.metadata},'{}'::jsonb) - 'deletedAt'`,
-      outreachHold: true, updatedAt: new Date(),
-    }).where(and(eq(marketingContacts.tenantDomain, tenant), eq(marketingContacts.id, id),
-      sql`${marketingContacts.metadata}->>'deletedAt' IS NOT NULL`)).returning();
-    if (!restored) throw Object.assign(new Error("Deleted contact not found"), { statusCode: 404 });
-    return restored;
-  });
 }

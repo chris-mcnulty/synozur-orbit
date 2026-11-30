@@ -29,7 +29,7 @@ vi.mock("../hubspot-integration", () => ({ listAllContactsFromHubspotList: async
 import { registerMarketingContactsRoutes } from "../../routes/marketing-contacts";
 import { registerMarketingDeliveryRoutes } from "../../routes/marketing-delivery";
 import { savePerson, validatePerson } from "../contact-management";
-import { cleanAudience, previewAudience, addressRestrictions } from "../audience-cleanup";
+import { cleanAudience, previewAudience, addressRestrictions, lifecycleAddressRestrictions } from "../audience-cleanup";
 import { upsertContact, enrichContactFromHubSpot, resolveSegmentContacts } from "../marketing-contact-service";
 import { refreshSegmentMembership } from "../segment-evaluation-service";
 import { syncHubspotListSegment } from "../hubspot-list-segment-service";
@@ -279,6 +279,29 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
     state.allowed = false;
     expect((await request(app()).get(`${base}/foreign/notes`)).status).toBe(403);
   });
+  it("lists only retained deleted people for admins, with tenant-scoped search and pagination", async () => {
+    await request(app()).delete(`${base}/friend`).send({ confirmName: "friend" });
+    await client.query(`UPDATE pg_temp.marketing_contacts SET metadata='{"deletedAt":"2026-01-01"}' WHERE id='foreign'`);
+    const result = await request(app()).get(`${base}/deleted?q=old`);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ total: 1, page: 1, pageSize: 25, contacts: [{ id: "friend", firstName: "Old friend" }] });
+    expect((await request(app()).get(`${base}/deleted?q=Private`)).body.total).toBe(0);
+    expect((await request(app()).get(`${base}/deleted?page=2`)).body.contacts).toEqual([]);
+    state.role = "Standard User";
+    expect((await request(app()).get(`${base}/deleted`)).status).toBe(403);
+    expect((await request(app()).post(`${base}/friend/restore`).send({ confirmName: "Old friend" })).status).toBe(403);
+    state.role = "Analyst";
+    expect((await request(app()).get(`${base}/deleted`)).status).toBe(403);
+    expect((await request(app()).post(`${base}/friend/restore`).send({ confirmName: "Old friend" })).status).toBe(403);
+    expect((await request(app(false)).get(`${base}/deleted`)).status).toBe(401);
+    expect((await request(app(false)).post(`${base}/friend/restore`).send({ confirmName: "Old friend" })).status).toBe(401);
+    state.role = "Global Admin";
+    expect((await request(app()).get(`${base}/deleted`)).status).toBe(200);
+    state.tenant = "b.test";
+    expect((await request(app()).post(`${base}/friend/restore`).send({ confirmName: "Old friend" })).status).toBe(404);
+    state.allowed = false;
+    expect((await request(app()).get(`${base}/deleted`)).status).toBe(403);
+  });
   it("records manual field names and trusted actor separately from automatic updates and ordinary notes", async () => {
     expect((await request(app()).patch(`${base}/friend`).send({ firstName: "Corrected", actor: { name: "Spoofed" }, body: "private body" })).status).toBe(200);
     await request(app()).post(`${base}/friend/notes`).send({ body: "Private relationship note" });
@@ -320,13 +343,86 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
       action: "audience_removed", audienceKind: "legacy", actorId: "operator",
     });
   });
+  it("restores the original person and notes, not audiences, queued outreach, consent, or delivery", async () => {
+    await request(app()).post(`${base}/friend/notes`).send({ body: "Met before deletion" });
+    await client.query(`UPDATE pg_temp.marketing_contacts SET email='old@example.test',hubspot_contact_id='crm-friend' WHERE id='foreign';
+      INSERT INTO pg_temp.email_sends(id,tenant_domain,generated_email_id,status,created_by) VALUES ('past-send','a.test','email','sent','operator');
+      INSERT INTO pg_temp.email_send_recipients(id,send_id,tenant_domain,email,unsubscribe_token,status)
+        VALUES ('past-recipient','past-send','a.test','old@example.test','past-token','sent');
+      INSERT INTO pg_temp.outreach_campaigns(id,tenant_domain,name,created_by) VALUES ('campaign','a.test','History','operator');
+      INSERT INTO pg_temp.prospects(id,contact_id,tenant_domain,campaign_id,next_action_at) VALUES ('membership','friend','a.test','campaign',now());
+      INSERT INTO pg_temp.outreach_touches(id,prospect_id,campaign_id,tenant_domain,step_number,subject,body,status)
+        VALUES ('unsent','membership','campaign','a.test',1,'Old draft','Do not send','draft_pending_approval');`);
+    await request(app()).delete(`${base}/friend`).send({ confirmName: "friend" });
+    const before = (await client.query("SELECT * FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0];
+    const outreachBefore = (await client.query("SELECT * FROM pg_temp.outreach_touches WHERE id='unsent'")).rows[0];
+    const membershipBefore = (await client.query("SELECT * FROM pg_temp.prospects WHERE id='membership'")).rows[0];
+    const sendHistory = (await client.query("SELECT * FROM pg_temp.email_send_recipients WHERE id='past-recipient'")).rows[0];
+    const response = await request(app()).post(`${base}/friend/restore`).send({ confirmName: "Old friend" });
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ restored: true, contactId: "friend" });
+    const after = (await client.query("SELECT * FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0];
+    expect(after).toMatchObject({ id: before.id, email: before.email, hubspot_contact_id: before.hubspot_contact_id,
+      outreach_hold: true, email_opt_out: before.email_opt_out, email_opt_out_at: before.email_opt_out_at,
+      email_opt_out_source: before.email_opt_out_source });
+    expect(after.metadata.deletedAt).toBeUndefined();
+    expect(after.metadata).toMatchObject({ restorationHold: true, previousEmails: ["old@example.test"], lastDeletedAt: before.metadata.deletedAt });
+    expect((await request(app()).get(`${base}/friend`)).status).toBe(200);
+    expect((await request(app()).get(`${base}/friend/notes`)).body[0].body).toBe("Met before deletion");
+    expect((await request(app()).get(`${base}/deleted`)).body.total).toBe(0);
+    expect((await client.query("SELECT * FROM pg_temp.outreach_touches WHERE id='unsent'")).rows[0]).toEqual(outreachBefore);
+    expect((await client.query("SELECT * FROM pg_temp.prospects WHERE id='membership'")).rows[0]).toEqual(membershipBefore);
+    expect((await client.query("SELECT * FROM pg_temp.email_send_recipients WHERE id='past-recipient'")).rows[0]).toEqual(sendHistory);
+    expect((await client.query("SELECT status FROM pg_temp.email_recipients WHERE id='entry-old'")).rows[0].status).toBe("manual_remove");
+    expect((await client.query("SELECT count(*)::int n FROM pg_temp.marketing_segment_members WHERE contact_id='friend'")).rows[0].n).toBe(0);
+    expect((await lifecycleAddressRestrictions("a.test", ["old@example.test"])).get("old@example.test")).toContain("Restored contact held for review");
+    expect((await request(app()).post(`${base}/selected-email-preview`).send({ contactIds: ["friend"] })).body.usable).toBe(0);
+    const [dynamic] = await state.db.select().from(marketingSegments).where(eq(marketingSegments.id, "dynamic"));
+    await refreshSegmentMembership(dynamic);
+    await client.query("UPDATE pg_temp.marketing_segments SET hubspot_list_id='123' WHERE id='mirror'");
+    const [mirror] = await state.db.select().from(marketingSegments).where(eq(marketingSegments.id, "mirror"));
+    await syncHubspotListSegment(mirror);
+    expect((await client.query("SELECT count(*)::int n FROM pg_temp.marketing_segment_members WHERE contact_id='friend'")).rows[0].n).toBe(0);
+    expect((await resolveSegmentContacts("legacy", "a.test")).contacts.some(c => c.id === "friend")).toBe(false);
+    expect((await request(app()).get(`${base}/friend/audiences`)).body.some((a: any) => a.member)).toBe(false);
+    await upsertContact({ tenantDomain: "a.test", email: "old@example.test", metadata: { restorationHold: null }, source: "hubspot" });
+    expect((await lifecycleAddressRestrictions("a.test", ["old@example.test"])).get("old@example.test")).toContain("Restored contact held for review");
+  });
+  it("keeps retired-address, unsubscribe, category permission, and bounce restrictions after restoration", async () => {
+    await client.query(`INSERT INTO pg_temp.email_subscription_types(id,tenant_domain,name) VALUES ('news','a.test','News');
+      INSERT INTO pg_temp.email_subscription_preferences(tenant_domain,email,subscription_type_id,opted_out_at)
+        VALUES ('a.test','new@example.test','news',now())`);
+    await request(app()).patch(`${base}/optout`).send({ email: "new@example.test" });
+    await request(app()).delete(`${base}/optout`).send({ confirmName: "optout" });
+    const suppressions = (await client.query("SELECT * FROM pg_temp.email_suppressions ORDER BY id")).rows;
+    const preferences = (await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows;
+    await request(app()).post(`${base}/optout/restore`).send({ confirmName: "Unsubscribed person" }).expect(200);
+    expect((await client.query("SELECT * FROM pg_temp.email_suppressions ORDER BY id")).rows).toEqual(suppressions);
+    expect((await client.query("SELECT * FROM pg_temp.email_subscription_preferences")).rows).toEqual(preferences);
+    const blocks = await addressRestrictions("a.test", ["new@example.test", "optout@example.test"], ["news"]);
+    expect(blocks.get("new@example.test")).toContain("Unsubscribed");
+    expect(blocks.get("new@example.test")).toContain("Unsubscribed from selected category");
+    expect(blocks.get("optout@example.test")).toContain("Address removed or replaced on contact");
+    expect(blocks.get("optout@example.test")).toContain("Unsubscribed");
+    await request(app()).delete(`${base}/blocked`).send({ confirmName: "blocked" });
+    await request(app()).post(`${base}/blocked/restore`).send({ confirmName: "Suppressed person" }).expect(200);
+    expect((await addressRestrictions("a.test", ["blocked@example.test"])).get("blocked@example.test")).toContain("Bounce suppression");
+  });
+  it("requires exact current named confirmation and rejects stale or repeated restores", async () => {
+    await request(app()).delete(`${base}/missing`).send({ confirmName: "missing" });
+    expect((await request(app()).post(`${base}/missing/restore`).send({})).status).toBe(400);
+    expect((await request(app()).post(`${base}/missing/restore`).send({ confirmName: "missing" })).status).toBe(400);
+    expect((await request(app()).post(`${base}/missing/restore`).send({ confirmName: "Phone friend" })).status).toBe(200);
+    expect((await request(app()).post(`${base}/missing/restore`).send({ confirmName: "Phone friend" })).status).toBe(409);
+    expect((await request(app()).post(`${base}/unknown/restore`).send({ confirmName: "Unknown" })).status).toBe(404);
+  });
   it("retains deletion and restoration history without restoring memberships, permission or sends", async () => {
     await request(app()).delete(`${base}/optout`).send({ confirmName: "optout" });
     const deleted = await request(app()).get(`${base}/optout/history`);
     expect(deleted.status).toBe(200);
     expect(deleted.body.entries.some((e: any) => e.action === "contact_deleted")).toBe(true);
     expect(deleted.body.entries.filter((e: any) => e.action === "audience_removed")).toHaveLength(4);
-    expect((await request(app()).post(`${base}/optout/restore`).send({ confirmName: "optout" })).status).toBe(200);
+    expect((await request(app()).post(`${base}/optout/restore`).send({ confirmName: "Unsubscribed person" })).status).toBe(200);
     const contact = (await client.query("SELECT metadata,email_opt_out,outreach_hold FROM pg_temp.marketing_contacts WHERE id='optout'")).rows[0];
     expect(contact.metadata.deletedAt).toBeUndefined();
     expect(contact.email_opt_out).toBe(true); expect(contact.outreach_hold).toBe(true);
@@ -443,5 +539,16 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
       expect((await client.query("SELECT * FROM pg_temp.email_recipients WHERE email='soft@example.test'")).rows).toHaveLength(0);
       expect((await client.query("SELECT * FROM pg_temp.contact_change_history")).rows).toHaveLength(0);
     } finally { await client.query("ALTER TABLE pg_temp.contact_change_history DROP CONSTRAINT reject_legacy_audit"); }
+  });
+  it.each(["email", "alias", "crm", "linkedin"])("rejects a retained %s identity conflict without merging or partial restoration", async kind => {
+    await client.query(`UPDATE pg_temp.marketing_contacts SET linkedin_url='https://linkedin.com/in/friend' WHERE id='friend'`);
+    await request(app()).delete(`${base}/friend`).send({ confirmName: "friend" });
+    if (kind === "email") await client.query(`UPDATE pg_temp.marketing_contacts SET email='OLD@example.test' WHERE id='missing'`);
+    if (kind === "alias") await client.query(`UPDATE pg_temp.marketing_contacts SET metadata='{"previousEmails":["old@example.test"]}' WHERE id='missing'`);
+    if (kind === "crm") await client.query(`UPDATE pg_temp.marketing_contacts SET hubspot_contact_id='crm-friend' WHERE id='missing'`);
+    if (kind === "linkedin") await client.query(`UPDATE pg_temp.marketing_contacts SET linkedin_url='https://linkedin.com/in/friend/' WHERE id='missing'`);
+    const before = (await client.query("SELECT * FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0];
+    expect((await request(app()).post(`${base}/friend/restore`).send({ confirmName: "Old friend" })).status).toBe(409);
+    expect((await client.query("SELECT * FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0]).toEqual(before);
   });
 });

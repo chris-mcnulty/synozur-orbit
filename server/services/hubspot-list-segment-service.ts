@@ -31,7 +31,7 @@ import {
 } from "@shared/schema";
 import { normaliseEmail } from "./marketing-contact-service";
 import { enqueue } from "./job-queue";
-import { activeContact, withContactIdentityLock } from "./contact-management";
+import { targetableContact, withContactIdentityLock } from "./contact-management";
 import { reconcileSegmentMembership } from "./segment-membership-reconciliation";
 
 export const HUBSPOT_LIST_SEGMENT_SOURCE = "hubspot_list";
@@ -131,18 +131,18 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     const byEmail = new Map<string, (typeof hsContacts)[number]>();
     const managedContacts = await db.select().from(marketingContacts).where(and(
       eq(marketingContacts.tenantDomain, segment.tenantDomain),
-      sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL)`,
+      sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL OR ${marketingContacts.metadata}->>'restorationHold' IS NOT NULL)`,
     ));
     const retiredAddresses = new Set(managedContacts.flatMap(c => {
       const old = ((c.metadata as any)?.previousEmails ?? []) as string[];
-      return [...old.filter(e => e !== c.email), ...((c.metadata as any)?.deletedAt && c.email ? [c.email] : [])];
+      return [...old.filter(e => e !== c.email), ...(((c.metadata as any)?.deletedAt || (c.metadata as any)?.restorationHold) && c.email ? [c.email] : [])];
     }));
     const managedByHubspot = new Map(managedContacts.filter(c => c.hubspotContactId).map(c => [c.hubspotContactId, c]));
     for (const c of hsContacts) {
       if (!c.email) continue;
       const email = normaliseEmail(c.email);
       const managed = managedByHubspot.get(c.hubspotContactId);
-      if (retiredAddresses.has(email) || (managed && (managed.email !== email || (managed.metadata as any)?.deletedAt))) continue;
+      if (retiredAddresses.has(email) || (managed && (managed.email !== email || (managed.metadata as any)?.deletedAt || (managed.metadata as any)?.restorationHold))) continue;
       if (!byEmail.has(email)) byEmail.set(email, c);
     }
 
@@ -151,7 +151,7 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     // starve the send worker. Semantics match upsertContact: COALESCE keeps
     // existing richer data, and opt-out fields are never written, so a sync
     // can never re-activate an unsubscribed contact.
-    const contactIds: string[] = [];
+    let contactIds: string[] = [];
     const members = [...byEmail.entries()];
     const BATCH = 500;
     const now = new Date();
@@ -159,11 +159,11 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
       const rows = await withContactIdentityLock(segment.tenantDomain, async tx => {
       const currentManaged = await tx.select().from(marketingContacts).where(and(
         eq(marketingContacts.tenantDomain, segment.tenantDomain),
-        sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL)`,
+        sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL OR ${marketingContacts.metadata}->>'restorationHold' IS NOT NULL)`,
       ));
       const batch = members.slice(i, i + BATCH).filter(([email, incoming]) => !currentManaged.some(c => {
         const flags = c.metadata as any;
-        return (flags?.deletedAt && c.email === email) ||
+        return ((flags?.deletedAt || flags?.restorationHold) && c.email === email) ||
           (c.hubspotContactId && c.hubspotContactId === incoming.hubspotContactId && c.email !== email) ||
           ((flags?.previousEmails ?? []).includes(email) && c.email !== email);
       }));
@@ -204,13 +204,20 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     }
 
     const replacedAt = new Date();
-    await db.transaction(async (tx) => {
+    await withContactIdentityLock(segment.tenantDomain, async (tx) => {
       const [current] = await tx.select().from(marketingSegments).where(and(
         eq(marketingSegments.id, segment.id), eq(marketingSegments.tenantDomain, segment.tenantDomain),
       )).for("update");
       if (!current || current.source !== "hubspot_list" || current.hubspotListId !== segment.hubspotListId) {
         throw new Error("Audience source changed during refresh. Retry with the current audience.");
       }
+      // A provider scan may have started before a delete/restore. Recheck under
+      // the same identity lock immediately before writing its memberships.
+      const eligible = await tx.select({ id: marketingContacts.id }).from(marketingContacts).where(and(
+        eq(marketingContacts.tenantDomain, segment.tenantDomain), targetableContact,
+      ));
+      const eligibleIds = new Set(eligible.map(c => c.id));
+      contactIds = contactIds.filter(id => eligibleIds.has(id));
       await reconcileSegmentMembership(tx, segment.tenantDomain, segment.id, contactIds, now);
       await tx
         .update(marketingSegments)
@@ -319,7 +326,7 @@ export async function resolveMarketingSegmentContacts(
         eq(marketingSegmentMembers.segmentId, segment.id),
         eq(marketingSegmentMembers.tenantDomain, tenantDomain),
         eq(marketingContacts.tenantDomain, tenantDomain),
-        activeContact,
+        targetableContact,
         sql`not exists (select 1 from audience_contact_exclusions x where x.tenant_domain=${tenantDomain}
           and x.audience_type='marketing' and x.audience_id=${segment.id} and x.contact_id=${marketingContacts.id})`,
       ),

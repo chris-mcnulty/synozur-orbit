@@ -16,6 +16,12 @@ Restore historical outreach as held data, not as permission to resume sending. P
 
 **How to apply:** Validate tenant-scoped recovery in rollback-only temporary tables, preserve original membership/history IDs, fail rather than overwrite existing tenant data, and keep private recovery payloads out of version control. Check all delivery paths; holding a scheduled timestamp alone is not a complete send hold.
 
+Restoring a deleted person is not authorization to restore their audiences or delivery eligibility. Keep restoration holds independent of deletion visibility and existing consent; releasing those holds requires a separate, explicit review.
+
+**Why:** The user requires mistaken deletion to be reversible without restarting old outreach or implying renewed permission.
+
+**How to apply:** Reuse the original identity and retained relationship history, preserve address restrictions, and recheck targetability when background audience refreshes commit—not only when they begin.
+
 Recovery validation must copy real supporting-table schemas rather than invent simplified ones.
 
 **Why:** A dry run using an invented market schema passed a tenant-ownership check that then failed in production. A passing fixture test cannot establish production schema compatibility.

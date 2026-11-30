@@ -92,6 +92,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 // Types
 // ---------------------------------------------------------------------------
 
+import DeletedContacts from "@/components/marketing/DeletedContacts";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
 interface CampaignMembership {
   prospectId: string;
   status: string | null;
@@ -125,6 +131,7 @@ interface MarketingContact {
   outreachCampaignName: string | null;
   // Full membership list — only populated on the single-contact endpoint
   campaignMemberships?: CampaignMembership[];
+  metadata?: Record<string, unknown> | null;
 }
 
 interface ContactEvent {
@@ -775,7 +782,7 @@ function TimelinePanel({
                 </a>
               )}
               {!displayedContact.email && <p className="text-sm text-muted-foreground">No email address</p>}
-              <ContactRelationships contactId={displayedContact.id} name={[displayedContact.firstName, displayedContact.lastName].filter(Boolean).join(" ") || displayedContact.email || "this contact"} onDeleted={() => setDeletedKey(`${context}:${displayedContact.id}`)} onRestored={() => setDeletedKey(null)} />
+              <ContactRelationships contactId={displayedContact.id} name={[displayedContact.firstName, displayedContact.lastName].filter(Boolean).join(" ") || displayedContact.email || displayedContact.id} onDeleted={() => setDeletedKey(`${context}:${displayedContact.id}`)} onRestored={() => setDeletedKey(null)} restorationHeld={!!displayedContact.metadata?.restorationHold} />
               <details><summary className="text-xs text-muted-foreground cursor-pointer">Import and protection history</summary><ContactImportEvidence contactId={displayedContact.id} /></details>
             </div>
           )}
@@ -1165,6 +1172,7 @@ export default function ContactsPage() {
             <TabsTrigger value="segments" className="flex items-center gap-1.5">
               <Filter className="h-3.5 w-3.5" /> Audiences
             </TabsTrigger>
+            {canRefreshAllHubSpotContacts && <TabsTrigger value="deleted-contacts" className="flex items-center gap-1.5">Deleted contacts</TabsTrigger>}
           </TabsList>
 
           {/* ── Contacts tab ── */}
@@ -1443,6 +1451,8 @@ export default function ContactsPage() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          {canRefreshAllHubSpotContacts && <TabsContent value="deleted-contacts"><DeletedContacts /></TabsContent>}
 
           {/* ── Segments tab ── */}
           <TabsContent value="segments">

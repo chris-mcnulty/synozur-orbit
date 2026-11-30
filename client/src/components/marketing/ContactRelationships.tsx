@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
@@ -23,12 +24,12 @@ function describeRules(rules: any): string {
   return text.length ? text.join(rules?.logic === "OR" ? " OR " : " AND ") : "Matches this audience's saved rules.";
 }
 
-export default function ContactRelationships(props: { contactId: string; name: string; onDeleted: () => void; onRestored?: () => void }) {
+export default function ContactRelationships(props: { contactId: string; name: string; onDeleted: () => void; onRestored?: () => void; restorationHeld?: boolean }) {
   const context = useSyncExternalStore(subscribeTabContext, getContactManagementScope);
   return <Relationships key={`${context}:${props.contactId}`} {...props} context={context} />;
 }
 
-function Relationships({ contactId, name, onDeleted, onRestored, context }: { contactId: string; name: string; onDeleted: () => void; onRestored?: () => void; context: string }) {
+function Relationships({ contactId, name, onDeleted, onRestored, restorationHeld = false, context }: { contactId: string; name: string; onDeleted: () => void; onRestored?: () => void; restorationHeld?: boolean; context: string }) {
   const client = useQueryClient();
   const { user } = useUser();
   const canManage = ["Domain Admin", "Global Admin"].includes(user?.role ?? "");
@@ -38,6 +39,8 @@ function Relationships({ contactId, name, onDeleted, onRestored, context }: { co
   const [deleteNote, setDeleteNote] = useState<string | null>(null);
   const [contactDeleted, setContactDeleted] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [restoreConfirmation, setRestoreConfirmation] = useState("");
+  const [restoredHere, setRestoredHere] = useState(false);
   const base = `/api/marketing-contacts/${contactId}`;
   const notes = useQuery<Note[]>({ queryKey: ["/api/marketing-contacts", context, contactId, "notes"],
     queryFn: () => contactManagementRequest(context, `${base}/notes`), enabled: !contactDeleted });
@@ -51,7 +54,7 @@ function Relationships({ contactId, name, onDeleted, onRestored, context }: { co
       for (const prefix of contactManagementQueryPrefixes) client.invalidateQueries({ queryKey: [prefix] });
       if (action.url.includes("/notes")) { setBody(""); setEditing(null); setDeleteNote(null); }
       if (action.close) { setContactDeleted(true); setDeleting(false); onDeleted(); }
-      if (action.url === `${base}/restore`) { setContactDeleted(false); setRestoring(false); onRestored?.(); }
+      if (action.url === `${base}/restore`) { setContactDeleted(false); setRestoring(false); setRestoreConfirmation(""); setRestoredHere(true); onRestored?.(); }
     },
   });
   const [addAudience, setAddAudience] = useState(false);
@@ -63,17 +66,22 @@ function Relationships({ contactId, name, onDeleted, onRestored, context }: { co
   if (contactDeleted) return <div className="space-y-4 border-t pt-4 mt-4">
     <p role="status" className="text-sm">Contact deleted. Change history has been retained.</p>
     <ContactChangeHistory contactId={contactId} context={context} />
-    {canManage && <Button size="sm" variant="outline" onClick={() => setRestoring(true)}>Restore contact</Button>}
-    <Dialog open={restoring} onOpenChange={setRestoring}>
+    {canManage && <Button size="sm" variant="outline" onClick={() => { setRestoreConfirmation(""); setRestoring(true); }}>Restore contact</Button>}
+    <Dialog open={restoring} onOpenChange={open => { if (!mutation.isPending) { setRestoring(open); setRestoreConfirmation(""); } }}>
       <DialogContent><DialogHeader><DialogTitle>Restore “{name}”?</DialogTitle>
         <DialogDescription>Restore this person to Contacts only. Audience memberships are not restored. Outreach remains on hold. Unsubscribe and bounce protections, historical sends and remote CRM records remain unchanged.</DialogDescription></DialogHeader>
+        <label htmlFor="inline-restore-confirmation">Type {name} to confirm</label>
+        <Input id="inline-restore-confirmation" autoComplete="off" value={restoreConfirmation} onChange={event => setRestoreConfirmation(event.target.value)} />
         {mutation.isError && <p role="alert">{mutation.error.message}</p>}
         <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setRestoring(false)}>Cancel</Button>
-          <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ url: `${base}/restore`, method: "POST", data: { confirmName: contactId } })}>{mutation.isPending ? "Restoring…" : "Confirm restore"}</Button></DialogFooter>
+          <Button disabled={mutation.isPending || restoreConfirmation !== name} onClick={() => mutation.mutate({ url: `${base}/restore`, method: "POST", data: { confirmName: name } })}>{mutation.isPending ? "Restoring…" : "Confirm restore"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>;
   return <div className="space-y-5 border-t pt-4 mt-4">
+    {(restorationHeld || restoredHere) && <div role="status" className="rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+      Restored record: history is retained, but audiences and delivery remain held.
+    </div>}
     <section className="space-y-3" aria-label="Contact notes">
       <h3 className="text-sm font-semibold">Notes</h3>
       <p className="text-xs text-muted-foreground">Relationship notes do not change email permission or delivery holds.</p>

@@ -14,8 +14,9 @@ export async function lifecycleAddressRestrictions(tenant: string, emails: strin
   const reasons = new Map<string, string[]>();
   if (!emails.length) return reasons;
   const list = sql.join([...new Set(emails.map(e => e.trim().toLowerCase()))].map(e => sql`${e}`), sql`,`);
-  const result = await executor.execute(sql`SELECT lower(email) email,'Contact deleted' reason FROM marketing_contacts
-    WHERE tenant_domain=${tenant} AND metadata->>'deletedAt' IS NOT NULL AND lower(email) IN (${list})
+  const result = await executor.execute(sql`SELECT lower(email) email,
+    CASE WHEN metadata->>'deletedAt' IS NOT NULL THEN 'Contact deleted' ELSE 'Restored contact held for review' END reason FROM marketing_contacts
+    WHERE tenant_domain=${tenant} AND (metadata->>'deletedAt' IS NOT NULL OR metadata->>'restorationHold' IS NOT NULL) AND lower(email) IN (${list})
     UNION ALL SELECT lower(a.email), CASE WHEN c.metadata->>'deletedAt' IS NOT NULL
       THEN 'Contact deleted' ELSE 'Address removed or replaced on contact' END
     FROM marketing_contacts c CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(c.metadata->'previousEmails','[]'::jsonb)) a(email)

@@ -39,7 +39,7 @@ import {
   type MarketingSegment,
 } from "@shared/schema";
 import { eq, and, or, inArray, notInArray, ilike, isNull, isNotNull, sql, count } from "drizzle-orm";
-import { activeContact } from "./contact-management";
+import { targetableContact, withContactIdentityLock } from "./contact-management";
 
 // ─── Rule types ───────────────────────────────────────────────────────────────
 
@@ -158,7 +158,7 @@ function buildFieldWhere(
   conditions: FieldCondition[],
   logic: "AND" | "OR",
 ): any {
-  const clauses: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), activeContact];
+  const clauses: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), targetableContact];
 
   const condClauses = conditions.map((cond) => buildSingleFieldClause(cond)).filter(Boolean);
 
@@ -225,7 +225,7 @@ async function resolveEventContactIds(
     .where(and(...whereParts));
 
   const active = await db.select({ id: marketingContacts.id }).from(marketingContacts)
-    .where(and(eq(marketingContacts.tenantDomain, tenantDomain), activeContact));
+    .where(and(eq(marketingContacts.tenantDomain, tenantDomain), targetableContact));
   const activeIds = new Set(active.map(c => c.id));
   const contactIdsWithEvent = eventRows.map((r) => r.contactId).filter(id => activeIds.has(id));
 
@@ -236,7 +236,7 @@ async function resolveEventContactIds(
     const allRows = await db
       .select({ id: marketingContacts.id })
       .from(marketingContacts)
-      .where(and(eq(marketingContacts.tenantDomain, tenantDomain), activeContact));
+      .where(and(eq(marketingContacts.tenantDomain, tenantDomain), targetableContact));
 
     if (contactIdsWithEvent.length === 0) return allRows.map((r) => r.id);
 
@@ -270,7 +270,7 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
   let contactIds = await evaluateSegmentRule(segment.tenantDomain, rule);
 
   // Reconcile logical changes in a transaction, retaining unchanged members.
-  return db.transaction(async (tx) => {
+  return withContactIdentityLock(segment.tenantDomain, async (tx) => {
     // A refresh may have started before conversion. Lock and re-read the mode
     // before replacing membership, so a stale refresh cannot undo static edits.
     const [current] = await tx.select().from(marketingSegments).where(and(
@@ -286,7 +286,11 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
     const exclusions = await tx.execute(sql`SELECT contact_id FROM audience_contact_exclusions
       WHERE tenant_domain=${segment.tenantDomain} AND audience_type='marketing' AND audience_id=${segment.id}`);
     const excludedIds = new Set(exclusions.rows.map((r: any) => r.contact_id));
-    contactIds = contactIds.filter(id => !excludedIds.has(id));
+    const eligible = await tx.select({ id: marketingContacts.id }).from(marketingContacts).where(and(
+      eq(marketingContacts.tenantDomain, segment.tenantDomain), targetableContact,
+    ));
+    const eligibleIds = new Set(eligible.map(c => c.id));
+    contactIds = contactIds.filter(id => !excludedIds.has(id) && eligibleIds.has(id));
     await reconcileSegmentMembership(tx, segment.tenantDomain, segment.id, contactIds);
 
     // Stamp last refreshed timestamp

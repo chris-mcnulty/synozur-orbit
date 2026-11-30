@@ -61,6 +61,8 @@ describe("contact management controls and context safety", () => {
     expect(screen.queryByLabelText("New relationship note")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Restore contact" }));
     expect(screen.getByText(/Audience memberships are not restored/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Confirm restore" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Type Old friend to confirm"), { target: { value: "Old friend" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
     await screen.findByLabelText("New relationship note");
     expect(fetchMock.mock.calls.some(([url, init]) => url.endsWith("/restore") && init?.method === "POST")).toBe(true);
