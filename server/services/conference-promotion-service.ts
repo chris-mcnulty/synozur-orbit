@@ -21,6 +21,7 @@ import { INSTAGRAM_EDITORIAL_GUIDE, socialCaptionForDelivery } from "./social-ed
  */
 
 import sharp from "sharp";
+import { eventArtworkContext, eventArtworkState, selectedEventArtwork } from "./event-artwork-state";
 import { outlineCompositorText, parseCompositorFont, type CompositorFont } from "./compositor-font";
 import * as path from "path";
 import { randomUUID } from "crypto";
@@ -1089,10 +1090,20 @@ async function persistConferenceImageFile(
   conf: Conference,
   saved: { fileUrl: string; fileSize: number },
   extra: Partial<ConferenceImage> = {},
+  session?: ConferenceSession | null,
 ): Promise<void> {
   await db.transaction(async tx => {
+    // Lock the facts used by the renderer before committing bytes. A website
+    // import or manual edit that won the race must never be stamped current.
+    const [currentConf] = await tx.select().from(conferences).where(eq(conferences.id, conf.id)).for("update");
+    const [currentSession] = image.sessionId
+      ? await tx.select().from(conferenceSessions).where(eq(conferenceSessions.id, image.sessionId)).for("update") : [];
+    if (!currentConf || eventArtworkContext(currentConf, image, currentSession) !== eventArtworkContext(conf, image, session)) {
+      throw new ConferenceGraphicError("settings_changed", "Event details changed during rendering. Render again in Graphics.");
+    }
     const [claimed] = await tx.update(conferenceImages).set({
       ...extra, fileUrl: saved.fileUrl, fileType: "image/png", fileSize: saved.fileSize,
+      artworkContext: image.source === "uploaded" ? null : eventArtworkContext(conf, { ...image, ...extra }, session),
       renderError: null, renderDirty: false, updatedAt: new Date(),
     }).where(and(eq(conferenceImages.id, image.id),
       eq(conferenceImages.renderRevision, image.renderRevision ?? 0),
@@ -1106,9 +1117,9 @@ async function persistConferenceImageFile(
   });
 }
 
-async function republishViaOrbit(image: ConferenceImage, conf: Conference, current: string): Promise<string> {
+async function republishViaOrbit(image: ConferenceImage, conf: Conference, current: string, session?: ConferenceSession | null): Promise<string> {
   const saved = await publishConferenceSource(current);
-  await persistConferenceImageFile(image, conf, saved);
+  await persistConferenceImageFile(image, conf, saved, {}, session);
   return saved.fileUrl;
 }
 
@@ -1122,6 +1133,7 @@ export async function renderConferenceImage(
   conf: Conference,
   session?: ConferenceSession | null,
 ): Promise<string | null> {
+  image = eventArtworkState(conf, image, session);
   if ((image.role === "session") !== Boolean(image.sessionId)) {
     throw new Error("Conference session graphics must reference exactly one session");
   }
@@ -1144,7 +1156,7 @@ export async function renderConferenceImage(
   // generated/composited graphics are preserved rather than regenerated.
   if (!image.renderDirty && source === image.source && current && !isServedPublicImage(current)) {
     try {
-      return await republishViaOrbit(image, conf, current);
+      return await republishViaOrbit(image, conf, current, session);
     } catch (err: any) {
       console.error("[Conference] Failed to re-publish image:", err?.message);
       // Uploaded images have no other way to be produced — keep the current URL.
@@ -1338,7 +1350,7 @@ export async function renderConferenceImage(
   await persistConferenceImageFile(image, conf, saved, {
         source,
         imagePrompt: source === image.source ? image.imagePrompt : null,
-      });
+      }, session);
 
   return saved.fileUrl;
 }
@@ -1751,17 +1763,18 @@ export async function ensureConferenceCampaign(
 
 export interface GenerateConferencePostsOptions {
   socialAccountIds: string[];
+  imageIds?: string[];
+  imageSnapshots?: Array<{ id: string; fileUrl: string; contextToken: string }>;
   ownerUserId: string;
-  generateImages?: boolean; // render AI/composite graphics during generation (default true)
+  generateImages?: boolean; // Legacy compatibility only; render and preview explicitly in Graphics.
   tzOffsetMinutes?: number; // client Date.getTimezoneOffset(); schedules posts in the user's timezone
-  includePublished?: boolean; // also wipe already-published posts before regenerating (default false)
+  includePublished?: boolean; // Legacy caller compatibility only; history is always preserved.
 }
 
 /**
  * Generate anchor + per-session posts for a conference across its selected
  * social accounts, with `variantsPerPost` copy variations each, scheduled across
- * the promotion window. Idempotent-ish: clears prior non-published conference
- * posts before regenerating.
+ * the promotion window. Appends a new draft batch, preserving all prior posts.
  */
 export async function generateConferencePostsAsync(
   conferenceId: string,
@@ -1808,7 +1821,7 @@ async function runGeneration(
     conf = { ...conf, campaignId };
   }
 
-  const sessions = await db
+  let sessions = await db
     .select()
     .from(conferenceSessions)
     .where(and(eq(conferenceSessions.conferenceId, conferenceId), eq(conferenceSessions.status, "active")))
@@ -1826,15 +1839,24 @@ async function runGeneration(
   if (accounts.length !== new Set(accountIds).size) throw new Error("One or more selected accounts are unavailable in this event's market");
 
   const variantCount = Math.min(Math.max(conf.variantsPerPost ?? 3, 2), 3);
-  const generateImages = options.generateImages !== false;
 
-  // Resolve / render images. One anchor image (shared by anchor posts) + one per session.
+  // Resolve the exact previewed pool, never all active images by default.
   reportProgress?.({ phase: "Preparing graphics", percent: 15 });
 
-  const existingImages = await db
+  const poolImages = await db
     .select()
     .from(conferenceImages)
     .where(and(eq(conferenceImages.conferenceId, conferenceId), eq(conferenceImages.status, "active")));
+  const selected = selectedEventArtwork(poolImages, options.imageIds ?? conf.selectedImageIds);
+  const existingImages = selected.map(image => eventArtworkState(conf, image, sessions.find(s => s.id === image.sessionId)));
+  for (const image of existingImages) {
+    const snapshot = options.imageSnapshots?.find(item => item.id === image.id);
+    if (!snapshot || snapshot.fileUrl !== image.fileUrl || snapshot.contextToken !== image.contextToken ||
+        image.renderDirty || image.renderError || image.reviewRequired || !image.fileUrl) {
+      throw new Error("Selected artwork changed or needs review. Open Graphics, render outdated composites or review uploaded artwork, then preview your selection again.");
+    }
+  }
+  sessions = sessions.filter(session => existingImages.some(image => image.sessionId === session.id));
 
   const sessionImageBySession = new Map<string, ConferenceImage>();
   const anchorImages: ConferenceImage[] = [];
@@ -1845,87 +1867,8 @@ async function runGeneration(
   // Oldest-first so slot 0 = the anchor image the user created first
   anchorImages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id));
 
-  // New events have no anchor pool rows until a user visits Graphics. Auto-render
-  // must create those rows as well as session rows, not silently emit text-only
-  // anchors. Respect an existing pool (including failed choices) without adding
-  // duplicate defaults on retries.
-  if (generateImages && anchorImages.length === 0) {
-    const count = Math.min(Math.max(conf.anchorPostCount ?? 2, 1), 2);
-    for (let index = 0; index < count; index++) {
-      const [img] = await db.insert(conferenceImages).values({
-        id: randomUUID(), conferenceId, tenantDomain, role: "anchor",
-        source: "logo_composite", name: `Anchor ${index + 1}`,
-        createdBy: options.ownerUserId,
-      }).returning();
-      anchorImages.push(img);
-    }
-  }
-
-  // Ensure a session image row exists for every session (default: composite).
-  for (const session of sessions) {
-    if (!sessionImageBySession.has(session.id)) {
-      const [img] = await db
-        .insert(conferenceImages)
-        .values({
-          id: randomUUID(),
-          conferenceId,
-          sessionId: session.id,
-          tenantDomain,
-          role: "session",
-          source: "template_composite",
-          name: session.title,
-          createdBy: options.ownerUserId,
-        })
-        .returning();
-      sessionImageBySession.set(session.id, img);
-    }
-  }
-
-  // Render any image that still needs bytes.
-  if (generateImages) {
-    // Render fresh when there are no bytes yet, and re-publish (heal) any image
-    // whose URL isn't an Orbit-served public image — private `/objects/` uploads
-    // and legacy raw-GCS URLs that external schedulers can't fetch. Applies to
-    // every source so old generated/composited graphics get healed too.
-    const needsRender = (img: ConferenceImage): boolean =>
-      !img.renderError && (img.renderDirty || img.source === "ai_generated" || !img.fileUrl || !isServedPublicImage(img.fileUrl));
-    const toRender: Array<{ img: ConferenceImage; session?: ConferenceSession | null }> = [];
-    for (const img of anchorImages) {
-      if (needsRender(img)) toRender.push({ img });
-    }
-    for (const session of sessions) {
-      const img = sessionImageBySession.get(session.id);
-      if (img && needsRender(img)) toRender.push({ img, session });
-    }
-    let rendered = 0;
-    for (const { img, session } of toRender) {
-      try {
-        const url = await renderConferenceImage(img, conf, session);
-        if (url) {
-          img.fileUrl = url;
-          img.source = normalizeConferenceGraphicSource(img.source, img.role);
-          img.imagePrompt = null;
-          img.renderDirty = false;
-          img.renderError = null;
-        }
-      } catch (err: any) {
-        console.error("[Conference] Image render failed:", err?.message);
-        const failure = conferenceGraphicFailure(err);
-        await db.update(conferenceImages).set({ renderDirty: true, renderError: failure.error })
-          .where(and(eq(conferenceImages.id, img.id), eq(conferenceImages.renderRevision, img.renderRevision ?? 0)));
-        img.renderDirty = true;
-        img.renderError = failure.error;
-        if (img.role !== "anchor") throw new Error(failure.error);
-      }
-      rendered++;
-      reportProgress?.({
-        phase: "Rendering graphics",
-        percent: 15 + Math.round((rendered / Math.max(toRender.length, 1)) * 25),
-        currentItem: rendered,
-        totalItems: toRender.length,
-      });
-    }
-  } else if (existingImages.some((img) => img.source === "ai_generated")) {
+  // Rendering is explicit in Graphics so the editor previews the exact bytes.
+  if (existingImages.some((img) => img.source === "ai_generated")) {
     throw new Error("Legacy AI conference graphics must be replaced with branded composites before generating posts");
   }
 
@@ -1933,11 +1876,11 @@ async function runGeneration(
   for (let i = anchorImages.length - 1; i >= 0; i--) {
     const img = anchorImages[i];
     if (!img.fileUrl || img.renderDirty || img.renderError || !isServedPublicImage(img.fileUrl)) {
-      anchorImages.splice(i, 1);
+      throw new Error("A selected graphic is outdated or failed. Repair it in Graphics before generating.");
     }
   }
   if (!anchorImages.length) {
-    throw new Error("Add at least one ready event image for anchor posts. Enable auto-render for a new event, or regenerate stale or failed choices in Graphics before generating posts.");
+    throw new Error("Add and preview at least one ready main event image in Graphics before generating posts.");
   }
   for (const img of [...anchorImages, ...sessionImageBySession.values()]) {
     if (!img.fileUrl || img.renderDirty || img.renderError || !isServedPublicImage(img.fileUrl)) {
@@ -2031,7 +1974,7 @@ async function runGeneration(
 
   const targetSlotCount = (() => {
     // Sessionless series volume is cadence-based, never image-count based.
-    if (!promoEnd) return sessions.length ? numMoments : perDayCap;
+    if (!promoEnd) return perDayCap;
     const isEl = (d: Date) => {
       const dow = d.getUTCDay();
       return (dow !== 0 || conf.includeSunday) && (dow !== 6 || conf.includeSaturday);
@@ -2044,7 +1987,7 @@ async function runGeneration(
       cur.setUTCDate(cur.getUTCDate() + 1);
     }
     if (!days) throw new Error("The promotion window has no eligible posting days. Update the dates or weekend settings.");
-    return sessions.length ? Math.max(numMoments, days * perDayCap) : days * perDayCap;
+    return days * perDayCap;
   })();
 
   const slots = buildScheduleSlots({
@@ -2106,23 +2049,24 @@ async function runGeneration(
     });
   }
 
-  // Preserve the prior batch until both graphics and validated copy are ready.
-  // A rejected booth claim must fail the job without deleting existing posts.
-  await db
-    .delete(generatedPosts)
-    .where(
-      and(
-        eq(generatedPosts.conferenceId, conferenceId),
-        eq(generatedPosts.tenantDomain, tenantDomain),
-        inArray(generatedPosts.socialAccountId, accountIds),
-        isNull(generatedPosts.publishClaimToken),
-        ...(options.includePublished ? [] : [
-          ne(generatedPosts.status, "published"),
-          ne(generatedPosts.status, "posted"),
-          isNull(generatedPosts.publishedAt),
-        ]),
-      ),
-    );
+  // Generation appends a new reviewed batch, never repairs or deletes history.
+  // Recheck the exact preview under locks after slow copy generation.
+  await db.transaction(async tx => {
+    const [latestConf] = await tx.select().from(conferences).where(eq(conferences.id, conferenceId)).for("update");
+    const latestSessions = await tx.select().from(conferenceSessions)
+      .where(eq(conferenceSessions.conferenceId, conferenceId)).for("update");
+    const latestImages = await tx.select().from(conferenceImages)
+      .where(inArray(conferenceImages.id, existingImages.map(image => image.id))).for("update");
+    for (const expected of existingImages) {
+      const latest = latestImages.find(image => image.id === expected.id && image.status === "active");
+      if (!latestConf || latestConf.status !== "active" || !latest ||
+          latest.fileUrl !== expected.fileUrl ||
+          eventArtworkContext(latestConf, latest, latestSessions.find(s => s.id === latest.sessionId)) !== expected.contextToken ||
+          eventArtworkState(latestConf, latest, latestSessions.find(s => s.id === latest.sessionId)).renderDirty ||
+          eventArtworkState(latestConf, latest, latestSessions.find(s => s.id === latest.sessionId)).reviewRequired || latest.renderError) {
+        throw new Error("Selected artwork or event details changed during generation. Preview the current artwork and try again. Existing posts were preserved.");
+      }
+    }
 
   // ── Round-robin: each slot → moment[slotIdx % numMoments] ────────────────────
   // Variants cycle: appearance k of moment m uses variants[k % variants.length].
@@ -2152,7 +2096,7 @@ async function runGeneration(
       // Cycle: appearance 0→v0, 1→v1, 2→v2, 3→v0, …
       const content = variants[appearance % variants.length];
 
-      await db.insert(generatedPosts).values({
+      await tx.insert(generatedPosts).values({
         id: randomUUID(),
         tenantDomain,
         conferenceId,
@@ -2185,6 +2129,7 @@ async function runGeneration(
       totalItems: slots.length,
     });
   }
+  });
 
   // Ensure every social account used in generation is linked to the campaign so
   // the posting queue and publish worker don't show posts as "disconnected".

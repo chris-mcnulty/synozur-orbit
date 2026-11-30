@@ -47,6 +47,7 @@ import { eventExportBaseUrl, registerEventPostExportRoutes } from "./event-post-
 import { storeArtifact } from "../services/artifact-storage-helper";
 import { registerEventVisualAsset, tagEventVisualAsset } from "../services/event-visual-assets";
 import { fetchWebsiteEvent, importWebsiteEvent, WebsiteEventImportError } from "../services/website-event-import";
+import { eventArtworkState, selectedEventArtwork, canReplaceEventArtwork } from "../services/event-artwork-state";
 
 const FEATURE = "conferencePromotion";
 
@@ -313,7 +314,8 @@ export function registerConferencePromotionRoutes(app: Express) {
       .select()
       .from(conferenceImages)
       .where(and(eq(conferenceImages.conferenceId, conf.id), eq(conferenceImages.status, "active")));
-    res.json({ ...conf, sessions, images });
+    res.json({ ...conf, sessions, images: images.map(image =>
+      eventArtworkState(conf, image, sessions.find(session => session.id === image.sessionId))) });
   });
 
   app.post("/api/conferences", async (req, res) => {
@@ -405,6 +407,14 @@ export function registerConferencePromotionRoutes(app: Express) {
     }
     if ("eventLogoFileType" in b) patch.eventLogoFileType = b.eventLogoFileType ?? null;
     if ("campaignId" in b) patch.campaignId = await resolveParentCampaignId(ctx, b.campaignId);
+    if ("selectedImageIds" in b) {
+      const images = await db.select().from(conferenceImages).where(and(
+        eq(conferenceImages.conferenceId, existing.id), eq(conferenceImages.status, "active"),
+        eq(conferenceImages.tenantDomain, ctx.tenantDomain),
+      ));
+      try { patch.selectedImageIds = selectedEventArtwork(images, b.selectedImageIds).map(image => image.id); }
+      catch (error) { return res.status(400).json({ error: (error as Error).message }); }
+    }
 
     const [row] = await db.update(conferences).set(patch).where(eq(conferences.id, existing.id)).returning();
     res.json(row);
@@ -596,7 +606,8 @@ export function registerConferencePromotionRoutes(app: Express) {
       ? eq(conferenceImages.conferenceId, conf.id)
       : and(eq(conferenceImages.conferenceId, conf.id), eq(conferenceImages.status, "active"));
     const rows = await db.select().from(conferenceImages).where(where).orderBy(desc(conferenceImages.createdAt));
-    res.json(rows);
+    const sessions = await db.select().from(conferenceSessions).where(eq(conferenceSessions.conferenceId, conf.id));
+    res.json(rows.map(image => eventArtworkState(conf, image, sessions.find(session => session.id === image.sessionId))));
   });
 
   app.post("/api/conferences/:id/images", async (req, res) => {
@@ -974,6 +985,78 @@ export function registerConferencePromotionRoutes(app: Express) {
 
   // ── Post generation (async) ──────────────────────────────────────────────────
 
+  // Review never alters source bytes or claims to verify printed dates.
+  app.post("/api/conference-images/:id/review-artwork", async (req, res) => {
+    if (!(await guardFeature(req, res, FEATURE))) return;
+    const ctx = await getRequestContext(req);
+    try {
+      const [image] = await db.select().from(conferenceImages).where(and(
+        eq(conferenceImages.id, req.params.id), eq(conferenceImages.tenantDomain, ctx.tenantDomain),
+      ));
+      if (!image) return res.status(404).json({ error: "Image not found" });
+      await db.transaction(async tx => {
+        const [conf] = await tx.select().from(conferences).where(and(
+          eq(conferences.id, image.conferenceId), eq(conferences.tenantDomain, ctx.tenantDomain),
+          eq(conferences.marketId, ctx.marketId), eq(conferences.status, "active"),
+        )).for("update");
+        if (!conf) throw new Error("Event not found in this market.");
+        const [session] = image.sessionId ? await tx.select().from(conferenceSessions)
+          .where(eq(conferenceSessions.id, image.sessionId)).for("update") : [];
+        const [current] = await tx.select().from(conferenceImages).where(eq(conferenceImages.id, image.id)).for("update");
+        if (!current || current.status !== "active" || current.source !== "uploaded") throw new Error("Choose an active uploaded or linked image.");
+        const state = eventArtworkState(conf, current, session);
+        if (!state.fileUrl || req.body?.fileUrl !== state.fileUrl || req.body?.contextToken !== state.contextToken) {
+          throw new Error("The event or image changed. Inspect the current image before confirming its printed details.");
+        }
+        await tx.update(conferenceImages).set({ artworkContext: state.contextToken, updatedAt: new Date() })
+          .where(eq(conferenceImages.id, image.id));
+      });
+      res.json({ ok: true });
+    } catch (error) { res.status(409).json({ error: (error as Error).message }); }
+  });
+
+  app.post("/api/conferences/:id/replace-post-artwork", async (req, res) => {
+    if (!(await guardFeature(req, res, FEATURE))) return;
+    const ctx = await getRequestContext(req);
+    const postIds = cleanStringArray(req.body?.postIds);
+    if (!postIds.length || postIds.length > 200 || new Set(postIds).size !== postIds.length) {
+      return res.status(400).json({ error: "Select 1–200 exact unpublished posts to repair." });
+    }
+    try {
+      const updated = await db.transaction(async tx => {
+        const [conf] = await tx.select().from(conferences).where(and(
+          eq(conferences.id, req.params.id), eq(conferences.tenantDomain, ctx.tenantDomain),
+          eq(conferences.marketId, ctx.marketId), eq(conferences.status, "active"),
+        )).for("update");
+        if (!conf) throw new Error("Event not found in this market.");
+        const sessions = await tx.select().from(conferenceSessions).where(eq(conferenceSessions.conferenceId, conf.id)).for("update");
+        const [image] = await tx.select().from(conferenceImages).where(and(
+          eq(conferenceImages.id, String(req.body?.imageId)), eq(conferenceImages.conferenceId, conf.id),
+          eq(conferenceImages.tenantDomain, ctx.tenantDomain), eq(conferenceImages.status, "active"),
+        )).for("update");
+        if (!image) throw new Error("Select an active image from this event.");
+        const state = eventArtworkState(conf, image, sessions.find(session => session.id === image.sessionId));
+        if (!state.fileUrl || state.renderDirty || state.renderError || state.reviewRequired ||
+            req.body?.fileUrl !== state.fileUrl || req.body?.contextToken !== state.contextToken) {
+          throw new Error("Replacement artwork changed or needs review. Preview a current graphic first.");
+        }
+        const posts = await tx.select().from(generatedPosts).where(and(
+          inArray(generatedPosts.id, postIds), eq(generatedPosts.conferenceId, conf.id),
+          eq(generatedPosts.tenantDomain, ctx.tenantDomain),
+        )).for("update");
+        if (posts.length !== postIds.length || posts.some(post => !canReplaceEventArtwork(post))) {
+          throw new Error("No posts changed. Only unscheduled draft or approved posts with no export or delivery attempt can be repaired. Refresh your selection.");
+        }
+        return await tx.update(generatedPosts).set({
+          conferenceImageId: image.id, overrideImageUrl: state.fileUrl,
+          overrideBrandAssetId: null, imageIssue: null, imageCheckedAt: null, updatedAt: new Date(),
+        }).where(and(inArray(generatedPosts.id, postIds), eq(generatedPosts.tenantDomain, ctx.tenantDomain)))
+          .returning({ id: generatedPosts.id });
+      });
+      res.json({ updated: updated.length });
+    } catch (error) { res.status(409).json({ error: (error as Error).message }); }
+  });
+
   app.post("/api/conferences/:id/generate-posts", async (req, res) => {
     if (!(await guardFeature(req, res, FEATURE))) return;
     if (!(await guardManualAction(req, res, "aiPostGen"))) return;
@@ -981,13 +1064,31 @@ export function registerConferencePromotionRoutes(app: Express) {
       const ctx = await getRequestContext(req);
       const conf = await loadConference(req.params.id, ctx.tenantDomain, ctx.marketId);
       if (!conf) return res.status(404).json({ error: "Conference not found" });
+      if (conf.status !== "active") return res.status(400).json({ error: "Restore this event before generating." });
+      const images = await db.select().from(conferenceImages).where(and(
+        eq(conferenceImages.conferenceId, conf.id), eq(conferenceImages.tenantDomain, ctx.tenantDomain),
+        eq(conferenceImages.status, "active"),
+      ));
+      let selected;
+      try { selected = selectedEventArtwork(images, req.body?.imageIds); }
+      catch (error) { return res.status(400).json({ error: (error as Error).message }); }
+      const sessions = await db.select().from(conferenceSessions).where(eq(conferenceSessions.conferenceId, conf.id));
+      const imageSnapshots = req.body?.imageSnapshots;
+      if (!Array.isArray(imageSnapshots) || imageSnapshots.length !== selected.length || selected.some(image => {
+        const state = eventArtworkState(conf, image, sessions.find(session => session.id === image.sessionId));
+        const snapshot = imageSnapshots.find(item => item?.id === image.id);
+        return !snapshot || snapshot.fileUrl !== state.fileUrl || snapshot.contextToken !== state.contextToken ||
+          !state.fileUrl || state.renderDirty || state.renderError || state.reviewRequired;
+      })) {
+        return res.status(409).json({ error: "Preview the current selected artwork before generating. Render outdated composites and review printed dates on uploads in Graphics." });
+      }
+      const imageIds = selected.map(image => image.id);
 
       const socialAccountIds = cleanStringArray(req.body?.socialAccountIds);
       if (socialAccountIds.length === 0) {
         return res.status(400).json({ error: "Select at least one social account" });
       }
-      const generateImages = req.body?.generateImages !== false;
-      const includePublished = req.body?.includePublished === true;
+      const generateImages = false; // Exact reviewed bytes only; rendering is a separate explicit action.
       const rawTzOffset = Number(req.body?.tzOffset);
       const tzOffsetMinutes = Number.isFinite(rawTzOffset) ? rawTzOffset : undefined;
 
@@ -1013,7 +1114,7 @@ export function registerConferencePromotionRoutes(app: Express) {
             conf.id,
             ctx.tenantDomain,
             job.id,
-            { socialAccountIds, ownerUserId: ctx.userId, generateImages, tzOffsetMinutes, includePublished },
+            { socialAccountIds, ownerUserId: ctx.userId, generateImages, tzOffsetMinutes, imageIds, imageSnapshots },
             reportProgress,
           ),
         { ctx: { tenantDomain: ctx.tenantDomain, targetId: conf.id, targetName: conf.name } },

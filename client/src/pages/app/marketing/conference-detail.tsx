@@ -1,8 +1,10 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useSyncExternalStore } from "react";
 import { thumbnailUrl } from "@/components/ui/optimized-thumbnail";
 import { useParams, Link } from "wouter";
 import AppLayout from "@/components/layout/AppLayout";
 import EventBulkExportDialog from "@/components/marketing/EventBulkExportDialog";
+import { EventArtworkScope, EventPostArtworkRepair, orderEventArtwork } from "@/components/marketing/EventArtworkScope";
+import { ArtworkChoicePicker } from "@/components/marketing/ArtworkChoicePicker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId } from "@/lib/tabContext";
+import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { rejectedBatchAccountIds } from "@/lib/conference-regeneration";
 import { archiveEventPoolImage } from "@/lib/conference-image-pool";
 import { useToast } from "@/hooks/use-toast";
@@ -173,6 +176,8 @@ interface ConfImage {
   renderDirty?: boolean;
   renderError?: string | null;
   sourceRequired?: boolean;
+  reviewRequired?: boolean;
+  contextToken?: string | null;
   status: string;
   createdAt: string;
 }
@@ -206,6 +211,7 @@ interface Conference {
   status: string;
   sessions: Session[];
   images: ConfImage[];
+  selectedImageIds?: string[] | null;
   eventLogoFileUrl?: string | null;
   eventLogoFileType?: string | null;
   presence?: EventPresence | null;
@@ -223,6 +229,10 @@ interface Post {
   overrideImageUrl?: string | null;
   status: string;
   deliveryMode?: string | null;
+  exportedAt?: string | null;
+  publishedAt?: string | null;
+  publishClaimToken?: string | null;
+  publishAttemptCount?: number | null;
 }
 interface SocialAccount {
   id: string;
@@ -261,10 +271,11 @@ function getConferenceTabFromHash(): ConferenceTab {
 
 export default function ConferenceDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const contextSnapshot = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot, getTabContextSnapshot);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<ConferenceTab>(getConferenceTabFromHash);
-  const confKey = ["/api/conferences", id];
+  const confKey = ["/api/conferences", getTabMarketId(), id, contextSnapshot];
 
   useEffect(() => {
     const onHashChange = () => setActiveTab(getConferenceTabFromHash());
@@ -419,7 +430,8 @@ export default function ConferenceDetailPage() {
           </TabsContent>
 
           <TabsContent value="graphics" className="pt-4">
-            <GraphicsTab
+              <GraphicsTab
+                key={`${conf.id}:${contextSnapshot}`}
               conf={conf}
               anchorImages={anchorImages}
               imageBySession={imageBySession}
@@ -430,7 +442,13 @@ export default function ConferenceDetailPage() {
           </TabsContent>
 
           <TabsContent value="generate" className="pt-4">
-            <GenerateTab conferenceId={conf.id} eventName={conf.name} accounts={accounts} sessions={conf.sessions} />
+            <GenerateTab key={`${conf.id}:${contextSnapshot}`} conferenceId={conf.id} eventName={conf.name} accounts={accounts} sessions={conf.sessions} images={conf.images}
+              selectedImageIds={conf.selectedImageIds ?? null} onArtworkChange={refresh} eventContext={{ eventName: conf.name, startDate: conf.startDate, endDate: conf.endDate, website: conf.website }}
+              onOpenGraphics={(image) => {
+                setActiveTab("graphics");
+                window.history.replaceState(null, "", window.location.pathname + window.location.search + "#graphics");
+                if (image?.id) window.setTimeout(() => document.getElementById(`event-artwork-slot-${image.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+              }} />
           </TabsContent>
         </Tabs>
       </div>
@@ -1307,6 +1325,18 @@ function GraphicsTab({
 
   return (
     <div className="space-y-4">
+      <EventArtworkScope
+        conferenceId={conf.id}
+        images={conf.images.map((image) => ({
+          ...image,
+          sessionTitle: image.sessionId ? conf.sessions.find((session) => session.id === image.sessionId)?.title : undefined,
+          sessionStart: image.sessionId ? conf.sessions.find((session) => session.id === image.sessionId)?.sessionStart : undefined,
+        }))}
+        selectedImageIds={conf.selectedImageIds ?? null}
+        onSaved={onChange}
+        context={{ eventName: conf.name, startDate: conf.startDate, endDate: conf.endDate, website: conf.website }}
+        onOpenGraphics={(image) => { if (image?.id) document.getElementById(`event-artwork-slot-${image.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }}
+      />
       {/* ── Conference Media ─────────────────────────────────────────────── */}
       <Card>
         <CardHeader>
@@ -1422,15 +1452,9 @@ function GraphicsTab({
               <Plus className="w-4 h-4 mr-1" /> New composite
             </Button>
               <div className="flex min-w-[250px] flex-1 gap-2">
-                <Select value={libraryAssetId} onValueChange={setLibraryAssetId}>
-                  <SelectTrigger className="h-9" aria-label="Choose image from Visual Assets">
-                    <SelectValue placeholder="Choose from Visual Assets…" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {templates.map((asset) => <SelectItem key={asset.id} value={asset.id}>{asset.name}</SelectItem>)}
-                    {templates.length === 0 && <SelectItem value="__empty" disabled>No image assets available</SelectItem>}
-                  </SelectContent>
-                </Select>
+                <ArtworkChoicePicker label="Add from Visual Assets" options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({
+                  id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image",
+                }))} selectedId={libraryAssetId} onSelect={setLibraryAssetId} emptyLabel="No image assets available." />
                 <Button variant="outline" size="sm" onClick={addLibraryAnchor} disabled={!libraryAssetId || activeAnchors.length >= 20}>
                   Add library image
                 </Button>
@@ -1464,18 +1488,12 @@ function GraphicsTab({
                     <span className="text-xs text-primary underline">{img.brandAssetId ? "Open Visual Asset" : "Open full-size original"}</span>
                   </a>}
                   <div className="text-xs text-muted-foreground space-y-1">
-                    <p>{img.brandAssetId ? "Original linked from Visual Assets. Updates to the library asset flow through to this selection." : "Original uploaded or linked image. Use “Add branded variant” to add text without replacing this original."}</p>
+                    <p>{img.brandAssetId ? "This event image retains the source Visual Asset reference saved here; later library changes do not update it. Choose a replacement explicitly to use another source." : "Original uploaded or linked image. Use “Add branded variant” to add text without replacing this original."}</p>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <Label className="text-xs">Replace from Visual Assets</Label>
-                      <Select value="" onValueChange={(assetId) => replaceAnchorFromLibrary(img.id, assetId)}>
-                        <SelectTrigger className="h-8 w-64 bg-background">
-                          <SelectValue placeholder="Choose an existing image…" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {templates.map((asset) => <SelectItem key={asset.id} value={asset.id}>{asset.name}</SelectItem>)}
-                          {templates.length === 0 && <SelectItem value="__empty" disabled>No image assets available</SelectItem>}
-                        </SelectContent>
-                      </Select>
+                      <ArtworkChoicePicker label="Replace from Visual Assets" options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({
+                        id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image",
+                      }))} onSelect={(assetId) => { void replaceAnchorFromLibrary(img.id, assetId); }} emptyLabel="No image assets available." />
                     </div>
                     {img.renderDirty && <p className="text-amber-700">Not ready for generation. Upload this image again as a new pool choice.</p>}
                     {img.renderError && <p className="text-destructive" role="alert">{img.renderError}</p>}
@@ -1643,7 +1661,7 @@ function ImageSlot({
       await ensureImage({ source: "uploaded", brandAssetId, fileUrl: null } as any);
       onChange();
       queryClient.invalidateQueries({ queryKey: ["/api/brand-assets"] });
-      toast({ title: "Visual Asset linked", description: "The original library file is now selected for this event." });
+      toast({ title: "Visual Asset source saved", description: "This event retains the source reference saved here; later library edits do not update it automatically." });
     } catch (e: any) {
       toast({ title: "Error", description: e.message, variant: "destructive" });
     } finally {
@@ -1652,7 +1670,7 @@ function ImageSlot({
   };
 
   return (
-    <div className="grid gap-3 md:grid-cols-[160px,1fr] items-start">
+    <div id={`event-artwork-slot-${image?.id || sessionId || "anchor"}`} className="grid gap-3 md:grid-cols-[160px,1fr] items-start">
       <div>
         <div className="aspect-video rounded-md border bg-muted/40 flex items-center justify-center overflow-hidden">
           {image?.fileUrl ? (
@@ -1684,19 +1702,13 @@ function ImageSlot({
         {!isAnchor && source === "template_composite" && (
           <div className="grid gap-1">
             <Label className="text-xs">Background template (from Brand Library)</Label>
-            <Select value={templateId} onValueChange={setTemplateId}>
-              <SelectTrigger className="h-8">
-                <SelectValue placeholder="None (branded gradient)" />
-              </SelectTrigger>
-              <SelectContent>
-                {templates.length === 0 && <SelectItem value="__none" disabled>No image assets found</SelectItem>}
-                {templates.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ArtworkChoicePicker
+              label="Choose a branded background"
+              options={templates.filter((t) => !!t.fileUrl).map((t) => ({ id: t.id, name: t.name, url: t.fileUrl!, source: "Brand Library", details: t.fileType || "Image" }))}
+              selectedId={templateId}
+              onSelect={setTemplateId}
+              emptyLabel="No image assets found."
+            />
           </div>
         )}
 
@@ -1708,29 +1720,29 @@ function ImageSlot({
             }}>Use branded gradient</Button>
             {image?.sourceRequired && !templateId && !backgroundId && !sourceImageId && !useBrandBackground &&
               <p className="text-xs text-destructive">The selected source was removed. Choose another source or explicitly use the branded gradient.</p>}
-            <Select value={templateId || "__none"} onValueChange={(v) => { setTemplateId(v === "__none" ? "" : v); setBackgroundId(""); setSourceImageId(""); }}>
-              <SelectTrigger className="h-8"><SelectValue placeholder="Branded gradient" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none">Branded gradient</SelectItem>
-                {templates.map((t) => <SelectItem key={t.id} value={t.id}>Brand Library · {t.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={backgroundId || "__none"} onValueChange={(v) => { setBackgroundId(v === "__none" ? "" : v); setTemplateId(""); setSourceImageId(""); }}>
-              <SelectTrigger className="h-8"><SelectValue placeholder="Or choose event background" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none">No event background</SelectItem>
-                {backgrounds.map((bg) => <SelectItem key={bg.id} value={bg.id}>Event background · {bg.name || bg.fileUrl.split("/").pop() || bg.id}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={sourceImageId || "__none"} onValueChange={(v) => { setSourceImageId(v === "__none" ? "" : v); setTemplateId(""); setBackgroundId(""); }}>
-              <SelectTrigger className="h-8"><SelectValue placeholder="Or use another event image" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none">No source image</SelectItem>
-                {sourceImages.filter((candidate) => candidate.id !== image?.id && !!candidate.fileUrl && !candidate.renderDirty && !candidate.renderError).map((candidate) => (
-                  <SelectItem key={candidate.id} value={candidate.id}>{candidate.name || `Event image ${candidate.id.slice(0, 6)}`}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ArtworkChoicePicker
+              label="Brand Library background (optional)"
+              options={templates.filter((t) => !!t.fileUrl).map((t) => ({ id: t.id, name: t.name, url: t.fileUrl!, source: "Brand Library", details: t.fileType || "Image" }))}
+              selectedId={templateId}
+              onSelect={(value) => { setTemplateId(value); setBackgroundId(""); setSourceImageId(""); }}
+              emptyLabel="No image assets found."
+            />
+            <ArtworkChoicePicker
+              label="Event background (optional)"
+              options={backgrounds.map((bg) => ({ id: bg.id, name: bg.name || bg.fileUrl.split("/").pop() || bg.id, url: bg.fileUrl, source: "Event background", details: bg.fileType || "Background" }))}
+              selectedId={backgroundId}
+              onSelect={(value) => { setBackgroundId(value); setTemplateId(""); setSourceImageId(""); }}
+              emptyLabel="No event backgrounds available."
+            />
+            <ArtworkChoicePicker
+              label="Use another event image (optional)"
+              options={sourceImages.filter((candidate) => candidate.id !== image?.id && !!candidate.fileUrl && !candidate.renderDirty && !candidate.renderError).map((candidate) => ({
+                id: candidate.id, name: candidate.name || `Event image ${candidate.id.slice(0, 6)}`, url: candidate.fileUrl!, source: candidate.source, details: `${candidate.role} · added ${new Date(candidate.createdAt).toLocaleDateString()}`,
+              }))}
+              selectedId={sourceImageId}
+              onSelect={(value) => { setSourceImageId(value); setTemplateId(""); setBackgroundId(""); }}
+              emptyLabel="No successfully rendered event images are available."
+            />
             <p className="text-xs text-muted-foreground">Choose a Brand Library asset, event background, another successfully rendered event image, or leave all three clear for the intentional branded gradient. Event logo is optional.</p>
           </div>
         )}
@@ -1751,17 +1763,13 @@ function ImageSlot({
         {!isAnchor && source === "uploaded" && (
           <div className="grid gap-1">
             <Label className="text-xs">Or select an original from Visual Assets</Label>
-            <div className="flex gap-2">
-              <Select value="" onValueChange={onSelectLibraryImage}>
-                <SelectTrigger className="h-8">
-                  <SelectValue placeholder="Choose an existing library image…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {templates.map((asset) => <SelectItem key={asset.id} value={asset.id}>{asset.name}</SelectItem>)}
-                  {templates.length === 0 && <SelectItem value="__empty" disabled>No image assets available</SelectItem>}
-                </SelectContent>
-              </Select>
-            </div>
+            <ArtworkChoicePicker
+              label="Select an original from Visual Assets"
+              options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({ id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image" }))}
+              selectedId={image?.brandAssetId}
+              onSelect={onSelectLibraryImage}
+              emptyLabel="No image assets available."
+            />
             <p className="text-xs text-muted-foreground">This links the library file without uploading or copying it.</p>
           </div>
         )}
@@ -1814,23 +1822,40 @@ function GenerateTab({
   eventName,
   accounts,
   sessions,
+  images,
+  selectedImageIds,
+  onArtworkChange,
+  eventContext,
+  onOpenGraphics,
 }: {
   conferenceId: string;
   eventName: string;
   accounts: SocialAccount[];
   sessions: Session[];
+  images: ConfImage[];
+  selectedImageIds: string[] | null;
+  onArtworkChange: () => void;
+  eventContext: { eventName: string; startDate?: string | null; endDate?: string | null; website?: string | null };
+  onOpenGraphics: (image?: ConfImage) => void;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string[]>([]);
-  const [generateImages, setGenerateImages] = useState(true);
-  const [includePublished, setIncludePublished] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [polling, setPolling] = useState(false);
   const [filterPlatform, setFilterPlatform] = useState("all");
   const [filterSessionId, setFilterSessionId] = useState("all");
   const [showRejected, setShowRejected] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const selectedArtwork = orderEventArtwork(images.map((image) => ({
+    ...image,
+    sessionStart: image.sessionId ? sessions.find((session) => session.id === image.sessionId)?.sessionStart : undefined,
+  })).filter((image) => image.status !== "archived" && selectedImageIds?.includes(image.id)));
+  const orderedImageIds = selectedArtwork.map((image) => image.id);
+  const artworkReady =
+    selectedArtwork.some((image) => image.role === "anchor" && !image.sessionId) &&
+    selectedArtwork.length === (selectedImageIds?.length ?? 0) &&
+    selectedArtwork.every((image) => !!image.fileUrl && !!image.contextToken && !image.renderDirty && !image.renderError && !image.reviewRequired);
 
   const { data: status } = useQuery<{ status: string; errorMessage?: string | null }>({
     queryKey: ["/api/conferences", getTabMarketId(), conferenceId, "gen-status"],
@@ -1854,7 +1879,7 @@ function GenerateTab({
     if (polling && status && (status.status === "completed" || status.status === "failed")) {
       setPolling(false);
       refetchPosts();
-      queryClient.invalidateQueries({ queryKey: ["/api/conferences", conferenceId] });
+      onArtworkChange();
       if (status.status === "failed") {
         toast({ title: "Generation failed", description: status.errorMessage || undefined, variant: "destructive" });
       } else {
@@ -1865,15 +1890,30 @@ function GenerateTab({
   }, [polling, status?.status]);
 
   const generate = useMutation({
-    mutationFn: async (options?: { accountIds: string[]; preservePublished: boolean }) => {
+    mutationFn: async (options?: { accountIds: string[] }) => {
+      if (!artworkReady || !orderedImageIds.length) throw new Error("Select and review current rendered event artwork before generating.");
+      const imageById = new Map(selectedArtwork.map((image) => [image.id, image]));
+      const imageSnapshots = orderedImageIds.map((imageId) => {
+        const image = imageById.get(imageId);
+        if (!image?.fileUrl || !image.contextToken) throw new Error("Artwork changed since preview. Reload the event and inspect it again.");
+        return { id: image.id, fileUrl: image.fileUrl, contextToken: image.contextToken };
+      });
+      const scopeResponse = await fetch(`/api/conferences/${conferenceId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ selectedImageIds: orderedImageIds }),
+      });
+      if (!scopeResponse.ok) throw new Error((await scopeResponse.json().catch(() => ({}))).error || "Could not save artwork selection");
       const r = await fetch(`/api/conferences/${conferenceId}/generate-posts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
           socialAccountIds: options?.accountIds ?? selected,
-          generateImages,
-          includePublished: options?.preservePublished ? false : includePublished,
+          imageIds: orderedImageIds,
+          imageSnapshots,
+          generateImages: false,
           tzOffset: new Date().getTimezoneOffset(),
         }),
       });
@@ -1970,16 +2010,34 @@ function GenerateTab({
     <div className="space-y-4">
       <EventBulkExportDialog open={exportOpen} onOpenChange={setExportOpen}
         events={[{ id: conferenceId, name: eventName, status: "active" }]} />
+      <EventArtworkScope
+        conferenceId={conferenceId}
+        images={images.map((image) => ({
+          ...image,
+          sessionTitle: image.sessionId ? sessions.find((session) => session.id === image.sessionId)?.title : undefined,
+          sessionStart: image.sessionId ? sessions.find((session) => session.id === image.sessionId)?.sessionStart : undefined,
+        }))}
+        selectedImageIds={selectedImageIds}
+        onSaved={onArtworkChange}
+        mode="generate"
+        context={eventContext}
+        onOpenGraphics={onOpenGraphics}
+      />
+      <EventPostArtworkRepair
+        conferenceId={conferenceId}
+        posts={posts}
+        images={images}
+        onRepaired={() => { void refetchPosts(); }}
+      />
       {rejectedCount > 0 && (
         <Card className="border-destructive/40" data-testid="rejected-batch-recovery">
           <CardHeader>
-            <CardTitle className="text-base">Regenerate rejected batch</CardTitle>
+            <CardTitle className="text-base">Create a fresh batch for rejected accounts</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              {rejectedCount} posts were rejected. Generate fresh copy using the event's current details.
-              This replaces all unpublished posts for the rejected batch's accounts, including rejected,
-              draft, and approved posts. Published posts and other accounts are kept.
+              {rejectedCount} posts were rejected. Generate a new draft batch using the event's current details.
+              Existing drafts, approvals, and historical posts are preserved; this only appends new posts for those accounts.
               Leave Booth details blank if you do not have a booth.
             </p>
             {recoveryAccountIds.length === 0 ? (
@@ -1992,16 +2050,15 @@ function GenerateTab({
                   Accounts: {accounts.filter((a) => recoveryAccountIds.includes(a.id)).map((a) => `${a.accountName} · ${a.platform}`).join(", ")}
                 </p>
                 <Button
-                  data-testid="button-regenerate-rejected-batch"
-                  disabled={generate.isPending || polling || approveGroup.isPending}
+                  data-testid="button-generate-fresh-rejected-batch"
+                  disabled={generate.isPending || polling || approveGroup.isPending || !artworkReady}
                   onClick={() => {
-                    if (!window.confirm("Replace all unpublished posts for the listed accounts with a fresh batch? This includes rejected, draft, and approved posts. Published posts will be kept.")) return;
                     setSelected(recoveryAccountIds);
-                    generate.mutate({ accountIds: recoveryAccountIds, preservePublished: true });
+                    generate.mutate({ accountIds: recoveryAccountIds });
                   }}
                 >
                   <RefreshCw className={`w-4 h-4 mr-1 ${polling ? "animate-spin" : ""}`} />
-                  {polling ? "Regenerating…" : "Regenerate batch"}
+                  {polling ? "Generating…" : "Generate another draft batch"}
                 </Button>
               </>
             )}
@@ -2048,38 +2105,19 @@ function GenerateTab({
             )}
           </div>
 
-          <label className="flex items-center gap-2 text-sm">
-            <Switch checked={generateImages} onCheckedChange={setGenerateImages} />
-            Auto-render graphics that don't have an image yet
-          </label>
-
-          <label className="flex items-center gap-2 text-sm">
-            <Switch checked={includePublished} onCheckedChange={setIncludePublished} data-testid="switch-include-published" />
-            Also replace posts I've already published
-          </label>
-
           <p className="text-xs text-muted-foreground">
             {sessions.length === 0
               ? "No sessions are listed, so generation will create main-event anchor posts only. Post volume is determined by the promotion window and cadence above; event images rotate per account."
               : `Generates ${sessions.length} session posts plus anchor posts, each with multiple copy variations, scheduled across your promotion window. Event images rotate per account.`}{" "}
-            Only the accounts you select above are affected — unselected platforms keep their existing posts untouched. Re-running replaces unpublished drafts for the selected accounts
-            {includePublished ? " and their already-published posts" : " (published posts are kept)"}.
+            This appends a new draft batch and preserves every existing post, including historical and published posts. Image selection changes rotation only; it never changes post volume.
           </p>
 
           <Button
-            onClick={() => {
-              if (
-                includePublished &&
-                !window.confirm("This will delete and replace your already-published posts too. This can't be undone. Continue?")
-              ) {
-                return;
-              }
-              generate.mutate(undefined);
-            }}
-            disabled={selected.length === 0 || generate.isPending || polling}
+            onClick={() => generate.mutate(undefined)}
+            disabled={selected.length === 0 || generate.isPending || polling || !artworkReady}
           >
             <RefreshCw className={`w-4 h-4 mr-1 ${polling ? "animate-spin" : ""}`} />
-            {polling ? "Generating…" : posts.length > 0 ? "Regenerate posts" : "Generate posts"}
+            {polling ? "Generating…" : "Generate new draft batch"}
           </Button>
         </CardContent>
       </Card>

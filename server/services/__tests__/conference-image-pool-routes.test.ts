@@ -3,6 +3,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { archiveEventPoolImage } from "../../../client/src/lib/conference-image-pool";
+import { eventArtworkContext } from "../event-artwork-state";
 
 const io = vi.hoisted(() => ({
   rows: [] as any[][], filters: [] as any[], patches: [] as any[], inserts: [] as any[],
@@ -18,7 +19,9 @@ vi.mock("../../db", () => {
     select: () => ({ from: () => ({ where: (filter: any) => {
       io.filters.push(filter);
       const rows = io.rows.shift() ?? [];
-      return Object.assign(Promise.resolve(rows), { orderBy: () => Promise.resolve(rows), limit: () => Promise.resolve(rows) });
+      return Object.assign(Promise.resolve(rows), {
+        orderBy: () => Promise.resolve(rows), limit: () => Promise.resolve(rows), for: async () => rows,
+      });
     } }) }),
     update: () => ({ set: (patch: any) => {
       io.patches.push(patch);
@@ -312,5 +315,99 @@ describe("event image pool API", () => {
     } finally {
       fetch.mockRestore();
     }
+  });
+
+  it("returns outdated evidence on GET after either an imported or manual date update", async () => {
+    const oldConf = { ...io.conf, startDate: new Date("2026-10-01") };
+    const image = { ...io.image, artworkContext: eventArtworkContext(oldConf as any, io.image as any) };
+    const changed = { ...oldConf, startDate: new Date("2026-12-09") };
+    io.rows.push([changed], [], [image]);
+    const response = await request(app).get("/api/conferences/event");
+    expect(response.status).toBe(200);
+    expect(response.body.images[0]).toMatchObject({ renderDirty: true, fileUrl: image.fileUrl });
+    expect(io.patches).toHaveLength(0);
+  });
+
+  it("saves one chosen same-name image without archiving or deleting the others", async () => {
+    io.rows.push([io.conf], [{ ...io.image, name: "Webinar" }, { ...io.image, id: "corrected", name: "Webinar" }]);
+    const response = await request(app).patch("/api/conferences/event").send({ selectedImageIds: ["corrected"] });
+    expect(response.status).toBe(200);
+    expect(io.patches.at(-1)).toMatchObject({ selectedImageIds: ["corrected"] });
+    expect(io.patches.at(-1)).not.toHaveProperty("status");
+  });
+
+  it("rejects a foreign or inactive selection instead of silently rotating the full pool", async () => {
+    io.rows.push([io.conf], [io.image]);
+    const response = await request(app).patch("/api/conferences/event").send({ selectedImageIds: ["foreign"] });
+    expect(response.status).toBe(400);
+    expect(io.patches).toHaveLength(0);
+  });
+
+  it("records explicit uploaded-artwork review for the exact preview and event context", async () => {
+    const image = { ...io.image, source: "uploaded" };
+    const contextToken = eventArtworkContext(io.conf as any, image as any);
+    io.rows.push([image], [io.conf], [image]);
+    const response = await request(app).post("/api/conference-images/image/review-artwork")
+      .send({ fileUrl: image.fileUrl, contextToken });
+    expect(response.status).toBe(200);
+    expect(io.patches.at(-1)).toMatchObject({ artworkContext: contextToken });
+    expect(io.patches.at(-1)).not.toHaveProperty("fileUrl");
+  });
+
+  it("rejects visual review when the event changed after inspection", async () => {
+    const image = { ...io.image, source: "uploaded" };
+    const contextToken = eventArtworkContext(io.conf as any, image as any);
+    io.rows.push([image], [{ ...io.conf, startDate: new Date("2026-12-09") }], [image]);
+    const response = await request(app).post("/api/conference-images/image/review-artwork")
+      .send({ fileUrl: image.fileUrl, contextToken });
+    expect(response.status).toBe(409);
+    expect(io.patches).toHaveLength(0);
+  });
+
+  it("does not allow review across market boundaries", async () => {
+    io.rows.push([{ ...io.image, source: "uploaded" }], []);
+    const response = await request(app).post("/api/conference-images/image/review-artwork").send({});
+    expect(response.status).toBe(409);
+    const query = new PgDialect().sqlToQuery(io.filters[1]);
+    expect(query.params).toEqual(expect.arrayContaining(["tenant.example", "market", "active"]));
+    expect(io.patches).toHaveLength(0);
+  });
+
+  it("repairs only the exact eligible unscheduled posts, preserving copy", async () => {
+    const image = { ...io.image, artworkContext: eventArtworkContext(io.conf as any, io.image as any) };
+    io.rows.push([io.conf], [], [image], [{ id: "draft", status: "draft", publishAttemptCount: 0 }]);
+    const response = await request(app).post("/api/conferences/event/replace-post-artwork")
+      .send({ postIds: ["draft"], imageId: image.id, fileUrl: image.fileUrl, contextToken: image.artworkContext });
+    expect(response.status).toBe(200);
+    expect(response.body.updated).toBe(1);
+    expect(io.patches.at(-1)).toMatchObject({ conferenceImageId: image.id, overrideImageUrl: image.fileUrl });
+    expect(io.patches.at(-1)).not.toHaveProperty("content");
+    expect(params()).toEqual(expect.arrayContaining(["event", "tenant.example", "market", "draft"]));
+  });
+
+  it.each([
+    { status: "exported" }, { status: "posted" }, { status: "published" },
+    { status: "approved", scheduledDate: new Date() }, { status: "approved", publishClaimToken: "claimed" },
+    { status: "draft", publishAttemptCount: 1 }, { status: "approved", deliveryMode: "csv" },
+  ])("refuses the whole repair if one reviewed post became protected: %j", protectedPost => {
+    return (async () => {
+      const image = { ...io.image, artworkContext: eventArtworkContext(io.conf as any, io.image as any) };
+      io.rows.push([io.conf], [], [image], [{ id: "draft", status: "draft" }, { id: "protected", ...protectedPost }]);
+      const response = await request(app).post("/api/conferences/event/replace-post-artwork")
+        .send({ postIds: ["draft", "protected"], imageId: image.id, fileUrl: image.fileUrl, contextToken: image.artworkContext });
+      expect(response.status).toBe(409);
+      expect(io.patches).toHaveLength(0);
+    })();
+  });
+
+  it("blocks generation if its selected preview no longer matches", async () => {
+    const image = { ...io.image, artworkContext: eventArtworkContext(io.conf as any, io.image as any) };
+    io.rows.push([io.conf], [image], []);
+    const response = await request(app).post("/api/conferences/event/generate-posts").send({
+      imageIds: [image.id], socialAccountIds: ["account"],
+      imageSnapshots: [{ id: image.id, fileUrl: "/public-objects/old-preview.png", contextToken: image.artworkContext }],
+    });
+    expect(response.status).toBe(409);
+    expect(io.inserts).toHaveLength(0);
   });
 });
