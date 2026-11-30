@@ -43,6 +43,7 @@ import { ensureSocialCopyQuality } from "../services/social-copy-quality";
 import { nonRotationPost } from "../services/catalog-rotation";
 import { SOCIAL_POST_NO_SLOP_RULES } from "../services/social-post-writing-quality";
 import { guardFeature } from "./helpers";
+import { registerBulkPostPerspectiveRoutes } from "./bulk-post-perspective";
 import { resolveSocialPostImages } from "../services/social-post-images";
 import { cancelQueuedPosts } from "../services/social-queue-cancel";
 import { deleteSocialPost, POST_DELETE_PUBLISH_CONFLICT } from "../services/delete-social-post";
@@ -217,6 +218,7 @@ async function runRewrite(opts: {
 // ─── route registration ─────────────────────────────────────────────────────
 
 export function registerMarketingPostsRoutes(app: Express) {
+  registerBulkPostPerspectiveRoutes(app, runRewrite);
   // ───── Rewrite preview (no post id required) ─────
   app.post("/api/posts/rewrite-preview", async (req, res) => {
     if (!await guardFeature(req, res, "socialPosts")) return;

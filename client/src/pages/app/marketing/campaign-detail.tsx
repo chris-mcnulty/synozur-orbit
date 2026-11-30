@@ -77,6 +77,7 @@ import SocialPostEditor from "@/components/marketing/SocialPostEditor";
 import { PostStageBadge } from "@/components/marketing/post-stage";
 import { CampaignNextActions } from "@/components/marketing/NextActionsByBatch";
 import { QuickGenerateDialog } from "@/components/marketing/QuickGenerateDialog";
+import BulkPerspectiveDialog from "@/components/marketing/BulkPerspectiveDialog";
 import { CAMPAIGN_TABS, type CampaignTab, tabFromHash, filterFromSearch } from "@/lib/campaign-url-helpers";
 import { useDeepLinkFocus } from "@/lib/use-deep-link-focus";
 import { Textarea } from "@/components/ui/textarea";
@@ -528,6 +529,8 @@ export default function CampaignDetailPage() {
   // Social Posts tab selection mode
   const [postSelectMode, setPostSelectMode] = useState(false);
   const [postSelectedIds, setPostSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkPerspectiveOpen, setBulkPerspectiveOpen] = useState(false);
+  const [bulkPerspectiveSelectedIds, setBulkPerspectiveSelectedIds] = useState<string[]>([]);
   const [postBulkProgress, setPostBulkProgress] = useState(0);
   const [postBulkTotal, setPostBulkTotal] = useState(0);
   const [bulkAssignAccountOpen, setBulkAssignAccountOpen] = useState(false);
@@ -2483,6 +2486,14 @@ export default function CampaignDetailPage() {
 
   return (
     <AppLayout breadcrumbs={campaignBreadcrumbs}>
+      <BulkPerspectiveDialog
+        campaignId={id}
+        selectedIds={bulkPerspectiveSelectedIds}
+        posts={posts}
+        open={bulkPerspectiveOpen}
+        onOpenChange={setBulkPerspectiveOpen}
+        onApplied={() => queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${id}/generated-posts`] })}
+      />
       <div className="p-6 max-w-7xl mx-auto space-y-6">
         <div className="flex items-start justify-between">
           <div>
@@ -3696,6 +3707,17 @@ export default function CampaignDetailPage() {
                 >
                   Select all visible
                 </Button>
+                {postSelectedIds.size > 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs gap-1.5"
+                    onClick={() => { setBulkPerspectiveSelectedIds(Array.from(postSelectedIds)); setBulkPerspectiveOpen(true); }}
+                    data-testid="button-posts-bulk-perspective"
+                  >
+                    Change writing perspective
+                  </Button>
+                )}
                 {postSelectedIds.size > 0 && (
                   <Button
                     size="sm"
@@ -5262,6 +5284,17 @@ export default function CampaignDetailPage() {
                       {rvSelectedIds.size > 0 && (
                         <Button size="sm" variant="outline" className="h-7 text-xs gap-1.5" onClick={clearSelection} data-testid="button-rv-clear-selection">
                           Clear
+                        </Button>
+                      )}
+                      {rvSelectedIds.size > 0 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs gap-1.5"
+                          onClick={() => { setBulkPerspectiveSelectedIds(Array.from(rvSelectedIds)); setBulkPerspectiveOpen(true); }}
+                          data-testid="button-rv-bulk-perspective"
+                        >
+                          Change writing perspective
                         </Button>
                       )}
                       {rvSelectedIds.size > 0 && (
