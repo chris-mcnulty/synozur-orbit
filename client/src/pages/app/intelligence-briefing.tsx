@@ -78,6 +78,7 @@ import { AnnotationRail, CommentPopoverButton } from "@/components/collaboration
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
+import { refreshCompetitorSocial } from "@/lib/social-refresh";
 
 interface BriefingTheme {
   title: string;
@@ -1566,10 +1567,17 @@ export default function IntelligenceBriefingPage() {
                           selections={refreshSelections}
                           onToggle={(key) => setRefreshSelections(prev => ({ ...prev, [key]: !prev[key] }))}
                           onRefresh={async (sourceType, itemId) => {
-                            const url = sourceType === "social"
-                              ? `/api/competitors/${itemId}/refresh-social`
-                              : `/api/competitors/${itemId}/crawl`;
-                            await fetch(url, { method: "POST", credentials: "include" });
+                            if (sourceType === "social") {
+                              // The row doesn't catch errors, so report them here.
+                              try {
+                                await refreshCompetitorSocial(itemId);
+                                toast({ title: "Social data refreshed" });
+                              } catch (error) {
+                                toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
+                              }
+                              return;
+                            }
+                            await fetch(`/api/competitors/${itemId}/crawl`, { method: "POST", credentials: "include" });
                           }}
                         />
                       ))}

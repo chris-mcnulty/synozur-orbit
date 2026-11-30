@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import SharedSourceFreshnessRow, { type SourceFreshnessItem, type SourceFreshnessData } from "@/components/SourceFreshnessRow";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { refreshCompetitorSocial } from "@/lib/social-refresh";
 
 // StalenessDot is now handled by shared SourceFreshnessRow component
 
@@ -1437,10 +1438,17 @@ export default function Analysis() {
                           selections={refreshSelections}
                           onToggle={(key) => setRefreshSelections(prev => ({ ...prev, [key]: !prev[key] }))}
                           onRefresh={async (sourceType, itemId) => {
-                            const url = sourceType === "social"
-                              ? `/api/competitors/${itemId}/refresh-social`
-                              : `/api/competitors/${itemId}/crawl`;
-                            await fetch(url, { method: "POST", credentials: "include" });
+                            if (sourceType === "social") {
+                              // The row doesn't catch errors, so report them here.
+                              try {
+                                await refreshCompetitorSocial(itemId);
+                                toast.success("Social data refreshed");
+                              } catch (error) {
+                                toast.error(error instanceof Error ? error.message : "Failed to refresh social data");
+                              }
+                              return;
+                            }
+                            await fetch(`/api/competitors/${itemId}/crawl`, { method: "POST", credentials: "include" });
                           }}
                           testIdPrefix="analysis-source-freshness"
                         />

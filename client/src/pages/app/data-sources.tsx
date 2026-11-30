@@ -33,6 +33,7 @@ import AppLayout from "@/components/layout/AppLayout";
 import { useToast } from "@/hooks/use-toast";
 import StalenessDot from "@/components/ui/StalenessDot";
 import DataFreshnessBar from "@/components/DataFreshnessBar";
+import { describeSocialRefresh, hasSocialProfile, refreshCompetitorSocial, refreshCompetitorsSocial } from "@/lib/social-refresh";
 
 interface SocialMetrics {
   platform: string;
@@ -391,25 +392,22 @@ export default function DataSourcesPage() {
   const refreshSocial = async (entityId: string) => {
     setRefreshingSocial(prev => new Set(prev).add(entityId));
     try {
-      await fetch(`/api/competitors/${entityId}/refresh-social`, { method: "POST", credentials: "include" });
-      toast({ title: "Social refresh started", description: "Social profile update queued" });
+      await refreshCompetitorSocial(entityId);
+      toast({ title: "Social data refreshed", description: "Social profile updated" });
       queryClient.invalidateQueries({ queryKey: ["/api/competitors"] });
-    } catch {
-      toast({ title: "Error", description: "Failed to refresh social data", variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
     } finally {
       setRefreshingSocial(prev => { const n = new Set(prev); n.delete(entityId); return n; });
     }
   };
 
   const refreshAllSocial = async () => {
-    const withLinkedIn = competitors.filter((c: any) => c.linkedInUrl);
-    const ids = new Set<string>(withLinkedIn.map((c: any) => c.id));
+    const withSocial = competitors.filter((c: any) => hasSocialProfile(c));
+    const ids = new Set<string>(withSocial.map((c: any) => c.id));
     setRefreshingSocial(ids);
     try {
-      for (const c of withLinkedIn) {
-        await fetch(`/api/competitors/${c.id}/refresh-social`, { method: "POST", credentials: "include" });
-      }
-      toast({ title: "Social refresh started", description: `Queued ${withLinkedIn.length} social profiles` });
+      toast(describeSocialRefresh(await refreshCompetitorsSocial(competitors)));
       queryClient.invalidateQueries({ queryKey: ["/api/competitors"] });
     } catch {
       toast({ title: "Error", description: "Failed to refresh social data", variant: "destructive" });
