@@ -77,6 +77,20 @@ async function openDetail() {
 }
 
 describe("skipped recipient reporting", () => {
+  it("ignores missing addresses and case duplicates in legacy recipient counts", async () => {
+    const oldSend = { ...emptySend, totalRecipients: 0, selectedRecipientCount: undefined };
+    setup([oldSend], {
+      ...oldSend,
+      recipients: [
+        recipient("null", "", { email: null }), recipient("empty", ""),
+        recipient("space", "   "), recipient("mixed", " One@Example.com "),
+        recipient("duplicate", "one@example.com"),
+      ],
+    });
+    await openDetail();
+    expect((await screen.findByTestId("stat-selected-send-1")).textContent).toBe("1");
+  });
+
   beforeEach(() => {
     runtime.context = JSON.stringify(["tenant-a", "market-a"]);
     window.history.replaceState({}, "", "/");

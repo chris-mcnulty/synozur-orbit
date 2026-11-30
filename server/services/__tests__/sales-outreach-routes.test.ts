@@ -55,6 +55,8 @@ const { dbQ, makeMockDb } = vi.hoisted(() => {
       insert: mkChain,
       update: mkChain,
       delete: () => ({ where: () => Promise.resolve([]) }),
+      execute: () => Promise.resolve([]),
+      transaction: (callback: (tx: ReturnType<typeof makeMockDb>) => unknown): unknown => callback(makeMockDb()),
     };
   }
 
@@ -1557,6 +1559,7 @@ describe("sales-outreach routes", () => {
       expect(updateContactPersonFields).toHaveBeenCalledWith(
         "contact-7",
         expect.objectContaining({ firstName: "Mary Ann", lastName: "Smith-Jones" }),
+        expect.objectContaining({ execute: expect.any(Function) }),
       );
       expect(vi.mocked(updateContactPersonFields).mock.calls[0][1]).not.toHaveProperty("name");
     });
@@ -1574,6 +1577,7 @@ describe("sales-outreach routes", () => {
       expect(updateContactPersonFields).toHaveBeenCalledWith(
         "contact-7",
         expect.objectContaining({ name: "Mary Ann Smith" }),
+        expect.objectContaining({ execute: expect.any(Function) }),
       );
     });
 
@@ -1591,6 +1595,7 @@ describe("sales-outreach routes", () => {
       expect(updateContactPersonFields).toHaveBeenCalledWith(
         "contact-7",
         expect.objectContaining({ firstName: null, lastName: null, email: "pat@example.com", title: "CFO" }),
+        expect.objectContaining({ execute: expect.any(Function) }),
       );
       expect(vi.mocked(updateContactPersonFields).mock.calls[0][1]).not.toHaveProperty("name");
     });

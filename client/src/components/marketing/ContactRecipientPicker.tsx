@@ -7,10 +7,10 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Search, X } from "lucide-react";
+import type { MarketingContact as StoredMarketingContact } from "@shared/schema";
+import { normalizeRecipientEmail, uniqueRecipientEmails } from "@/lib/email-recipients";
 
-export interface MarketingContact {
-  id: string;
-  email: string;
+export interface MarketingContact extends Pick<StoredMarketingContact, "id" | "email"> {
   firstName?: string | null;
   lastName?: string | null;
   name?: string | null;
@@ -89,14 +89,35 @@ export default function ContactRecipientPicker({
   const pageCount = query.data?.pagination?.totalPages ?? query.data?.pagination?.pageCount ?? 1;
   const hasNextPage = query.data?.pagination?.hasNextPage ?? page < pageCount;
 
+  // Refresh selected rows from loaded results, but retain other search pages.
+  // A cleared/changed email must not remain in the parent's test-send payload.
+  useEffect(() => {
+    const loaded = new Map(contacts.map(contact => [contact.id, contact]));
+    const retained = new Map(selectedRecordsRef.current.map(contact => [contact.id, contact]));
+    const nextIds = selectedIds.filter(id => !loaded.has(id) || normalizeRecipientEmail(loaded.get(id)?.email));
+    const nextRecords = nextIds.flatMap(id => {
+      const contact = loaded.get(id) ?? retained.get(id);
+      return contact && normalizeRecipientEmail(contact.email) ? [contact] : [];
+    });
+    if (JSON.stringify(nextRecords) !== JSON.stringify(selectedRecordsRef.current)) {
+      selectedRecordsRef.current = nextRecords;
+      setSelectedRecords(nextRecords);
+      onSelectedContactsChange?.(nextRecords);
+    }
+    if (nextIds.length !== selectedIds.length) onSelectedIdsChange(nextIds);
+  }, [contacts, selectedIds, onSelectedIdsChange, onSelectedContactsChange]);
+
   const toggleContact = (id: string, checked: boolean) => {
     const contact = contacts.find(item => item.id === id);
+    if (checked && (!contact || !normalizeRecipientEmail(contact.email))) return;
     const nextIds = checked ? [...new Set([...selectedIds, id])] : selectedIds.filter(item => item !== id);
-    const priorRecords = selectedRecordsRef.current;
+    const priorRecords = selectedRecordsRef.current.filter(item => selectedSet.has(item.id) && normalizeRecipientEmail(item.email));
     const nextRecords = checked
       ? contact ? [...priorRecords.filter(item => item.id !== id), contact] : priorRecords
       : priorRecords.filter(item => nextIds.includes(item.id));
-    if (mode === "test" && checked && new Set([...typedEmails, ...nextRecords.map(item => item.email.toLowerCase())]).size > 10) return;
+    if (checked && (mode === "test"
+      ? uniqueRecipientEmails([...typedEmails, ...nextRecords.map(item => item.email)]).length > 10
+      : nextIds.length > 500)) return;
     selectedRecordsRef.current = nextRecords.filter(item => nextIds.includes(item.id));
     setSelectedRecords(selectedRecordsRef.current);
     onSelectedIdsChange(nextIds);
@@ -104,15 +125,16 @@ export default function ContactRecipientPicker({
   };
   const addTypedEmails = () => {
     const parsed = parseRecipientEmails(emailDraft);
-    const allRecipients = new Set([...typedEmails, ...selectedRecordsRef.current.map(item => item.email.toLowerCase()), ...parsed.emails]);
-    if (!parsed.emails.length || parsed.invalid.length || allRecipients.size > 10) return;
-    onTypedEmailsChange?.([...new Set([...typedEmails, ...parsed.emails])]);
+    const allRecipients = uniqueRecipientEmails([...typedEmails, ...selectedRecordsRef.current.map(item => item.email), ...parsed.emails]);
+    if (!parsed.emails.length || parsed.invalid.length || allRecipients.length > 10) return;
+    onTypedEmailsChange?.(uniqueRecipientEmails([...typedEmails, ...parsed.emails]));
     setEmailDraft("");
   };
   const parsedDraft = parseRecipientEmails(emailDraft);
   const invalidDraft = parsedDraft.invalid.length > 0;
-  const recipientCount = new Set([...typedEmails, ...selectedRecords.map(item => item.email.toLowerCase())]).size;
-  const emailLimit = new Set([...typedEmails, ...selectedRecords.map(item => item.email.toLowerCase()), ...parsedDraft.emails]).size > 10;
+  const recipientEmails = uniqueRecipientEmails([...typedEmails, ...selectedRecords.filter(item => selectedSet.has(item.id)).map(item => item.email)]);
+  const recipientCount = recipientEmails.length;
+  const emailLimit = uniqueRecipientEmails([...recipientEmails, ...parsedDraft.emails]).length > 10;
 
   return (
     <section className={`space-y-3 ${className}`} aria-label="Choose email recipients">
@@ -144,15 +166,16 @@ export default function ContactRecipientPicker({
       ) : (
         <div className="divide-y rounded-md border">
           {contacts.map(contact => {
-            const displayName = contact.name || [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.email;
+            const email = normalizeRecipientEmail(contact.email);
+            const displayName = contact.name || [contact.firstName, contact.lastName].filter(Boolean).join(" ") || email || "Unnamed contact";
             return (
-              <label key={contact.id} className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-muted/40">
-                <Checkbox checked={selectedSet.has(contact.id)} disabled={!selectedSet.has(contact.id) && (mode === "test"
-                  ? new Set([...typedEmails, ...selectedRecords.map(item => item.email.toLowerCase()), contact.email.toLowerCase()]).size > 10
-                  : selectedIds.length >= 500)} onCheckedChange={value => toggleContact(contact.id, value === true)} />
+              <label key={contact.id} className={`flex items-center gap-3 px-3 py-2.5 ${email ? "cursor-pointer hover:bg-muted/40" : "cursor-not-allowed"}`}>
+                <Checkbox checked={!!email && selectedSet.has(contact.id)} disabled={!email || (!selectedSet.has(contact.id) && (mode === "test"
+                  ? uniqueRecipientEmails([...recipientEmails, email]).length > 10
+                  : selectedIds.length >= 500))} onCheckedChange={value => toggleContact(contact.id, value === true)} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{displayName}</span>
-                  <span className="block truncate font-mono text-xs text-muted-foreground">{contact.email}</span>
+                  <span className="block truncate font-mono text-xs text-muted-foreground">{email || (contact.email?.trim() ? "Invalid email address — cannot receive email" : "No email address — cannot receive email")}</span>
                 </span>
                 {contact.company && <span className="hidden max-w-36 truncate text-xs text-muted-foreground sm:block">{contact.company}</span>}
               </label>
@@ -185,13 +208,13 @@ export default function ContactRecipientPicker({
       {mode === "test" && (
         <div className="space-y-2 border-t pt-3">
           <label className="text-sm font-medium" htmlFor="test-recipient-addresses">Additional test addresses</label>
-          <p className="text-xs text-muted-foreground">Optional; up to 10 typed addresses. Separate with commas, spaces, or new lines.</p>
+          <p className="text-xs text-muted-foreground">Optional; up to 10 total test recipients, including selected contacts. Separate with commas, spaces, or new lines.</p>
           <div className="flex gap-2">
             <Input id="test-recipient-addresses" value={emailDraft} onChange={event => setEmailDraft(event.target.value)} placeholder="reviewer@example.com" onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addTypedEmails(); } }} />
             <Button type="button" variant="outline" onClick={addTypedEmails} disabled={!emailDraft.trim() || invalidDraft || emailLimit}>Add</Button>
           </div>
           {invalidDraft && <p className="text-xs text-destructive">Check address format: {parsedDraft.invalid.join(", ")}</p>}
-          {emailLimit && <p className="text-xs text-destructive">A test can include at most 10 typed addresses.</p>}
+          {emailLimit && <p className="text-xs text-destructive">A test can include at most 10 total recipients.</p>}
           {typedEmails.length > 0 && <div className="flex flex-wrap gap-1.5">{typedEmails.map(email => (
             <Badge key={email} variant="secondary" className="gap-1 font-mono text-xs">{email}<button type="button" aria-label={`Remove ${email}`} onClick={() => onTypedEmailsChange?.(typedEmails.filter(value => value !== email))}><X className="h-3 w-3" /></button></Badge>
           ))}</div>}
