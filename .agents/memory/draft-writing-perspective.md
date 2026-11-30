@@ -15,3 +15,9 @@ Changing the narrator is not permission to replace the brand. First-person, comp
 **Why:** On 2026-11-28 the user explicitly said that “changing a social post to first person shouldn't give up the rest of the brand,” while approving future Cascadia generation improvements.
 
 **How to apply:** Treat perspective as an independent narrator override over the complete configured voice, never as a generic personal-brand preset or a substitute for the account's other saved choices.
+
+Correcting a generated batch's narrator must be a bulk, text-only operation, not instructions to open and rewrite each post individually.
+
+**Why:** The user rejected per-post correction for a batch of roughly 100 drafts; batch generation must have a practical batch correction workflow.
+
+**How to apply:** Preserve each post's images, schedule, links, hashtags and full account voice. Review corrections together and keep them as drafts; changing narrator does not authorize delivery or rewriting historical posts.
