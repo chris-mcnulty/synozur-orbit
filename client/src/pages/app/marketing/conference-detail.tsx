@@ -186,6 +186,8 @@ interface ConferenceBackground {
   name?: string | null;
   fileUrl: string;
   fileType?: string | null;
+  categoryName?: string | null;
+  createdAt?: string | null;
 }
 interface Conference {
   id: string;
@@ -245,6 +247,8 @@ interface BrandAsset {
   fileUrl?: string | null;
   fileType?: string | null;
   status?: string;
+  categoryName?: string | null;
+  createdAt?: string | null;
 }
 
 async function uploadFile(file: File): Promise<string> {
@@ -1453,7 +1457,7 @@ function GraphicsTab({
             </Button>
               <div className="flex min-w-[250px] flex-1 gap-2">
                 <ArtworkChoicePicker label="Add from Visual Assets" options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({
-                  id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image",
+                  id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image", categoryName: asset.categoryName, createdAt: asset.createdAt,
                 }))} selectedId={libraryAssetId} onSelect={setLibraryAssetId} emptyLabel="No image assets available." />
                 <Button variant="outline" size="sm" onClick={addLibraryAnchor} disabled={!libraryAssetId || activeAnchors.length >= 20}>
                   Add library image
@@ -1492,7 +1496,7 @@ function GraphicsTab({
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <Label className="text-xs">Replace from Visual Assets</Label>
                       <ArtworkChoicePicker label="Replace from Visual Assets" options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({
-                        id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image",
+                        id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image", categoryName: asset.categoryName, createdAt: asset.createdAt,
                       }))} onSelect={(assetId) => { void replaceAnchorFromLibrary(img.id, assetId); }} emptyLabel="No image assets available." />
                     </div>
                     {img.renderDirty && <p className="text-amber-700">Not ready for generation. Upload this image again as a new pool choice.</p>}
@@ -1704,7 +1708,7 @@ function ImageSlot({
             <Label className="text-xs">Background template (from Brand Library)</Label>
             <ArtworkChoicePicker
               label="Choose a branded background"
-              options={templates.filter((t) => !!t.fileUrl).map((t) => ({ id: t.id, name: t.name, url: t.fileUrl!, source: "Brand Library", details: t.fileType || "Image" }))}
+              options={templates.filter((t) => !!t.fileUrl).map((t) => ({ id: t.id, name: t.name, url: t.fileUrl!, source: "Brand Library", details: t.fileType || "Image", categoryName: t.categoryName, createdAt: t.createdAt }))}
               selectedId={templateId}
               onSelect={setTemplateId}
               emptyLabel="No image assets found."
@@ -1722,14 +1726,14 @@ function ImageSlot({
               <p className="text-xs text-destructive">The selected source was removed. Choose another source or explicitly use the branded gradient.</p>}
             <ArtworkChoicePicker
               label="Brand Library background (optional)"
-              options={templates.filter((t) => !!t.fileUrl).map((t) => ({ id: t.id, name: t.name, url: t.fileUrl!, source: "Brand Library", details: t.fileType || "Image" }))}
+              options={templates.filter((t) => !!t.fileUrl).map((t) => ({ id: t.id, name: t.name, url: t.fileUrl!, source: "Brand Library", details: t.fileType || "Image", categoryName: t.categoryName, createdAt: t.createdAt }))}
               selectedId={templateId}
               onSelect={(value) => { setTemplateId(value); setBackgroundId(""); setSourceImageId(""); }}
               emptyLabel="No image assets found."
             />
             <ArtworkChoicePicker
               label="Event background (optional)"
-              options={backgrounds.map((bg) => ({ id: bg.id, name: bg.name || bg.fileUrl.split("/").pop() || bg.id, url: bg.fileUrl, source: "Event background", details: bg.fileType || "Background" }))}
+              options={backgrounds.map((bg) => ({ id: bg.id, name: bg.name || bg.fileUrl.split("/").pop() || bg.id, url: bg.fileUrl, source: "Event background", details: bg.fileType || "Background", categoryName: bg.categoryName, createdAt: bg.createdAt }))}
               selectedId={backgroundId}
               onSelect={(value) => { setBackgroundId(value); setTemplateId(""); setSourceImageId(""); }}
               emptyLabel="No event backgrounds available."
@@ -1737,7 +1741,7 @@ function ImageSlot({
             <ArtworkChoicePicker
               label="Use another event image (optional)"
               options={sourceImages.filter((candidate) => candidate.id !== image?.id && !!candidate.fileUrl && !candidate.renderDirty && !candidate.renderError).map((candidate) => ({
-                id: candidate.id, name: candidate.name || `Event image ${candidate.id.slice(0, 6)}`, url: candidate.fileUrl!, source: candidate.source, details: `${candidate.role} · added ${new Date(candidate.createdAt).toLocaleDateString()}`,
+                id: candidate.id, name: candidate.name || `Event image ${candidate.id.slice(0, 6)}`, url: candidate.fileUrl!, source: candidate.source, details: candidate.role, createdAt: candidate.createdAt,
               }))}
               selectedId={sourceImageId}
               onSelect={(value) => { setSourceImageId(value); setTemplateId(""); setBackgroundId(""); }}
@@ -1765,7 +1769,7 @@ function ImageSlot({
             <Label className="text-xs">Or select an original from Visual Assets</Label>
             <ArtworkChoicePicker
               label="Select an original from Visual Assets"
-              options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({ id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image" }))}
+              options={templates.filter((asset) => !!asset.fileUrl).map((asset) => ({ id: asset.id, name: asset.name, url: asset.fileUrl!, source: "Visual Assets", details: asset.fileType || "Image", categoryName: asset.categoryName, createdAt: asset.createdAt }))}
               selectedId={image?.brandAssetId}
               onSelect={onSelectLibraryImage}
               emptyLabel="No image assets available."

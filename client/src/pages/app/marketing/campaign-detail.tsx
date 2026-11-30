@@ -3,6 +3,7 @@ import { rollupPosts, batchSourceOf } from "@shared/social-rollup";
 import { isUnusedSocialPost } from "@shared/unused-social-posts";
 import { deriveBulkDeliveryScope, postPassesScopeFilters as _postPassesScopeFilters } from "@/lib/bulk-delivery-scope";
 import { OptimizedThumbnail, thumbnailUrl, buildSrcSet } from "@/components/ui/optimized-thumbnail";
+import { VisualAssetBrowser } from "@/components/marketing/VisualAssetBrowser";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -489,7 +490,6 @@ export default function CampaignDetailPage() {
   const [variantsPerPlatform, setVariantsPerPlatform] = useState<number | null>(null);
   const [onePostPerAsset, setOnePostPerAsset] = useState(false);
   const BRAND_PAGE_SIZE = 12;
-  const [pickerCategoryFilter, setPickerCategoryFilter] = useState<string>("all");
   const [pickerPage, setPickerPage] = useState(0);
   const [pickerTab, setPickerTab] = useState<"brand" | "content" | "upload">("brand");
   const [pickerUploadFile, setPickerUploadFile] = useState<File | null>(null);
@@ -547,7 +547,7 @@ export default function CampaignDetailPage() {
     setSelectedBrandImageIds([]); setSelectedPersonaIds([]);
     setImagePickerPostId(null); setLightboxImage(null);
     setPendingPickerChoice(null); setPendingGenerationImageId(null);
-    setPickerTab("brand"); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); setPickerPage(0);
+    setPickerTab("brand"); setPickerContentCategoryFilter("all"); setPickerPage(0);
     setGenerateDialogOpen(false); setQuickGenerateOpen(false);
   }, [contextSnapshot]);
 
@@ -5691,7 +5691,7 @@ export default function CampaignDetailPage() {
       )}
 
       {/* Image Override Picker Dialog — brand assets + content assets */}
-      <Dialog open={!!imagePickerPostId} onOpenChange={v => { if (!v) { setImagePickerPostId(null); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); setPickerPage(0); setPickerTab("brand"); setPickerShowAll(false); setPickerUploadFile(null); setPickerUploadPreview(null); setPickerUploadAlt(""); setPickerUploadResult(null); setPickerUploadError(null); setPendingPickerChoice(null); } }}>
+      <Dialog open={!!imagePickerPostId} onOpenChange={v => { if (!v) { setImagePickerPostId(null); setPickerContentCategoryFilter("all"); setPickerPage(0); setPickerTab("brand"); setPickerShowAll(false); setPickerUploadFile(null); setPickerUploadPreview(null); setPickerUploadAlt(""); setPickerUploadResult(null); setPickerUploadError(null); setPendingPickerChoice(null); } }}>
         <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Choose Image</DialogTitle>
@@ -5746,14 +5746,14 @@ export default function CampaignDetailPage() {
             <div className="flex rounded-md border overflow-hidden" data-testid="picker-tab-toggle">
               <button
                 className={`flex-1 py-1.5 text-xs font-medium transition-colors ${pickerTab === "brand" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground"}`}
-                onClick={() => { setPickerTab("brand"); setPickerPage(0); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); }}
+                onClick={() => { setPickerTab("brand"); setPickerPage(0); setPickerContentCategoryFilter("all"); }}
                 data-testid="button-picker-tab-brand"
               >
                 Brand Assets
               </button>
               <button
                 className={`flex-1 py-1.5 text-xs font-medium transition-colors border-l ${pickerTab === "content" ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground"}`}
-                onClick={() => { setPickerTab("content"); setPickerPage(0); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); }}
+                onClick={() => { setPickerTab("content"); setPickerPage(0); setPickerContentCategoryFilter("all"); }}
                 data-testid="button-picker-tab-content"
               >
                 Content Library
@@ -5774,79 +5774,30 @@ export default function CampaignDetailPage() {
                 return <p className="text-sm text-muted-foreground text-center py-4">No brand assets available. Add images in Visual/Brand Assets first.</p>;
               }
               const pinnedBrandAssetIds = new Set((campaign?.pinnedBrandAssets ?? []).map(p => p.brandAssetId));
-              const campaignFirst = imageAssets.filter(ba => pinnedBrandAssetIds.has(ba.id));
-              const displayList = pickerShowAll || campaignFirst.length === 0 ? imageAssets : campaignFirst;
-              const pickerCategories = [...new Set(displayList.map(ba => ba.categoryName).filter(Boolean))] as string[];
-              const filtered = pickerCategoryFilter === "all" ? displayList : displayList.filter(ba => ba.categoryName === pickerCategoryFilter);
-              const totalPages = Math.ceil(filtered.length / BRAND_PAGE_SIZE);
-              const paged = filtered.slice(pickerPage * BRAND_PAGE_SIZE, (pickerPage + 1) * BRAND_PAGE_SIZE);
+              const browserAssets = imageAssets.map(ba => ({
+                id: ba.id,
+                name: ba.name,
+                url: ba.fileUrl || ba.url || "",
+                source: "Brand asset",
+                categoryName: ba.categoryName,
+                createdAt: ba.createdAt,
+              }));
               return (
-                <div className="space-y-3">
-                  {campaignFirst.length > 0 && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">
-                        {pickerShowAll ? `All ${imageAssets.length} brand assets` : `${campaignFirst.length} pinned to this campaign`}
-                      </span>
-                      <button
-                        className="text-xs text-primary hover:underline"
-                        onClick={() => { setPickerShowAll(s => !s); setPickerPage(0); setPickerCategoryFilter("all"); }}
-                        data-testid="button-picker-show-all-brand"
-                      >
-                        {pickerShowAll ? "Show campaign only" : `Show all ${imageAssets.length}`}
-                      </button>
-                    </div>
-                  )}
-                  {pickerCategories.length > 1 && (
-                    <Select value={pickerCategoryFilter} onValueChange={v => { setPickerCategoryFilter(v); setPickerPage(0); }}>
-                      <SelectTrigger className="h-8 text-xs" data-testid="select-picker-category">
-                        <SelectValue placeholder="All categories" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All categories ({displayList.length})</SelectItem>
-                        {pickerCategories.sort().map(cat => (
-                          <SelectItem key={cat} value={cat}>{cat} ({displayList.filter(a => a.categoryName === cat).length})</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                  <div className="grid grid-cols-2 gap-2">
-                    {paged.map(ba => (
-                      <div
-                        key={ba.id}
-                        className={`border rounded-lg p-2 transition-colors ${posts.find(post => post.id === imagePickerPostId)?.overrideBrandAssetId === ba.id ? "border-primary ring-2 ring-primary/30" : pinnedBrandAssetIds.has(ba.id) ? "ring-1 ring-primary/30" : ""}`}
-                      >
-                        <button
-                          type="button"
-                          className="w-full text-left hover:border-primary"
-                          onClick={() => {
-                            setPendingPickerChoice({ type: "brand", assetId: ba.id });
-                            setLightboxImage(ba.fileUrl || ba.url || "");
-                        }}
-                        data-testid={`button-brand-asset-${ba.id}`}
-                      >
-                        <OptimizedThumbnail
-                          src={ba.fileUrl || ba.url || ""}
-                          alt={ba.name}
-                          containerClassName="rounded"
-                        />
-                        <p className="text-xs mt-1 truncate">{ba.name}</p>
-                        <p className="text-[10px] text-muted-foreground truncate">Brand asset · {ba.categoryName || "Uncategorized"} · ID {ba.id}{ba.createdAt ? ` · ${new Date(ba.createdAt).toLocaleDateString()}` : ""}</p>
-                        {posts.find(post => post.id === imagePickerPostId)?.overrideBrandAssetId === ba.id && <p className="mt-1 text-[10px] font-semibold text-primary">Current override</p>}
-                        </button>
-                        <Button type="button" size="sm" variant="ghost" className="mt-1 h-7 w-full text-xs" onClick={() => setLightboxImage(ba.fileUrl || ba.url || "")}>
-                          Inspect full-size
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                  {totalPages > 1 && (
-                    <div className="flex items-center justify-between pt-1">
-                      <Button variant="outline" size="sm" disabled={pickerPage === 0} onClick={() => setPickerPage(p => p - 1)} data-testid="button-picker-prev">Previous</Button>
-                      <span className="text-xs text-muted-foreground">Page {pickerPage + 1} of {totalPages}</span>
-                      <Button variant="outline" size="sm" disabled={pickerPage >= totalPages - 1} onClick={() => setPickerPage(p => p + 1)} data-testid="button-picker-next">Next</Button>
-                    </div>
-                  )}
-                </div>
+                <VisualAssetBrowser
+                  options={browserAssets}
+                  pageSize={BRAND_PAGE_SIZE}
+                  pinnedIds={pinnedBrandAssetIds}
+                  pinnedScope
+                  selectedId={posts.find(post => post.id === imagePickerPostId)?.overrideBrandAssetId}
+                  emptyLabel="No brand assets available. Add images in Visual/Brand Assets first."
+                  testIdPrefix="brand-asset"
+                  currentChoiceLabel="Current override"
+                  onItemClick={asset => {
+                    setPendingPickerChoice({ type: "brand", assetId: asset.id });
+                    setLightboxImage(asset.url);
+                  }}
+                  onInspect={asset => setLightboxImage(asset.url)}
+                />
               );
             })()}
 
