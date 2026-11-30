@@ -97,6 +97,7 @@ import { storage, type ContextFilter } from "../storage";
 import { completeForFeature } from "../services/ai-provider";
 import { extractContentFromUrl, generateContentSummary, loadGroundingContext } from "../services/content-extraction";
 import { refreshCampaignSourceAssets } from "../services/campaign-source-refresh";
+import { socialGenerationErrorMessage } from "@shared/social-generation-error";
 import { loadStrategicContext, formatStrategicContextForPrompt, formatPersonaContextForPrompt, formatFoundingSignalsForPrompt } from "../services/strategic-context";
 import { loadCampaignGenerationSupplementalContext } from "../services/campaign-generation-context";
 import { captureFoundingSignals } from "../services/founding-signals";
@@ -4673,7 +4674,10 @@ Return ONLY a valid JSON object (no markdown fences) with:
       if (!campaign.postGenerationJobId) return res.json({ status: "idle" });
       const [job] = await db.select().from(scheduledJobRuns)
         .where(eq(scheduledJobRuns.id, campaign.postGenerationJobId));
-      res.json({ status: job?.status ?? "unknown", jobId: campaign.postGenerationJobId });
+      res.json({
+        status: job?.status ?? "unknown", jobId: campaign.postGenerationJobId,
+        error: job?.status === "failed" ? socialGenerationErrorMessage(job.errorMessage) : null,
+      });
     } catch (err: any) {
       console.error("[Generate Posts Status Error]", err.message);
       res.status(500).json({ error: "Failed to get post generation status" });

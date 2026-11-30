@@ -14,6 +14,8 @@ vi.mock("../writing-perspective", () => ({
 import { completeForFeature } from "../ai-provider";
 import { generateInterviewSocialPosts } from "../brief-interview-service";
 import { repurposeAsset, repurposeMultiFormat } from "../repurpose-service";
+import { finalizeSocialCopy, getPlatformGuide } from "../social-post-engine";
+import { socialCopyLength } from "../social-copy-length";
 import type { ContentAsset } from "@shared/schema";
 
 const ai = vi.mocked(completeForFeature);
@@ -27,6 +29,25 @@ const asset = {
 beforeEach(() => ai.mockReset());
 
 describe("social generation quality integration", () => {
+  it("finishes an overlength campaign X variant with its campaign hashtags intact", async () => {
+    const url = "https://example.com/event";
+    const tooLong = `Join 9 speakers. ${"a".repeat(260)} ${url}`;
+    const final = `Join 9 speakers for the roundtable. ${url}`;
+    ai.mockResolvedValueOnce(reply(tooLong)).mockResolvedValueOnce(reply(final));
+    const result = await finalizeSocialCopy({
+      content: tooLong, hashtags: ["TribalNet", "Minburn"], platform: "twitter",
+      tenantDomain: asset.tenantDomain,
+    });
+    expect(result).toEqual({ content: final, hashtags: ["TribalNet", "Minburn"] });
+    expect(socialCopyLength(result.content, "twitter", result.hashtags)).toBeLessThanOrEqual(280);
+    expect(ai).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives the X alias the same short-form generation guidance as Twitter", () => {
+    expect(getPlatformGuide("x")).toBe(getPlatformGuide("twitter"));
+    expect(getPlatformGuide("x")).toContain("280");
+  });
+
   it("repairs interview posts before returning them", async () => {
     ai.mockResolvedValueOnce(reply(JSON.stringify({ posts: [{ platform: "linkedin", content: bad }] })))
       .mockResolvedValueOnce(reply(good));

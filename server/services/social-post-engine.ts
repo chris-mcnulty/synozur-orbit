@@ -132,7 +132,7 @@ export function getPlatformGuide(platform: string): string {
     instagram: INSTAGRAM_EDITORIAL_GUIDE,
     facebook: "Friendly and informative. 100-250 words. End with a plain CTA, not a rhetorical question. Include the source URL once — never repeat it.",
   };
-  return guides[platform] ?? "Professional and engaging. Clear call to action.";
+  return guides[platform === "x" ? "twitter" : platform] ?? "Professional and engaging. Clear call to action.";
 }
 
 function deduplicateUrls(text: string): string {

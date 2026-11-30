@@ -1198,7 +1198,7 @@ export default function CampaignDetailPage() {
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
-  const { data: jobStatus } = useQuery<{ status: string }>({
+  const { data: jobStatus } = useQuery<{ status: string; error?: string | null }>({
     queryKey: [`/api/campaigns/${id}/generate-posts-status`],
     queryFn: async () => {
       const r = await fetch(`/api/campaigns/${id}/generate-posts-status`, { credentials: "include" });
@@ -3825,7 +3825,7 @@ export default function CampaignDetailPage() {
                 <AlertCircle className="w-5 h-5 text-destructive shrink-0" />
                 <div className="flex-1">
                   <p className="text-sm font-medium">Post generation failed</p>
-                  <p className="text-xs text-muted-foreground">Something went wrong. Try generating again.</p>
+                  <p className="text-xs text-muted-foreground">{jobStatus.error || "Post generation could not finish. Try generating again."}</p>
                 </div>
               </div>
             )}
