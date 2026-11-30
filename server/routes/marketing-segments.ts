@@ -36,6 +36,7 @@ import { selectedContactIdsSchema } from "@shared/audience-selection";
 import { editStaticSegmentMembers, freezeSegment } from "../services/static-segment-service";
 import { activeContact } from "../services/contact-management";
 import { contactChangeActor } from "../services/contact-change-history";
+import { registerHubspotAudienceImportRoutes } from "./hubspot-audience-imports";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -87,6 +88,7 @@ async function guardSegmentsAdmin(req: Request, res: Response): Promise<string |
 // ─── Registration ─────────────────────────────────────────────────────────────
 
 export function registerMarketingSegmentsRoutes(app: Express): void {
+  registerHubspotAudienceImportRoutes(app);
 
   // ── GET /api/marketing-segments ──────────────────────────────────────────
   app.get("/api/marketing-segments", async (req: Request, res: Response) => {

@@ -2184,7 +2184,7 @@ function HubspotIntegrationSection({ tenantPlan }: { tenantPlan?: string }) {
   const enrichmentFailed = enrichment?.status === "failed" || (enrichment?.failed ?? 0) > 0;
 
   return (
-    <div className="space-y-4" data-testid="section-hubspot-integration">
+    <div id="hubspot-integration" className="space-y-4" data-testid="section-hubspot-integration">
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1">
           <Label className="text-base">HubSpot CRM</Label>

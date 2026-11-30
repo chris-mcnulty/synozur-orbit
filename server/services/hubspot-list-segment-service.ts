@@ -21,7 +21,7 @@
  */
 
 import { db } from "../db";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import {
   marketingSegments,
   marketingSegmentMembers,
@@ -33,6 +33,16 @@ import { normaliseEmail } from "./marketing-contact-service";
 import { enqueue } from "./job-queue";
 import { targetableContact, withContactIdentityLock } from "./contact-management";
 import { reconcileSegmentMembership } from "./segment-membership-reconciliation";
+
+type ImportTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export interface HubspotImportCounts { created: number; updated: number; skipped: number; failed: number; processed: number; total: number }
+export interface HubspotImportHooks {
+  readMembers?: (tenant: string, listId: string, max: number) => Promise<import("./hubspot-integration").HubspotContactLite[]>;
+  /** Fence every write against a durable job claim. Called inside its transaction. */
+  checkClaim(tx: ImportTx): Promise<void>;
+  progress(counts: HubspotImportCounts): Promise<void>;
+  finalize(tx: ImportTx, contactIds: string[], counts: HubspotImportCounts): Promise<void>;
+}
 
 export const HUBSPOT_LIST_SEGMENT_SOURCE = "hubspot_list";
 
@@ -56,7 +66,9 @@ export async function ensureHubspotListSegment(opts: {
   listName: string;
   createdBy: string;
 }): Promise<{ segment: MarketingSegment; created: boolean }> {
-  const [existing] = await db
+  return db.transaction(async tx => {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${opts.tenantDomain + ":hubspot-mirror:" + opts.listId},0))`);
+  const [existing] = await tx
     .select()
     .from(marketingSegments)
     .where(
@@ -69,7 +81,7 @@ export async function ensureHubspotListSegment(opts: {
   if (existing) {
     // Keep the display name in step with HubSpot renames.
     if (opts.listName && existing.hubspotListName !== opts.listName) {
-      const [updated] = await db
+       const [updated] = await tx
         .update(marketingSegments)
         .set({ hubspotListName: opts.listName, updatedAt: new Date() })
         .where(eq(marketingSegments.id, existing.id))
@@ -79,7 +91,7 @@ export async function ensureHubspotListSegment(opts: {
     return { segment: existing, created: false };
   }
 
-  const [segment] = await db
+  const [segment] = await tx
     .insert(marketingSegments)
     .values({
       tenantDomain: opts.tenantDomain,
@@ -97,6 +109,7 @@ export async function ensureHubspotListSegment(opts: {
     })
     .returning();
   return { segment, created: true };
+  });
 }
 
 /**
@@ -106,12 +119,12 @@ export async function ensureHubspotListSegment(opts: {
  * fields are untouched by design — see upsertContact), then replaces the
  * materialised membership so removals reconcile too. Returns member count.
  */
-export async function syncHubspotListSegment(segment: MarketingSegment): Promise<number> {
+export async function syncHubspotListSegment(segment: MarketingSegment, hooks?: HubspotImportHooks): Promise<number> {
   if (!isHubspotListSegment(segment) || !segment.hubspotListId) {
     throw new Error(`Segment ${segment.id} is not a HubSpot-list-backed segment`);
   }
 
-  await db
+  if (!hooks) await db
     .update(marketingSegments)
     .set({ hubspotSyncStatus: "syncing", updatedAt: new Date() })
     .where(eq(marketingSegments.id, segment.id));
@@ -120,11 +133,14 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     const { listAllContactsFromHubspotList } = await import("./hubspot-integration");
     // Oversized lists fail explicitly (surfaced via hubspotSyncError) rather
     // than importing a silently truncated audience.
-    const hsContacts = await listAllContactsFromHubspotList(
+    const hsContacts = await (hooks?.readMembers || (segment.hubspotListId.startsWith("v3:")
+      ? (await import("./hubspot-list-reader")).readHubspotSegmentMembers : listAllContactsFromHubspotList))(
       segment.tenantDomain,
       segment.hubspotListId,
       HUBSPOT_LIST_IMPORT_MAX,
     );
+    const counts: HubspotImportCounts = { created: 0, updated: 0, skipped: 0, failed: 0, processed: 0, total: hsContacts.length };
+    await hooks?.progress(counts);
 
     // Dedupe by normalised email; contacts without an email can't receive
     // email and are skipped.
@@ -157,14 +173,21 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     const now = new Date();
     for (let i = 0; i < members.length; i += BATCH) {
       const rows = await withContactIdentityLock(segment.tenantDomain, async tx => {
+      await hooks?.checkClaim(tx);
+      const candidates = members.slice(i, i + BATCH);
       const currentManaged = await tx.select().from(marketingContacts).where(and(
         eq(marketingContacts.tenantDomain, segment.tenantDomain),
-        sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL OR ${marketingContacts.metadata}->>'restorationHold' IS NOT NULL)`,
+         or(
+           inArray(marketingContacts.email, candidates.map(([email]) => email)),
+           inArray(marketingContacts.hubspotContactId, candidates.map(([, c]) => c.hubspotContactId)),
+           sql`(${marketingContacts.metadata}->>'emailManuallyManaged'='true' OR ${marketingContacts.metadata}->>'deletedAt' IS NOT NULL OR ${marketingContacts.metadata}->>'restorationHold' IS NOT NULL)`,
+         ),
       ));
-      const batch = members.slice(i, i + BATCH).filter(([email, incoming]) => !currentManaged.some(c => {
+       const batch = candidates.filter(([email, incoming]) => !currentManaged.some(c => {
         const flags = c.metadata as any;
         return ((flags?.deletedAt || flags?.restorationHold) && c.email === email) ||
           (c.hubspotContactId && c.hubspotContactId === incoming.hubspotContactId && c.email !== email) ||
+           (c.email === email && c.hubspotContactId && incoming.hubspotContactId && c.hubspotContactId !== incoming.hubspotContactId) ||
           ((flags?.previousEmails ?? []).includes(email) && c.email !== email);
       }));
       if (!batch.length) return [];
@@ -194,15 +217,35 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
             lastName: sql`COALESCE(excluded.last_name, ${marketingContacts.lastName})`,
             company: sql`COALESCE(excluded.company, ${marketingContacts.company})`,
             jobTitle: sql`COALESCE(excluded.job_title, ${marketingContacts.jobTitle})`,
-            hubspotContactId: sql`COALESCE(excluded.hubspot_contact_id, ${marketingContacts.hubspotContactId})`,
+             hubspotContactId: sql`COALESCE(${marketingContacts.hubspotContactId}, excluded.hubspot_contact_id)`,
             updatedAt: now,
           },
         })
-        .returning({ id: marketingContacts.id });
+        .returning({ id: marketingContacts.id, inserted: sql<boolean>`(xmax = 0)` });
       });
       contactIds.push(...rows.map((r) => r.id));
+      counts.created += rows.filter(r => r.inserted).length;
+      counts.updated += rows.filter(r => !r.inserted).length;
+      counts.processed = Math.min(i + BATCH, members.length);
+      counts.skipped = hsContacts.length - members.length + counts.processed - contactIds.length;
+      await hooks?.progress(counts);
     }
 
+    counts.processed = hsContacts.length;
+    counts.skipped = hsContacts.length - contactIds.length;
+    if (hooks) {
+      await withContactIdentityLock(segment.tenantDomain, async tx => {
+        await hooks.checkClaim(tx);
+        const eligible = await tx.select({ id: marketingContacts.id }).from(marketingContacts).where(and(
+          eq(marketingContacts.tenantDomain, segment.tenantDomain), targetableContact,
+        ));
+        const eligibleIds = new Set(eligible.map(c => c.id));
+        contactIds = contactIds.filter(id => eligibleIds.has(id));
+        counts.skipped = hsContacts.length - contactIds.length;
+        await hooks.finalize(tx, contactIds, counts);
+      });
+      return contactIds.length;
+    }
     const replacedAt = new Date();
     await withContactIdentityLock(segment.tenantDomain, async (tx) => {
       const [current] = await tx.select().from(marketingSegments).where(and(
@@ -234,7 +277,7 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
     console.log(`[HubSpot List Segment] Synced "${segment.name}" (${segment.id}) → ${contactIds.length} members`);
     return contactIds.length;
   } catch (err: any) {
-    await db
+    if (!hooks) await db
       .update(marketingSegments)
       .set({ hubspotSyncStatus: "error", hubspotSyncError: String(err?.message ?? err), updatedAt: new Date() })
       .where(eq(marketingSegments.id, segment.id))

@@ -53,7 +53,7 @@ const { state, makeMockDb } = vi.hoisted(() => {
           onConflictDoUpdate: (conflict: any) => {
             state.contactBatches.push(rows.map((r: any) => ({ ...r, __conflictSet: conflict.set })));
             return {
-              returning: () => Promise.resolve(rows.map(() => ({ id: `c-${++state.idCounter}` }))),
+              returning: () => Promise.resolve(rows.map(() => ({ id: `c-${++state.idCounter}`, inserted: state.idCounter % 2 === 1 }))),
             };
           },
           then: (res: any) => Promise.resolve([]).then(res),
@@ -112,6 +112,36 @@ beforeEach(() => {
 });
 
 describe("syncHubspotListSegment", () => {
+  it("reports created, existing and skipped counts to durable imports, without exposing a destination early", async () => {
+    const readMembers = vi.fn().mockResolvedValue([
+      { hubspotContactId: "1", email: "new@example.com" }, { hubspotContactId: "2", email: "existing@example.com" },
+      { hubspotContactId: "3", email: null }, { hubspotContactId: "4", email: "NEW@example.com" },
+    ]);
+    state.selectQ.push([], [], [{ id: "c-1" }, { id: "c-2" }]);
+    const progress = vi.fn(); const finalize = vi.fn(); const checkClaim = vi.fn();
+    await syncHubspotListSegment(segment, { readMembers, progress, finalize, checkClaim });
+    expect(progress).toHaveBeenLastCalledWith({ created: 1, updated: 1, skipped: 2, failed: 0, processed: 4, total: 4 });
+    expect(finalize).toHaveBeenCalledWith(expect.anything(), ["c-1", "c-2"], expect.objectContaining({ created: 1, updated: 1, skipped: 2 }));
+    expect(checkClaim).toHaveBeenCalledTimes(2);
+    expect(state.memberBatches).toHaveLength(0);
+    expect(state.updates).toHaveLength(0);
+  });
+  it("never upserts a different HubSpot identity over a locally linked email", async () => {
+    const readMembers = vi.fn().mockResolvedValue([{ hubspotContactId: "different-person", email: "shared@example.com" }]);
+    state.selectQ.push([], [{ id: "kept", hubspotContactId: "original-person", email: "shared@example.com" }], []);
+    const finalize = vi.fn();
+    await syncHubspotListSegment(segment, { readMembers, progress: vi.fn(), finalize, checkClaim: vi.fn() });
+    expect(state.contactBatches).toHaveLength(0);
+    expect(finalize).toHaveBeenCalledWith(expect.anything(), [], expect.objectContaining({ skipped: 1 }));
+  });
+  it("fences revoked durable claims before writing contacts", async () => {
+    const readMembers = vi.fn().mockResolvedValue([{ hubspotContactId: "1", email: "new@example.com" }]);
+    state.selectQ.push([]);
+    const finalize = vi.fn();
+    await expect(syncHubspotListSegment(segment, { readMembers, progress: vi.fn(), finalize,
+      checkClaim: vi.fn().mockRejectedValue(new Error("Claim revoked")) })).rejects.toThrow("Claim revoked");
+    expect(state.contactBatches).toHaveLength(0); expect(finalize).not.toHaveBeenCalled();
+  });
   it("batch-upserts members without touching opt-out fields, dedupes, and skips no-email contacts", async () => {
     // Pre-scan managed identities, batch recheck, final targetability recheck.
     state.selectQ.push([], [], [segment], [{ id: "c-1" }, { id: "c-2" }], []);
