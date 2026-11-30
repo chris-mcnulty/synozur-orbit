@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Conference, ConferenceImage, ConferenceSession } from "@shared/schema";
+import { getTableName } from "drizzle-orm";
 
 // Only I/O is mocked: PNG encoding, resizing and SVG compositing use real Sharp.
 const io = vi.hoisted(() => ({
@@ -10,13 +11,16 @@ const io = vi.hoisted(() => ({
   update: vi.fn(),
   save: vi.fn(),
   download: vi.fn(),
+  currentConf: null as any,
+  currentSession: null as any,
 }));
 vi.mock("../../db", () => {
   const db: any = {
-    select: () => ({ from: () => ({ where: (...args: any[]) => {
-      const rows = Promise.resolve(io.where(...args) ?? []);
-      return Object.assign(rows, { limit: () => rows });
-    } }) }),
+    select: () => ({ from: (table: any) => ({ where: (...args: any[]) => ({
+      then: (resolve: any, reject: any) => Promise.resolve(io.where(...args) ?? []).then(resolve, reject),
+      limit: () => Promise.resolve(io.where(...args) ?? []),
+      for: async () => getTableName(table) === "conferences" ? [io.currentConf] : [io.currentSession],
+    }) }) }),
     update: io.update,
     insert: () => ({ values: async () => undefined }),
     transaction: async (fn: any) => fn(db),
@@ -40,7 +44,12 @@ vi.mock("../voice-service", () => ({
   fetchVoiceProfile: vi.fn(), buildSystemPrompt: vi.fn(), parseVariants: vi.fn(),
 }));
 
-import { renderConferenceImage } from "../conference-promotion-service";
+import { renderConferenceImage as renderImage } from "../conference-promotion-service";
+const renderConferenceImage: typeof renderImage = async (image, conf, session) => {
+  io.currentConf = conf;
+  io.currentSession = session;
+  return renderImage(image, conf, session);
+};
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 const eventLogo = fixture("conference-event-logo.svg");
@@ -178,6 +187,32 @@ describe("conference brand rendering regressions", () => {
     expect(svg).toContain("example.com/summit");
     expect(svg).toContain('stop-color="rgba(36,104,172,0.18)"');
     expect(io.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not commit old bytes when a reschedule wins the render race", async () => {
+    rows([tenant], [], [fontAsset]);
+    io.save.mockImplementationOnce(async () => {
+      io.currentConf = { ...conference, startDate: new Date("2026-12-09") };
+    });
+    await expect(renderConferenceImage(image("anchor", { fileUrl: "/public-objects/previous.png" }), conference))
+      .rejects.toThrow("Event details changed during rendering");
+    expect(io.update).not.toHaveBeenCalled();
+  });
+
+  it("does not commit old session bytes when an imported session update wins the race", async () => {
+    rows([tenant], [], [fontAsset]);
+    io.save.mockImplementationOnce(async () => { io.currentSession = { ...session, room: "New venue" }; });
+    await expect(renderConferenceImage(image("session"), conference, session))
+      .rejects.toThrow("Event details changed during rendering");
+    expect(io.update).not.toHaveBeenCalled();
+  });
+
+  it("retains previous bytes if storing a refreshed composite fails", async () => {
+    rows([tenant], [], [fontAsset]);
+    io.save.mockRejectedValueOnce(new Error("storage unavailable"));
+    await expect(renderConferenceImage(image("anchor", { fileUrl: "/public-objects/previous.png" }), conference))
+      .rejects.toThrow("storage unavailable");
+    expect(io.update).not.toHaveBeenCalled();
   });
 
   it.each(["anchor", "session"] as const)("renders a single date for a same-day event (%s)", async (role) => {

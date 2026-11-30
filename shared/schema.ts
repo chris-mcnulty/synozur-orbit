@@ -3685,6 +3685,7 @@ export const conferences = pgTable("conferences", {
   name: text("name").notNull(),
   // Namespaced website origin + source ID; retained across title/URL changes.
   websiteEventId: text("website_event_id"),
+  selectedImageIds: text("selected_image_ids").array(),
   description: text("description"),
   location: text("location"),
   website: text("website"),
@@ -3806,6 +3807,7 @@ export const conferenceImages = pgTable("conference_images", {
   renderDirty: boolean("render_dirty").notNull().default(false),
   renderError: text("render_error"),
   renderRevision: integer("render_revision").notNull().default(0),
+  artworkContext: text("artwork_context"),
   sourceRequired: boolean("source_required").notNull().default(false),
   templateAssetId: varchar("template_asset_id").references(() => brandAssets.id, { onDelete: "set null" }), // background for template_composite
   // For logo_composite: which background photo to use (null = brand-colour gradient)

@@ -50,14 +50,16 @@ const { dbQ, makeMockDb } = vi.hoisted(() => {
   }
 
   function makeMockDb() {
-    return {
+    const db: any = {
       select: mkChain,
       insert: mkChain,
       update: mkChain,
       delete: () => ({ where: () => Promise.resolve([]) }),
-      execute: () => Promise.resolve([]),
-      transaction: (callback: (tx: ReturnType<typeof makeMockDb>) => unknown): unknown => callback(makeMockDb()),
+      // Audit actor setup is transaction-local and does not consume result rows.
+      execute: async () => [],
+      transaction: async (fn: (tx: any) => unknown) => fn(db),
     };
+    return db;
   }
 
   return { dbQ, makeMockDb };

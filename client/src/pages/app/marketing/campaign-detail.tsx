@@ -332,6 +332,7 @@ interface BrandAsset {
   url?: string;
   categoryId?: string;
   categoryName?: string;
+  createdAt?: string;
 }
 
 // A deep-link may carry a `?filter=` so a nudge (e.g. the hub's "Fix failures"
@@ -381,6 +382,8 @@ export default function CampaignDetailPage() {
   const [sharedEditorPostId, setSharedEditorPostId] = useState<string | null>(null);
   const [imagePickerPostId, setImagePickerPostId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [pendingPickerChoice, setPendingPickerChoice] = useState<{ type: "brand" | "content"; assetId: string } | null>(null);
+  const [pendingGenerationImageId, setPendingGenerationImageId] = useState<string | null>(null);
   const [assetSearch, setAssetSearch] = useState("");
   const [assetTopicFilter, setAssetTopicFilter] = useState<string[]>([]);
   const [assetTagMatch, setAssetTagMatch] = useState<"any" | "all">("any");
@@ -539,6 +542,9 @@ export default function CampaignDetailPage() {
     setAssetSearch(""); setAssetTopicFilter([]);
     setRvSelectedIds(new Set()); setPostSelectedIds(new Set());
     setSelectedBrandImageIds([]); setSelectedPersonaIds([]);
+    setImagePickerPostId(null); setLightboxImage(null);
+    setPendingPickerChoice(null); setPendingGenerationImageId(null);
+    setPickerTab("brand"); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); setPickerPage(0);
     setGenerateDialogOpen(false); setQuickGenerateOpen(false);
   }, [contextSnapshot]);
 
@@ -1328,6 +1334,46 @@ export default function CampaignDetailPage() {
     },
     onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
+
+  const applyImagePickerChoice = () => {
+    if (!pendingPickerChoice || !imagePickerPostId) return;
+    const brand = pendingPickerChoice.type === "brand" ? brandAssets.find((asset) => asset.id === pendingPickerChoice.assetId) : undefined;
+    const content = pendingPickerChoice.type === "content" ? allAssets.find((asset) => asset.id === pendingPickerChoice.assetId) : undefined;
+    const imageUrl = brand ? brand.fileUrl || brand.url || "" : content ? content.leadImageUrl || content.url || content.fileUrl || "" : "";
+    if (!imageUrl) return;
+    const targets = rvSelectMode && rvSelectedIds.size > 0
+      ? Array.from(rvSelectedIds)
+      : postSelectMode && postSelectedIds.size > 0
+        ? Array.from(postSelectedIds)
+        : [imagePickerPostId];
+    targets.forEach((postId) => updatePostMutation.mutate({
+      postId,
+      overrideImageUrl: imageUrl,
+      overrideBrandAssetId: brand?.id ?? null,
+    }));
+    setPendingPickerChoice(null);
+    setLightboxImage(null);
+    if (targets.length > 1) {
+      setImagePickerPostId(null);
+      setPickerTab("brand");
+      setRvSelectMode(false);
+      setRvSelectedIds(new Set());
+      setPostSelectMode(false);
+      setPostSelectedIds(new Set());
+    }
+  };
+
+  const applyGenerationImageChoice = () => {
+    if (!pendingGenerationImageId) return;
+    const assetId = pendingGenerationImageId;
+    setSelectedBrandImageIds((current) => current.includes(assetId)
+      ? current.filter((value) => value !== assetId)
+      : current.length < Math.max(3, campaign?.socialAccounts?.length ? campaign.socialAccounts.length * 3 : 3)
+        ? [...current, assetId]
+        : current);
+    setPendingGenerationImageId(null);
+    setLightboxImage(null);
+  };
 
   const bulkLinkMutation = useMutation({
     mutationFn: async ({ postIds, linkUrl, linkLabel }: { postIds: string[]; linkUrl: string | null; linkLabel: string | null }) => {
@@ -5612,7 +5658,7 @@ export default function CampaignDetailPage() {
       )}
 
       {/* Image Override Picker Dialog — brand assets + content assets */}
-      <Dialog open={!!imagePickerPostId} onOpenChange={v => { if (!v) { setImagePickerPostId(null); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); setPickerPage(0); setPickerTab("brand"); setPickerShowAll(false); setPickerUploadFile(null); setPickerUploadPreview(null); setPickerUploadAlt(""); setPickerUploadResult(null); setPickerUploadError(null); } }}>
+      <Dialog open={!!imagePickerPostId} onOpenChange={v => { if (!v) { setImagePickerPostId(null); setPickerCategoryFilter("all"); setPickerContentCategoryFilter("all"); setPickerPage(0); setPickerTab("brand"); setPickerShowAll(false); setPickerUploadFile(null); setPickerUploadPreview(null); setPickerUploadAlt(""); setPickerUploadResult(null); setPickerUploadError(null); setPendingPickerChoice(null); } }}>
         <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Choose Image</DialogTitle>
@@ -5732,30 +5778,16 @@ export default function CampaignDetailPage() {
                   )}
                   <div className="grid grid-cols-2 gap-2">
                     {paged.map(ba => (
-                      <button
+                      <div
                         key={ba.id}
-                        className={`border rounded-lg p-2 hover:border-primary transition-colors text-left ${pinnedBrandAssetIds.has(ba.id) ? "ring-1 ring-primary/30" : ""}`}
-                        onClick={() => {
-                          if (imagePickerPostId) {
-                            const targets = rvSelectMode && rvSelectedIds.size > 0
-                              ? Array.from(rvSelectedIds)
-                              : postSelectMode && postSelectedIds.size > 0
-                                ? Array.from(postSelectedIds)
-                                : [imagePickerPostId];
-                            targets.forEach(pid => updatePostMutation.mutate({
-                              postId: pid,
-                              overrideImageUrl: ba.fileUrl || ba.url || "",
-                              overrideBrandAssetId: ba.id,
-                            }));
-                            if (targets.length > 1) {
-                              setImagePickerPostId(null);
-                              setPickerTab("brand");
-                              setRvSelectMode(false);
-                              setRvSelectedIds(new Set());
-                              setPostSelectMode(false);
-                              setPostSelectedIds(new Set());
-                            }
-                          }
+                        className={`border rounded-lg p-2 transition-colors ${posts.find(post => post.id === imagePickerPostId)?.overrideBrandAssetId === ba.id ? "border-primary ring-2 ring-primary/30" : pinnedBrandAssetIds.has(ba.id) ? "ring-1 ring-primary/30" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className="w-full text-left hover:border-primary"
+                          onClick={() => {
+                            setPendingPickerChoice({ type: "brand", assetId: ba.id });
+                            setLightboxImage(ba.fileUrl || ba.url || "");
                         }}
                         data-testid={`button-brand-asset-${ba.id}`}
                       >
@@ -5765,8 +5797,13 @@ export default function CampaignDetailPage() {
                           containerClassName="rounded"
                         />
                         <p className="text-xs mt-1 truncate">{ba.name}</p>
-                        {ba.categoryName && <p className="text-[10px] text-muted-foreground truncate">{ba.categoryName}</p>}
-                      </button>
+                        <p className="text-[10px] text-muted-foreground truncate">Brand asset · {ba.categoryName || "Uncategorized"} · ID {ba.id}{ba.createdAt ? ` · ${new Date(ba.createdAt).toLocaleDateString()}` : ""}</p>
+                        {posts.find(post => post.id === imagePickerPostId)?.overrideBrandAssetId === ba.id && <p className="mt-1 text-[10px] font-semibold text-primary">Current override</p>}
+                        </button>
+                        <Button type="button" size="sm" variant="ghost" className="mt-1 h-7 w-full text-xs" onClick={() => setLightboxImage(ba.fileUrl || ba.url || "")}>
+                          Inspect full-size
+                        </Button>
+                      </div>
                     ))}
                   </div>
                   {totalPages > 1 && (
@@ -5805,33 +5842,19 @@ export default function CampaignDetailPage() {
               const paged = displayList.slice(pickerPage * BRAND_PAGE_SIZE, (pickerPage + 1) * BRAND_PAGE_SIZE);
               const renderAssetButton = (ca: ContentAsset) => {
                 const imageUrl = ca.leadImageUrl || ca.url || ca.fileUrl || "";
-                const overrideUrl = ca.leadImageUrl || ca.url || ca.fileUrl || "";
+                const currentPost = posts.find(post => post.id === imagePickerPostId);
+                const currentOverride = !!currentPost?.overrideImageUrl && currentPost.overrideImageUrl === imageUrl && !currentPost.overrideBrandAssetId;
                 return (
-                  <button
+                  <div
                     key={ca.id}
-                    className="border rounded-lg p-2 hover:border-primary transition-colors text-left"
+                    className={`rounded-lg border p-2 ${currentOverride ? "border-primary ring-2 ring-primary/30" : "hover:border-primary"}`}
+                  >
+                  <button
+                    type="button"
+                    className="w-full text-left"
                     onClick={() => {
-                      if (imagePickerPostId) {
-                        const targets = rvSelectMode && rvSelectedIds.size > 0
-                          ? Array.from(rvSelectedIds)
-                          : postSelectMode && postSelectedIds.size > 0
-                            ? Array.from(postSelectedIds)
-                            : [imagePickerPostId];
-                        targets.forEach(pid => updatePostMutation.mutate({
-                          postId: pid,
-                          overrideImageUrl: overrideUrl,
-                          overrideBrandAssetId: null,
-                        }));
-                        if (targets.length > 1) {
-                          setImagePickerPostId(null);
-                          setPickerTab("brand");
-                          setPickerShowAll(false);
-                          setRvSelectMode(false);
-                          setRvSelectedIds(new Set());
-                          setPostSelectMode(false);
-                          setPostSelectedIds(new Set());
-                        }
-                      }
+                      setPendingPickerChoice({ type: "content", assetId: ca.id });
+                      setLightboxImage(imageUrl);
                     }}
                     data-testid={`button-content-asset-${ca.id}`}
                   >
@@ -5848,7 +5871,11 @@ export default function CampaignDetailPage() {
                     )}
                     <p className="text-xs mt-1 truncate">{ca.title}</p>
                     {ca.description && <p className="text-[10px] text-muted-foreground truncate">{ca.description}</p>}
+                    <p className="text-[10px] text-muted-foreground">ID {ca.id}{ca.assetDate ? ` · ${new Date(ca.assetDate).toLocaleDateString()}` : ""}</p>
                   </button>
+                  <Button type="button" size="sm" variant="ghost" className="mt-1 h-7 w-full text-xs" onClick={() => setLightboxImage(imageUrl)}>Inspect full-size</Button>
+                  {currentOverride && <p className="text-[10px] font-semibold text-primary">Current override</p>}
+                  </div>
                 );
               };
               return (
@@ -6051,21 +6078,36 @@ export default function CampaignDetailPage() {
       </Dialog>
 
       {/* Image preview lightbox — see the full-size logo + headline overlay */}
-      <Dialog open={!!lightboxImage} onOpenChange={(o) => { if (!o) setLightboxImage(null); }}>
+      <Dialog open={!!lightboxImage} onOpenChange={(o) => { if (!o) { setLightboxImage(null); setPendingPickerChoice(null); setPendingGenerationImageId(null); } }}>
         <DialogContent className="max-w-3xl">
           <DialogHeader>
-            <DialogTitle>Image preview</DialogTitle>
+            <DialogTitle>{pendingPickerChoice || pendingGenerationImageId ? "Inspect before choosing" : "Image preview"}</DialogTitle>
             <DialogDescription>
-              Full-size preview of the graphic, including the logo and headline overlay.
+              {pendingPickerChoice || pendingGenerationImageId
+                ? "Review the full-size image and its metadata before using it."
+                : "Full-size preview of the graphic, including the logo and headline overlay."}
             </DialogDescription>
           </DialogHeader>
           {lightboxImage && (
             <img
               src={lightboxImage}
               alt="Full-size preview"
-              className="w-full h-auto rounded-md border"
+              className="max-h-[68vh] w-full rounded-md border bg-muted/20 object-contain"
               data-testid="img-lightbox-preview"
             />
+          )}
+          {(pendingPickerChoice || pendingGenerationImageId) && (
+            <div className="space-y-2">
+              <p className="break-all font-mono text-xs text-muted-foreground">
+                {pendingPickerChoice
+                  ? `${pendingPickerChoice.type === "brand" ? "Brand asset" : "Content asset"} ID ${pendingPickerChoice.assetId}`
+                  : `Brand asset ID ${pendingGenerationImageId}`}
+              </p>
+              {pendingPickerChoice && <Button className="w-full" onClick={applyImagePickerChoice} disabled={updatePostMutation.isPending}>Use this image on selected post{(rvSelectMode && rvSelectedIds.size > 1) || (postSelectMode && postSelectedIds.size > 1) ? "s" : ""}</Button>}
+              {pendingGenerationImageId && <Button className="w-full" onClick={applyGenerationImageChoice}>
+                {selectedBrandImageIds.includes(pendingGenerationImageId) ? "Remove from generation selection" : "Add to generation selection"}
+              </Button>}
+            </div>
           )}
         </DialogContent>
       </Dialog>
@@ -7391,26 +7433,19 @@ export default function CampaignDetailPage() {
                         </SelectContent>
                       </Select>
                     )}
-                    <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {pagedBrand.map(ba => {
                         const imgUrl = ba.fileUrl || ba.url || "";
                         const isSelected = selectedBrandImageIds.includes(ba.id);
                         const atLimit = selectedBrandImageIds.length >= maxImages && !isSelected;
                         return (
-                          <button
+                          <div
                             key={ba.id}
-                            onClick={() => {
-                              if (isSelected) {
-                                setSelectedBrandImageIds(prev => prev.filter(id => id !== ba.id));
-                              } else if (!atLimit) {
-                                setSelectedBrandImageIds(prev => [...prev, ba.id]);
-                              }
-                            }}
-                            disabled={atLimit}
-                            className={`relative rounded-lg overflow-hidden border-2 transition-all ${isSelected ? "border-primary ring-2 ring-primary/30" : atLimit ? "border-muted opacity-50 cursor-not-allowed" : "border-transparent hover:border-muted-foreground/30"}`}
+                            className={`relative rounded-lg overflow-hidden border-2 transition-all ${isSelected ? "border-primary ring-2 ring-primary/30" : atLimit ? "border-muted opacity-50" : "border-border hover:border-muted-foreground/30"}`}
                             data-testid={`brand-image-option-${ba.id}`}
                           >
-                            <img src={thumbnailUrl(imgUrl, 320)} srcSet={buildSrcSet(imgUrl, [240, 320, 480])} sizes="(max-width: 640px) 50vw, 160px" alt={ba.name} className="w-full h-20 object-cover" loading="lazy" />
+                            <button type="button" onClick={() => { setPendingGenerationImageId(ba.id); setLightboxImage(imgUrl); }} disabled={atLimit} aria-pressed={isSelected} className="block w-full text-left">
+                            <img src={thumbnailUrl(imgUrl, 480)} srcSet={buildSrcSet(imgUrl, [240, 320, 480])} sizes="(max-width: 640px) 50vw, 240px" alt={ba.name} className="w-full h-28 object-cover" loading="lazy" />
                             <div className="absolute bottom-0 left-0 right-0 bg-black/60 px-1 py-0.5">
                               <span className="text-[10px] text-white truncate block">{ba.name}</span>
                             </div>
@@ -7424,7 +7459,12 @@ export default function CampaignDetailPage() {
                                 <CheckCircle className="w-3.5 h-3.5 text-white" />
                               </div>
                             )}
-                          </button>
+                            </button>
+                            <div className="flex items-center justify-between gap-1 px-1 py-1">
+                              <span className="min-w-0 truncate text-[9px] text-muted-foreground">Brand asset · {ba.categoryName || "Uncategorized"} · {ba.id}{ba.createdAt ? ` · ${new Date(ba.createdAt).toLocaleDateString()}` : ""}</span>
+                              <button type="button" className="shrink-0 text-[10px] font-medium text-primary underline" onClick={() => { setPendingGenerationImageId(ba.id); setLightboxImage(imgUrl); }}>Inspect</button>
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
