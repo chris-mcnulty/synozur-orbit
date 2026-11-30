@@ -1529,4 +1529,82 @@ describe("sales-outreach routes", () => {
       );
     });
   });
+
+  describe("PATCH /api/sales-outreach/prospects/:id — person name fields", () => {
+    const PROSPECT = {
+      id: "pr-7",
+      tenantDomain: "acme.com",
+      contactId: "contact-7",
+      name: "Mary Ann Smith",
+      firstName: "Mary Ann",
+      lastName: "Smith",
+      title: null,
+      companyName: null,
+      email: null,
+      linkedinUrl: null,
+    };
+
+    it("writes explicit first/last names without re-splitting a display name", async () => {
+      pushDb(PROSPECT);
+      pushDb({ ...PROSPECT, lastName: "Smith-Jones", name: "Mary Ann Smith-Jones" });
+      const { updateContactPersonFields } = await import("../prospect-contact-service");
+
+      const res = await request(app)
+        .patch("/api/sales-outreach/prospects/pr-7")
+        .send({ firstName: " Mary Ann ", lastName: "Smith-Jones" });
+
+      expect(res.status).toBe(200);
+      expect(updateContactPersonFields).toHaveBeenCalledWith(
+        "contact-7",
+        expect.objectContaining({ firstName: "Mary Ann", lastName: "Smith-Jones" }),
+      );
+      expect(vi.mocked(updateContactPersonFields).mock.calls[0][1]).not.toHaveProperty("name");
+    });
+
+    it("keeps accepting a single display name", async () => {
+      pushDb(PROSPECT);
+      pushDb(PROSPECT);
+      const { updateContactPersonFields } = await import("../prospect-contact-service");
+
+      const res = await request(app)
+        .patch("/api/sales-outreach/prospects/pr-7")
+        .send({ name: " Mary Ann Smith " });
+
+      expect(res.status).toBe(200);
+      expect(updateContactPersonFields).toHaveBeenCalledWith(
+        "contact-7",
+        expect.objectContaining({ name: "Mary Ann Smith" }),
+      );
+    });
+
+    it("saves an email-only contact without inventing a name", async () => {
+      const EMAIL_ONLY = { ...PROSPECT, name: "pat@example.com", firstName: null, lastName: null, email: "pat@example.com" };
+      pushDb(EMAIL_ONLY);
+      pushDb(EMAIL_ONLY);
+      const { updateContactPersonFields } = await import("../prospect-contact-service");
+
+      const res = await request(app)
+        .patch("/api/sales-outreach/prospects/pr-7")
+        .send({ firstName: "", lastName: "", email: "pat@example.com", title: "CFO" });
+
+      expect(res.status).toBe(200);
+      expect(updateContactPersonFields).toHaveBeenCalledWith(
+        "contact-7",
+        expect.objectContaining({ firstName: null, lastName: null, email: "pat@example.com", title: "CFO" }),
+      );
+      expect(vi.mocked(updateContactPersonFields).mock.calls[0][1]).not.toHaveProperty("name");
+    });
+
+    it("rejects an edit that leaves no name, email, or LinkedIn", async () => {
+      pushDb(PROSPECT);
+      const { updateContactPersonFields } = await import("../prospect-contact-service");
+
+      const res = await request(app)
+        .patch("/api/sales-outreach/prospects/pr-7")
+        .send({ firstName: "  ", lastName: "" });
+
+      expect(res.status).toBe(400);
+      expect(updateContactPersonFields).not.toHaveBeenCalled();
+    });
+  });
 });

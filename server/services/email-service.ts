@@ -793,7 +793,8 @@ export async function sendIntelligenceBriefingShareEmail(
 
 export async function sendWeeklyDigestEmail(params: WeeklyDigestParams): Promise<boolean> {
   const { email, name, companyName, activities, baseUrl, briefing } = params;
-  const settingsLink = `${baseUrl}/app/settings`;
+  // The weekly digest switch lives in Briefings → Schedule & delivery.
+  const settingsLink = `${baseUrl}/app/briefings?view=schedule`;
 
   if (briefing) {
     const copy = INTELLIGENCE_BRIEFING_DIGEST_EMAIL;
@@ -1066,8 +1067,8 @@ export async function sendScheduledBriefingEmail(
   baseUrl: string,
 ): Promise<boolean> {
   const copy = SCHEDULED_BRIEFING_EMAIL;
-  const briefingLink = `${baseUrl}/app/intelligence?id=${briefingData.briefingId}`;
-  const settingsLink = `${baseUrl}/app/intelligence`;
+  const briefingLink = `${baseUrl}/app/briefings?view=market&id=${briefingData.briefingId}`;
+  const settingsLink = `${baseUrl}/app/briefings?view=schedule`;
   const podcastLink = briefingData.podcastUrl
     ? `${baseUrl}${briefingData.podcastUrl}`
     : briefingLink;

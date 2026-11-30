@@ -1,4 +1,4 @@
-import { Switch, Route, useParams, Redirect } from "wouter";
+import { Switch, Route, useParams, Redirect, useSearch } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -28,8 +28,6 @@ import OutreachCampaignsPage from "@/pages/app/sales/outreach-campaigns";
 import OutreachInterviewPage from "@/pages/app/sales/outreach-interview";
 import OutreachCampaignDetailPage from "@/pages/app/sales/campaign-detail";
 import OutreachSettingsPage from "@/pages/app/sales/outreach-settings";
-import Analysis from "@/pages/app/analysis";
-import Recommendations from "@/pages/app/recommendations";
 import Activity from "@/pages/app/activity";
 import Reports from "@/pages/app/reports";
 import RelationshipReportsPage from "@/pages/app/relationship-reports";
@@ -44,8 +42,6 @@ import AdminPage from "@/pages/app/admin";
 import ProductsPage from "@/pages/app/products";
 import ProductCollateralPage from "@/pages/app/products/collateral";
 import ProductDetail from "@/pages/app/product-detail";
-import ExecutiveSummary from "@/pages/app/executive-summary";
-import BaselineSummary from "@/pages/app/baseline-summary";
 import UserGuidePage from "@/pages/app/user-guide";
 import BattleCardsPage from "@/pages/app/battlecards";
 import UsagePage from "@/pages/app/usage";
@@ -54,11 +50,8 @@ import SupportPage from "@/pages/app/support";
 import AppChangelogPage from "@/pages/app/changelog";
 import AppRoadmapPage from "@/pages/app/roadmap";
 import DataSourcesPage from "@/pages/app/data-sources";
-import CompanyBaseline from "@/pages/app/company-baseline";
 import MarketingPlannerPage from "@/pages/app/marketing-planner";
 import MarketingPlanDetail from "@/pages/app/marketing-plan-detail";
-import GtmPlanPage from "@/pages/app/marketing/gtm-plan";
-import MessagingFrameworkPage from "@/pages/app/marketing/messaging-framework";
 import EmailNewslettersPage from "@/pages/app/marketing/email-newsletters";
 import EditorialCalendarPage from "@/pages/app/marketing/editorial-calendar";
 import MarketingCalendarPage from "@/pages/app/marketing/marketing-calendar";
@@ -88,15 +81,16 @@ import MarketStudyDetailPage from "@/pages/app/marketing/market-study-detail";
 import ContactsPage from "@/pages/app/marketing/contacts";
 import RefreshCenter from "@/pages/app/refresh-center";
 import ActionItems from "@/pages/app/action-items";
-import IntelligenceBriefingPage from "@/pages/app/intelligence-briefing";
 import GettingStartedPage from "@/pages/app/getting-started";
-import CompanyBriefingPage from "@/pages/app/company-briefing";
+import BriefingsPage from "@/pages/app/briefings";
 import InboxPage from "@/pages/app/inbox";
 import Pricing from "@/pages/pricing";
 import AdminOrganizationsPage from "@/pages/app/admin/organizations";
 import AISettingsPage from "@/pages/app/admin/ai-settings";
 import SpeStoragePage from "@/pages/app/admin/spe-storage";
 import CompanyRosterPage from "@/pages/app/company-roster";
+import CompanyWorkspacePage from "@/pages/app/company-workspace";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
 import PositioningMapPage from "@/pages/app/positioning-map";
 import PublicFeedbackPage from "@/pages/feedback-public";
 import SeoDashboard from "@/pages/app/seo-dashboard";
@@ -116,9 +110,22 @@ function GlobalAdminOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** Redirect that carries the current query string over, plus/overriding `set`. */
+function RedirectKeepingQuery({ to, set }: { to: string; set: Record<string, string> }) {
+  const params = new URLSearchParams(useSearch());
+  for (const [key, value] of Object.entries(set)) params.set(key, value);
+  return <Redirect to={`${to}?${params.toString()}`} />;
+}
+
 function ProductFeaturesRedirect() {
   const { id } = useParams<{ id: string }>();
   return <Redirect to={`/app/products/${id}?tab=features`} />;
+}
+
+// The product executive summary is part of Product Detail's Summary tab.
+function ProductExecutiveSummaryRedirect() {
+  const { productId } = useParams<{ productId: string }>();
+  return <Redirect to={`/app/products/${productId}?tab=summary`} />;
 }
 
 function ProductRoadmapRedirect() {
@@ -158,10 +165,14 @@ function Router() {
       <Route path="/app/overview" component={Dashboard} />
       <Route path="/app/dashboard" component={Dashboard} />
       <Route path="/app/competitors" component={Competitors} />
-      <Route path="/app/company-profile" component={CompanyBaseline} />
+      {/* Company workspace: profile + analysis, recommendations, summary, GTM
+          plan and messaging as tabs (mirrors Product Detail). The old
+          per-artifact pages redirect to their tab. */}
+      <Route path="/app/company-profile" component={CompanyWorkspacePage} />
       <Route path="/app/competitors/:id" component={CompetitorDetail} />
-      <Route path="/app/analysis" component={Analysis} />
-      <Route path="/app/recommendations" component={Recommendations} />
+      <Route path="/app/analysis"><Redirect to={companyWorkspaceHref("analysis")} /></Route>
+      {/* AI Recommendations was folded into Action Items (source filter). */}
+      <Route path="/app/recommendations"><Redirect to="/app/action-items?source=recommendations" /></Route>
       <Route path="/app/activity" component={Activity} />
       <Route path="/app/reports">{() => <PageFeatureGate featureKey="pdfReports" label="PDF Reports" description="Generate branded PDF competitive reports. Upgrade to unlock this feature."><Reports /></PageFeatureGate>}</Route>
       <Route path="/app/relationship-reports">{() => <PageFeatureGate featureKey="relationshipReports" label="Relationship Reports" description="On-demand 12-month engagement plans for competitors and market peers. Upgrade to unlock this feature."><RelationshipReportsPage /></PageFeatureGate>}</Route>
@@ -185,8 +196,8 @@ function Router() {
       <Route path="/app/products/collateral">{() => <PageFeatureGate featureKey="clientProjects" label="Product Collateral" description="Generated strategy and go-to-market artifacts across your products. Upgrade to unlock this feature."><ProductCollateralPage /></PageFeatureGate>}</Route>
       <Route path="/app/products/:id/features" component={ProductFeaturesRedirect} />
       <Route path="/app/products/:id/roadmap" component={ProductRoadmapRedirect} />
-      <Route path="/app/products/:productId/executive-summary" component={ExecutiveSummary} />
-      <Route path="/app/executive-summary" component={BaselineSummary} />
+      <Route path="/app/products/:productId/executive-summary" component={ProductExecutiveSummaryRedirect} />
+      <Route path="/app/executive-summary"><Redirect to={companyWorkspaceHref("summary")} /></Route>
       <Route path="/app/products/:id" component={ProductDetail} />
       <Route path="/app/guide" component={UserGuidePage} />
       <Route path="/app/support" component={SupportPage} />
@@ -205,8 +216,8 @@ function Router() {
       <Route path="/app/marketing" component={MarketingLandingPage} />
       <Route path="/app/marketing/pipeline" component={ContentPipelinePage} />
       <Route path="/app/marketing/queue" component={QueuePage} />
-      <Route path="/app/marketing/gtm-plan" component={GtmPlanPage} />
-      <Route path="/app/marketing/messaging-framework" component={MessagingFrameworkPage} />
+      <Route path="/app/marketing/gtm-plan"><Redirect to={companyWorkspaceHref("gtm-plan")} /></Route>
+      <Route path="/app/marketing/messaging-framework"><Redirect to={companyWorkspaceHref("messaging")} /></Route>
       <Route path="/app/marketing/social-posts"><Redirect to="/app/marketing/campaigns" /></Route>
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
       <Route path="/app/marketing/subscription-types">{() => <PageFeatureGate featureKey="directEmailDelivery" label="Email Subscriptions" description="Manage subscription types and recipient preferences. Upgrade to unlock this feature."><SubscriptionTypesPage /></PageFeatureGate>}</Route>
@@ -242,10 +253,15 @@ function Router() {
       <Route path="/app/marketing-planner"><Redirect to="/app/marketing/projects" /></Route>
       <Route path="/app/marketing-planner/:id" component={MarketingProjectsDetailRedirect} />
       <Route path="/app/refresh-center" component={RefreshCenter} />
-      <Route path="/app/action-items" component={ActionItems} />
-      <Route path="/app/intelligence">{() => <PageFeatureGate featureKey="intelligenceBriefings" label="Intelligence Briefings" description="AI-synthesized periodic market intelligence reports. Upgrade to unlock this feature."><IntelligenceBriefingPage /></PageFeatureGate>}</Route>
+      {/* Render function (not component=) because ActionItems takes optional props. */}
+      <Route path="/app/action-items">{() => <ActionItems />}</Route>
+      {/* Briefings: Executive + Market intelligence + one Schedule & delivery
+          panel. Old URLs redirect, keeping their query (emails link to
+          /app/intelligence?id=…). Feature gates are applied per view. */}
+      <Route path="/app/briefings" component={BriefingsPage} />
+      <Route path="/app/intelligence">{() => <RedirectKeepingQuery to="/app/briefings" set={{ view: "market" }} />}</Route>
       <Route path="/app/getting-started" component={GettingStartedPage} />
-      <Route path="/app/executive-briefing">{() => <PageFeatureGate featureKey="executiveSummary" label="Executive Briefing" description="One unified AI summary across market position, strategy, marketing, and sales. Upgrade to unlock this feature."><CompanyBriefingPage /></PageFeatureGate>}</Route>
+      <Route path="/app/executive-briefing">{() => <RedirectKeepingQuery to="/app/briefings" set={{ view: "executive" }} />}</Route>
       <Route path="/app/inbox" component={InboxPage} />
       <Route path="/app/positioning-map" component={PositioningMapPage} />
       <Route path="/app/seo-dashboard">{() => <PageFeatureGate featureKey="seoTracking" label="SEO &amp; Share of Voice" description="Track keyword rankings and competitive share-of-voice. Upgrade to unlock this feature."><SeoDashboard /></PageFeatureGate>}</Route>

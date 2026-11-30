@@ -20,6 +20,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import SharedSourceFreshnessRow, { type SourceFreshnessItem, type SourceFreshnessData } from "@/components/SourceFreshnessRow";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { refreshCompetitorSocial } from "@/lib/social-refresh";
 
 // StalenessDot is now handled by shared SourceFreshnessRow component
 
@@ -1342,13 +1344,13 @@ export default function Analysis() {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <Link href="/app/marketing/gtm-plan">
+                    <Link href={companyWorkspaceHref("gtm-plan")}>
                       <Button variant="outline" size="sm" data-testid="link-gtm-plan">
                         <Rocket className="mr-2 h-4 w-4" />
                         GTM Plan
                       </Button>
                     </Link>
-                    <Link href="/app/marketing/messaging-framework">
+                    <Link href={companyWorkspaceHref("messaging")}>
                       <Button variant="outline" size="sm" data-testid="link-messaging-framework">
                         <MessageCircle className="mr-2 h-4 w-4" />
                         Messaging
@@ -1436,10 +1438,17 @@ export default function Analysis() {
                           selections={refreshSelections}
                           onToggle={(key) => setRefreshSelections(prev => ({ ...prev, [key]: !prev[key] }))}
                           onRefresh={async (sourceType, itemId) => {
-                            const url = sourceType === "social"
-                              ? `/api/competitors/${itemId}/refresh-social`
-                              : `/api/competitors/${itemId}/crawl`;
-                            await fetch(url, { method: "POST", credentials: "include" });
+                            if (sourceType === "social") {
+                              // The row doesn't catch errors, so report them here.
+                              try {
+                                await refreshCompetitorSocial(itemId);
+                                toast.success("Social data refreshed");
+                              } catch (error) {
+                                toast.error(error instanceof Error ? error.message : "Failed to refresh social data");
+                              }
+                              return;
+                            }
+                            await fetch(`/api/competitors/${itemId}/crawl`, { method: "POST", credentials: "include" });
                           }}
                           testIdPrefix="analysis-source-freshness"
                         />

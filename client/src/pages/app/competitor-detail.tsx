@@ -27,6 +27,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Res
 import { ArrowDown, ArrowRight, ArrowUp, Minus } from "lucide-react";
 import { formatCompactUsd, formatLifecycleStage, buildHubspotCompanyUrl } from "@/lib/hubspot-format";
 import { getTabMarketId } from "@/lib/tabContext";
+import { refreshCompetitorSocial } from "@/lib/social-refresh";
 
 const COMPETITOR_TABS = ["overview", "battlecard", "messaging", "pages", "seo", "documents", "pricing", "history"] as const;
 type CompetitorTab = typeof COMPETITOR_TABS[number];
@@ -1033,8 +1034,12 @@ export default function CompetitorDetail() {
               toast({ title: "Website crawl started", description: `${competitor.name} is being refreshed` });
             }
             if (sources.includes("social")) {
-              await fetch(`/api/competitors/${id}/refresh-social`, { method: "POST", credentials: "include" });
-              toast({ title: "Social refresh started", description: `${competitor.name} social data is being updated` });
+              try {
+                await refreshCompetitorSocial(id!);
+                toast({ title: "Social data refreshed", description: `${competitor.name} social data is up to date` });
+              } catch (error) {
+                toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
+              }
             }
             queryClient.invalidateQueries({ queryKey: ["/api/competitors", getTabMarketId(), id] });
           }}
@@ -1886,8 +1891,12 @@ export default function CompetitorDetail() {
             toast({ title: "Website crawl started", description: `${competitor.name} is being refreshed` });
           }
           if (selectedSources.includes("social")) {
-            await fetch(`/api/competitors/${id}/refresh-social`, { method: "POST", credentials: "include" });
-            toast({ title: "Social refresh started", description: `${competitor.name} social data is being updated` });
+            try {
+              await refreshCompetitorSocial(id!);
+              toast({ title: "Social data refreshed", description: `${competitor.name} social data is up to date` });
+            } catch (error) {
+              toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
+            }
           }
           queryClient.invalidateQueries({ queryKey: ["/api/competitors", getTabMarketId(), id] });
         }}

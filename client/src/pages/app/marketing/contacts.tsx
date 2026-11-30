@@ -57,6 +57,7 @@ import {
   Briefcase,
   TrendingUp,
   ExternalLink,
+  ArrowRight,
   BookOpen,
   ShieldCheck,
   AlertCircle,
@@ -82,6 +83,8 @@ import AudienceMembersPanel from "@/components/marketing/AudienceMembersPanel";
 import ContactRelationships from "@/components/marketing/ContactRelationships";
 import AudienceCleanup from "@/components/marketing/AudienceCleanup";
 import { contactManagementRequest, getContactManagementScope } from "@/lib/contact-management-request";
+import { PersonFields } from "@/components/contacts/PersonFields";
+import { Link } from "wouter";
 import { useContactReviewFilters } from "@/hooks/use-contact-review-filters";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -573,15 +576,15 @@ function CampaignMembershipList({
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-col gap-0.5 min-w-0">
                 {m.campaignName ? (
-                  <a
-                    href={`/app/sales/outreach/${m.campaignId}`}
+                  <Link
+                    href={`/app/sales/outreach/${m.campaignId}?prospect=${encodeURIComponent(m.prospectId)}`}
                     className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5 truncate"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    title="Open this person in the Sales campaign"
+                    data-testid={`link-sales-membership-${m.prospectId}`}
                   >
                     {m.campaignName}
-                    <ExternalLink className="h-3 w-3 opacity-60 shrink-0" />
-                  </a>
+                    <ArrowRight className="h-3 w-3 opacity-60 shrink-0" />
+                  </Link>
                 ) : (
                   <span className="text-xs text-muted-foreground italic">No campaign</span>
                 )}
@@ -1721,60 +1724,14 @@ function ContactEditorDialog({
         <DialogHeader>
           <DialogTitle>{contact ? "Edit contact" : "Add contact"}</DialogTitle>
         </DialogHeader>
-        <div className="grid gap-4 py-2 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <Label htmlFor="contact-email">Email</Label>
-            <Input
-              id="contact-email"
-              type="email"
-              value={form.email}
-              onChange={(event) => setForm({ ...form, email: event.target.value })}
-              placeholder="name@company.com"
-            />
-          </div>
+        {/* Same person fields Sales uses when editing a campaign contact — it's one record. */}
+        <div className="grid gap-4 py-2">
+          <PersonFields
+            value={form}
+            onChange={(person) => setForm({ ...form, ...person })}
+            idPrefix="contact"
+          />
           <div>
-            <Label htmlFor="contact-first-name">First name</Label>
-            <Input
-              id="contact-first-name"
-              value={form.firstName}
-              onChange={(event) => setForm({ ...form, firstName: event.target.value })}
-            />
-          </div>
-          <div>
-            <Label htmlFor="contact-last-name">Last name</Label>
-            <Input
-              id="contact-last-name"
-              value={form.lastName}
-              onChange={(event) => setForm({ ...form, lastName: event.target.value })}
-            />
-          </div>
-          <div>
-            <Label htmlFor="contact-company">Company</Label>
-            <Input
-              id="contact-company"
-              value={form.company}
-              onChange={(event) => setForm({ ...form, company: event.target.value })}
-            />
-          </div>
-          <div>
-            <Label htmlFor="contact-job-title">Job title</Label>
-            <Input
-              id="contact-job-title"
-              value={form.jobTitle}
-              onChange={(event) => setForm({ ...form, jobTitle: event.target.value })}
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <Label htmlFor="contact-linkedin">LinkedIn profile</Label>
-            <Input
-              id="contact-linkedin"
-              type="url"
-              value={form.linkedinUrl}
-              onChange={(event) => setForm({ ...form, linkedinUrl: event.target.value })}
-              placeholder="https://www.linkedin.com/in/name"
-            />
-          </div>
-          <div className="sm:col-span-2">
             <Label>Lifecycle stage</Label>
             <Select
               value={form.lifecycleStage}

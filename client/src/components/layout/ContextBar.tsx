@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Building2, ChevronDown, Globe, Layers, Plus, Loader2, Link2, FileText, ArrowLeft, Sparkles, Trash2, Pencil, Download, Archive, ArchiveRestore, Zap, CheckSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import NotificationCentre from "@/components/layout/NotificationCentre";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,7 +23,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { cn } from "@/lib/utils";
 import { useUser } from "@/lib/userContext";
 import { apiRequest } from "@/lib/queryClient";
 import { setTabTenantId, setTabMarketId } from "@/lib/tabContext";
@@ -494,11 +492,10 @@ export default function ContextBar() {
 
   return (
     <>
-      {/* Desktop Context Bar - always rendered for notification access; dropdowns shown conditionally */}
-      <div className={cn(
-        "hidden lg:flex items-center gap-4 px-6 border-b border-border",
-        showDesktopBar ? "h-14 bg-muted/30" : "h-10 bg-transparent"
-      )}>
+      {/* Desktop Context Bar - tenant/market switchers only. The notification
+          bell lives in AppLayout's header, so this strip renders only when
+          there is a switcher to show (no empty bordered row otherwise). */}
+      {showDesktopBar && <div className="hidden lg:flex items-center gap-4 px-6 border-b border-border h-14 bg-muted/30" data-testid="desktop-context-bar">
         {canSwitchTenants && accessibleTenants && accessibleTenants.tenants.length > 1 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -817,10 +814,7 @@ export default function ContextBar() {
           </>
         )}
 
-        <div className="flex-1" />
-
-        <NotificationCentre />
-      </div>
+      </div>}
 
       {/* Mobile Context Bar - shown in sidebar, only if tenant/market switching available */}
       {showDesktopBar && <div className="lg:hidden px-4 py-3 border-b border-sidebar-border bg-sidebar-accent/30 space-y-2" data-testid="mobile-context-bar">

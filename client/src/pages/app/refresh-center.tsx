@@ -38,6 +38,8 @@ import { checkArtifactFreshness, formatShortDate, getFullStalenessInfo } from "@
 import { getTabMarketId } from "@/lib/tabContext";
 import { getHubspotEnrichmentHistorySummary } from "@/lib/hubspot-enrichment";
 import StalenessDot from "@/components/ui/StalenessDot";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { describeSocialRefresh, refreshCompetitorsSocial } from "@/lib/social-refresh";
 
 interface QuickAction {
   id: string;
@@ -185,13 +187,10 @@ export default function RefreshCenter() {
   const refreshCompetitorSocial = async () => {
     setActionLoading("social", true);
     try {
-      for (const competitor of competitors) {
-        await fetch(`/api/competitors/${competitor.id}/refresh-social`, {
-          method: "POST",
-          credentials: "include",
-        });
-      }
-      toast({ title: "Social refresh started", description: `Queued ${competitors.length} competitor social profiles for refresh` });
+      // Runs each competitor's social check in turn (skipping ones with no
+      // LinkedIn or Instagram URL) and reports what actually happened.
+      toast(describeSocialRefresh(await refreshCompetitorsSocial(competitors)));
+      queryClient.invalidateQueries({ queryKey: ["/api/competitors"] });
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/active"] });
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/recent"] });
     } catch (error) {
@@ -253,15 +252,8 @@ export default function RefreshCenter() {
           credentials: "include",
         });
       }
-      // Social media refresh for all competitors with LinkedIn
-      for (const competitor of competitors) {
-        if (competitor.linkedInUrl) {
-          await fetch(`/api/competitors/${competitor.id}/refresh-social`, {
-            method: "POST",
-            credentials: "include",
-          });
-        }
-      }
+      // Social refresh for every competitor with a LinkedIn or Instagram URL
+      const social = await refreshCompetitorsSocial(competitors);
       // News scan
       try {
         await fetch("/api/data-sources/news/refresh", {
@@ -269,11 +261,12 @@ export default function RefreshCenter() {
           credentials: "include",
         });
       } catch {}
-      const socialCount = competitors.filter((c: any) => c.linkedInUrl).length;
       toast({
         title: "Full refresh started",
-        description: `Queued baseline + ${competitors.length} websites + ${socialCount} social profiles + news scan`
+        description: `Queued baseline + ${competitors.length} websites + news scan; refreshed ${social.refreshed} of ${social.eligible} social profiles`,
       });
+      if (social.failed > 0) toast(describeSocialRefresh(social));
+      queryClient.invalidateQueries({ queryKey: ["/api/competitors"] });
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/active"] });
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/recent"] });
     } catch (error) {
@@ -683,11 +676,11 @@ export default function RefreshCenter() {
               ].filter(Boolean);
 
               const artifacts = [
-                { icon: <BarChart2 className="w-4 h-4" />, label: "Competitive Analysis", date: analysis?.generatedFromDataAsOf || analysis?.createdAt, link: "/app/analysis" },
+                { icon: <BarChart2 className="w-4 h-4" />, label: "Competitive Analysis", date: analysis?.generatedFromDataAsOf || analysis?.createdAt, link: companyWorkspaceHref("analysis") },
                 { icon: <FileText className="w-4 h-4" />, label: "Battle Cards", date: battleCards.length > 0 ? new Date(Math.min(...battleCards.map((bc: any) => new Date(bc.generatedFromDataAsOf || bc.lastGeneratedAt || bc.createdAt).getTime()))).toISOString() : null, link: "/app/battlecards" },
-                { icon: <Rocket className="w-4 h-4" />, label: "GTM Plan", date: gtmPlan?.generatedFromDataAsOf || gtmPlan?.lastGeneratedAt, link: "/app/marketing/gtm-plan" },
-                { icon: <MessageCircle className="w-4 h-4" />, label: "Messaging Framework", date: messagingFramework?.generatedFromDataAsOf || messagingFramework?.lastGeneratedAt, link: "/app/marketing/messaging-framework" },
-                { icon: <Brain className="w-4 h-4" />, label: "Intelligence Report", date: latestBriefing?.generatedAt || latestBriefing?.createdAt, link: "/app/intelligence" },
+                { icon: <Rocket className="w-4 h-4" />, label: "GTM Plan", date: gtmPlan?.generatedFromDataAsOf || gtmPlan?.lastGeneratedAt, link: companyWorkspaceHref("gtm-plan") },
+                { icon: <MessageCircle className="w-4 h-4" />, label: "Messaging Framework", date: messagingFramework?.generatedFromDataAsOf || messagingFramework?.lastGeneratedAt, link: companyWorkspaceHref("messaging") },
+                { icon: <Brain className="w-4 h-4" />, label: "Intelligence Report", date: latestBriefing?.generatedAt || latestBriefing?.createdAt, link: "/app/briefings?view=market" },
               ];
 
               const getAgeStatus = (dateStr: string | null | undefined) => {
