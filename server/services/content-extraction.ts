@@ -261,7 +261,7 @@ export function extractArtworkImage(html: string, baseUrl: string): string | nul
   return null;
 }
 
-export async function extractContentFromUrl(url: string, groundingContext?: string, options: { artwork?: boolean; skipSummary?: boolean; writingPerspective?: import("@shared/writing-perspective").WritingPerspective | null } = {}): Promise<ExtractionResult> {
+export async function extractContentFromUrl(url: string, groundingContext?: string, options: { artwork?: boolean; skipSummary?: boolean; requirePageContent?: boolean; writingPerspective?: import("@shared/writing-perspective").WritingPerspective | null } = {}): Promise<ExtractionResult> {
   const validation = await validateUrlWithDnsCheck(url);
   if (!validation.isValid) {
     throw new Error(validation.error || "URL validation failed");
@@ -290,6 +290,7 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
         "User-Agent": userAgent,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
+        ...(options.requirePageContent ? { "Cache-Control": "no-cache", "Pragma": "no-cache" } : {}),
       },
       signal: controller.signal,
       redirect: "manual",
@@ -415,6 +416,13 @@ export async function extractContentFromUrl(url: string, groundingContext?: stri
       }
     }
     // ─────────────────────────────────────────────────────────────────────────
+
+    if (options.requirePageContent && (
+      !content || content.trim().length < 100 ||
+      looksLikeSpaShell($, fetchUrl, title, description, content)
+    )) {
+      throw new Error("The source page did not return usable page content. Source refresh stopped; saved content was not replaced.");
+    }
 
     let aiSummary: string | null = null;
     try {

@@ -32,4 +32,23 @@ describe("catalog page fetching", () => {
     expect(result.extractionWarning).toBe(true);
     expect(result.leadImageUrl).toBeNull();
   });
+  it("rejects a thin source refresh rather than replacing saved text with an SPA shell", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<title>Store</title>")));
+    await expect(extractContentFromUrl("https://prints.example/a", undefined, {
+      skipSummary: true, requirePageContent: true,
+    })).rejects.toThrow("Source refresh stopped");
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+  it("revalidates cached page text and extracts the current event without an AI summary", async () => {
+    const html = `<title>Renamed event with current speakers</title><meta name="description" content="The current event details"><main>${"Current speakers and the new December date. ".repeat(8)}</main>`;
+    const fetcher = vi.fn().mockResolvedValue(new Response(html));
+    vi.stubGlobal("fetch", fetcher);
+    const result = await extractContentFromUrl("https://prints.example/event", undefined, {
+      skipSummary: true, requirePageContent: true,
+    });
+    expect(result.title).toBe("Renamed event with current speakers");
+    expect(result.content).toContain("Current speakers");
+    expect(fetcher.mock.calls[0][1].headers["Cache-Control"]).toBe("no-cache");
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
 });
