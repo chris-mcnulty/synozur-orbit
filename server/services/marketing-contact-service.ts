@@ -30,7 +30,7 @@ import {
   type InsertMarketingContactEvent,
 } from "@shared/schema";
 import { pullSubscriptionStatus } from "./hubspot-email-sync";
-import { activeContact, findManagedContact, withContactIdentityLock } from "./contact-management";
+import { targetableContact, findManagedContact, withContactIdentityLock } from "./contact-management";
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit tests)
@@ -181,7 +181,7 @@ export async function upsertContact(opts: {
     END`;
   }
   if (opts.metadata) updateSet.metadata = sql`coalesce(${marketingContacts.metadata},'{}'::jsonb) ||
-    (${JSON.stringify(opts.metadata)}::jsonb - 'deletedAt' - 'emailManuallyManaged' - 'previousEmails')`;
+    (${JSON.stringify(opts.metadata)}::jsonb - 'deletedAt' - 'emailManuallyManaged' - 'previousEmails' - 'restorationHold' - 'restoredAt' - 'restoredBy' - 'lastDeletedAt')`;
   if (opts.lastEventAt) updateSet.lastEventAt = opts.lastEventAt;
 
   // Retry loop: two concurrent ingest requests for the same (tenantDomain, email)
@@ -741,7 +741,7 @@ export async function evaluateSegmentRules(
   executor: Pick<typeof db, "select"> = db,
 ): Promise<MarketingContact[]> {
   // Build WHERE conditions incrementally.
-  const conditions: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), activeContact];
+  const conditions: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), targetableContact];
   if (contactId) conditions.push(eq(marketingContacts.id, contactId));
 
   // Separate event-based rules — they require subquery joins.

@@ -18,9 +18,8 @@ const { state, makeMockDb } = vi.hoisted(() => {
     memberBatches: [] as any[][],  // batches inserted into marketing_segment_members
     updates: [] as any[],
     selectQ: [] as any[][],        // FIFO results for db.select() chains
+    idCounter: 0,
   };
-
-  let idCounter = 0;
 
   function mkChain(): any {
     const next = () => state.selectQ.shift() ?? [];
@@ -54,7 +53,7 @@ const { state, makeMockDb } = vi.hoisted(() => {
           onConflictDoUpdate: (conflict: any) => {
             state.contactBatches.push(rows.map((r: any) => ({ ...r, __conflictSet: conflict.set })));
             return {
-              returning: () => Promise.resolve(rows.map(() => ({ id: `c-${++idCounter}` }))),
+              returning: () => Promise.resolve(rows.map(() => ({ id: `c-${++state.idCounter}` }))),
             };
           },
           then: (res: any) => Promise.resolve([]).then(res),
@@ -106,6 +105,7 @@ beforeEach(() => {
   state.memberBatches.length = 0;
   state.updates.length = 0;
   state.selectQ.length = 0;
+  state.idCounter = 0;
   listAllContactsFromHubspotList.mockReset();
   enqueueMock.mockClear();
   enqueueMock.mockImplementation((_t: any, _l: any, work: any) => work());
@@ -113,13 +113,14 @@ beforeEach(() => {
 
 describe("syncHubspotListSegment", () => {
   it("batch-upserts members without touching opt-out fields, dedupes, and skips no-email contacts", async () => {
+    // Pre-scan managed identities, batch recheck, final targetability recheck.
+    state.selectQ.push([], [], [segment], [{ id: "c-1" }, { id: "c-2" }], []);
     listAllContactsFromHubspotList.mockResolvedValue([
       { hubspotContactId: "1", email: "A@Example.com", firstName: "A", lastName: null, company: null, jobTitle: null },
       { hubspotContactId: "2", email: null }, // no email → skipped
       { hubspotContactId: "3", email: "a@example.com" }, // dupe of #1 after normalisation
       { hubspotContactId: "4", email: "b@example.com", firstName: "B" },
     ]);
-    state.selectQ.push([], [], [segment], []);
 
     const count = await syncHubspotListSegment(segment);
     expect(count).toBe(2);
@@ -144,7 +145,7 @@ describe("syncHubspotListSegment", () => {
     listAllContactsFromHubspotList.mockResolvedValue([
       { hubspotContactId: "1", email: "a@example.com" },
     ]);
-    state.selectQ.push([], [], [segment], [{ contactId: "departed-contact" }]);
+    state.selectQ.push([], [], [segment], [{ id: "c-1" }], [{ contactId: "departed-contact" }]);
     await syncHubspotListSegment(segment);
 
     // Only the departed member is deleted, followed by the new member insert.

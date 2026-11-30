@@ -18,5 +18,5 @@ export async function contactManagementRequest(context: string, url: string, met
 }
 
 export const contactManagementQueryPrefixes = [
-  "/api/marketing-contacts", "/api/marketing-segments", "/api/email-recipient-lists", "/api/audience-cleanup",
+  "/api/marketing-contacts", "/api/marketing-contacts/deleted", "/api/marketing-segments", "/api/email-recipient-lists", "/api/audience-cleanup",
 ];

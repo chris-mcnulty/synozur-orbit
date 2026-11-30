@@ -4,7 +4,7 @@ import { db } from "../db";
 import { getRequestContext } from "../context";
 import { storage } from "../storage";
 import { marketingContacts, marketingContactSegments, hubspotConnections } from "@shared/schema";
-import { activeContact, restorePerson, savePerson, withContactIdentityLock } from "../services/contact-management";
+import { activeContact, savePerson, restorePerson, withContactIdentityLock } from "../services/contact-management";
 import { contactChangeActor, setContactChangeActor } from "../services/contact-change-history";
 import { cleanAudience, previewAudience, previewPeople, type AudienceKind } from "../services/audience-cleanup";
 import { evaluateSegmentRules, type SegmentRule } from "../services/marketing-contact-service";
@@ -31,6 +31,24 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
     const user = await storage.getUser(userId);
     if (!user || !["Domain Admin", "Global Admin"].includes(user.role)) throw Object.assign(new Error("Domain Admin access required to manage audience membership."), { status: 403 });
   }
+  // Registered before the generic contact detail route.
+  app.get("/api/marketing-contacts/deleted", route(async (req, res, ctx) => {
+    await admin(ctx.userId);
+    const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page), 10) || 1));
+    const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 200) : "";
+    const where = sql`tenant_domain=${ctx.tenantDomain} AND metadata->>'deletedAt' IS NOT NULL
+      ${q ? sql`AND strpos(lower(concat_ws(' ',first_name,last_name,email,company)),lower(${q})) > 0` : sql``}`;
+    const result = await db.execute(sql`SELECT id,email,first_name AS "firstName",last_name AS "lastName",company,
+      metadata->>'deletedAt' AS "deletedAt" FROM marketing_contacts WHERE ${where}
+      ORDER BY metadata->>'deletedAt' DESC,id LIMIT 25 OFFSET ${(page - 1) * 25}`);
+    const total = await db.execute(sql`SELECT count(*)::int AS total FROM marketing_contacts WHERE ${where}`);
+    res.json({ contacts: result.rows, total: total.rows[0].total, page, pageSize: 25 });
+  }));
+  app.post("/api/marketing-contacts/:id/restore", route(async (req, res, ctx) => {
+    await admin(ctx.userId);
+    const contact = await restorePerson(ctx.tenantDomain, req.params.id, req.body?.confirmName, await contactChangeActor(ctx.userId));
+    res.json({ restored: true, contactId: contact.id });
+  }));
   app.post("/api/marketing-contacts/selected-email-preview", route(async (req, res, ctx) => {
     const ids = req.body?.contactIds;
     if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string")) {
@@ -50,11 +68,6 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
     const contact = await person(ctx.tenantDomain, req.params.id);
     await savePerson(ctx.tenantDomain, contact.id, contact, true, undefined, await contactChangeActor(ctx.userId));
     res.json({ deleted: true });
-  }));
-  app.post("/api/marketing-contacts/:id/restore", route(async (req, res, ctx) => {
-    await admin(ctx.userId);
-    if (req.body?.confirmName !== req.params.id) return res.status(400).json({ error: "Confirm the selected contact before restoring." });
-    res.json({ contact: await restorePerson(ctx.tenantDomain, req.params.id, await contactChangeActor(ctx.userId)) });
   }));
   app.get("/api/marketing-contacts/:id/history", route(async (req, res, ctx) => {
     // Include soft-deleted people: history must survive deletion.
