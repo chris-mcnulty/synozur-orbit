@@ -113,3 +113,4 @@
 - [Rotation generation runs](rotation-run-chaining.md) — one click chains chunks under one claim; captions MUST use the shared social post engine, never a separate prompt.
 - [Draft writing perspective](draft-writing-perspective.md) — explicit choice > saved draft > account > brand; saved only via its own route, never rewrites copy.
 - [Narrator perspective check](narrator-perspective-check.md) — conservative I/we/third-person check on new AI copy only; repairs re-voice, never invent ownership.
+- [Social generation length reliability](social-generation-length-reliability.md) — X shortening needs the actual delivered hashtag budget; never retry an entire side-effecting batch.
