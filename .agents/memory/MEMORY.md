@@ -1,4 +1,5 @@
 - [Ask Orbit evidence contract](ask-orbit-evidence-contract.md) — exact excerpts are deliberate: source IDs alone cannot validate model-authored factual paraphrases.
+- [Contact audit trust](contact-audit-trust.md) — history describes logical membership changes, never refresh rewrites; local edits need trusted actor attribution.
 - [Catalog collection boundaries](catalog-collection-boundaries.md) — any selected product set; shared catalog/rotation wording stays neutral, never artwork/print for all tenants.
 - [CSV inventory and permission](csv-import-permission-boundary.md) — accepting never-subscribed inventory is not opt-in; saved ready splits do not override historical delivery risks.
 - [Feature visual consistency](feature-visual-consistency.md) — match shared styling; niche features get quiet entry points, never standing cards or duplicate controls on shared pages.
@@ -53,7 +54,6 @@
 - [Adding a content brief format](content-brief-format-checklist.md) — new CONTENT_BRIEF_FORMATS value must be threaded through ~10 spots; only FORMAT_GUIDANCE is compiler-enforced; easy-to-miss hardcoded AI prompt list in editorial-calendar-service.ts.
 - [Editorial calendar schedule/push + Planner naming](editorial-calendar-distribution.md) — "Schedule briefs" = one dialog, preview vs commit via planDistribution; "Planner" = internal Marketing Planner that syncs to Microsoft Planner; brief derivatives land undated in backlog.
 - [Push-to-Planner idempotency](push-to-planner-idempotency.md) — push uses marketing_tasks.source_brief_id; any brief-keyed task read MUST join marketing_plans + filter tenant_domain (not source_brief_id alone).
-- [Typecheck baseline](typecheck-baseline.md) — `npm run check` is now CLEAN (Aug 2026); the old marketing-saturn "baseline" errors were a real prod bug since fixed. Treat any tsc error as a regression.
 - [Verification resource contention](verification-resource-contention.md) — full Vitest plus parallel typechecking can time out unrelated tests; verify affected files alone before changing code.
 - [Website import enrichment](website-import-enrichment.md) — MCP returns heroImageUrl not leadImageUrl; imports must set image+Blog Post category+async summary; res.json counters outside try; never trust client existingId.
 - [Post lifecycle stage badge](post-lifecycle-stage-badge.md) — getPostStage()+PostStageBadge collapse raw post status into one stage label; precedence posted>rejected>failed>exported>ready>draft; reuse for any post-list surface.

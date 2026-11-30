@@ -7,6 +7,7 @@ import { registerOutreachWorkspaceRoutes } from "./outreach-workspace";
 import { registerEmailThreadRoutes } from "./email-thread";
 import { newProspectMetadata } from "@shared/outreach-campaign-workspace";
 import { editCampaignContact } from "../services/campaign-contact-edit-service";
+import { contactChangeActor, setContactChangeActor } from "../services/contact-change-history";
 import { ClassificationError } from "../services/campaign-classification-service";
 import { campaignDirectoryMeetings } from "../services/campaign-directory-meetings";
 import { OutreachContextError, outreachContextPerson, validateOutreachContext } from "../services/outreach-context-service";
@@ -616,9 +617,12 @@ export function registerSalesOutreachRoutes(app: Express) {
       const hasCampaignSettings = ["classification", "messagingGroup", "familiarity"].some(key => body[key] !== undefined);
       if (hasCampaignSettings) {
         if (!["Analyst", "Domain Admin", "Global Admin"].includes(ctx.userRole)) return res.status(403).json({ error: "Your role cannot edit campaign contacts." });
-        await editCampaignContact(ctx.tenantDomain, ctx.marketId, prospect.id, patch, body);
+        await editCampaignContact(ctx.tenantDomain, ctx.marketId, prospect.id, patch, body, await contactChangeActor(ctx.userId));
       } else {
-        await updateContactPersonFields(prospect.contactId, patch);
+        await db.transaction(async tx => {
+          await setContactChangeActor(tx, await contactChangeActor(ctx.userId));
+          await updateContactPersonFields(prospect.contactId, patch, tx);
+        });
       }
       res.json(await getProspectWithContact(prospect.id));
     } catch (err: any) {

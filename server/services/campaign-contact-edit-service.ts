@@ -7,13 +7,16 @@ import { newProspectMetadataSchema } from "@shared/outreach-campaign-workspace";
 import { ClassificationError } from "./campaign-classification-service";
 import { updateContactPersonFields, type ContactPersonPatch } from "./prospect-contact-service";
 import { messagingGroupPatch } from "./messaging-group-patch";
+import { setContactChangeActor, type ContactChangeActor } from "./contact-change-history";
 
 /** One reviewed edit, one transaction: shared identity and campaign-specific settings. */
 export async function editCampaignContact(
   tenantDomain: string, marketId: string, prospectId: string, personPatch: ContactPersonPatch, input: unknown,
+  actor?: ContactChangeActor,
 ) {
   const metadata = newProspectMetadataSchema.parse(input);
   await db.transaction(async tx => {
+    await setContactChangeActor(tx, actor);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenantDomain + ":contact-person-identity"},0))`);
     const [row] = await tx.select().from(prospects).where(and(eq(prospects.id, prospectId), eq(prospects.tenantDomain, tenantDomain))).for("update");
     if (!row || row.removedAt) throw new ClassificationError("Contact not found.", 404);

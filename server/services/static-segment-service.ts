@@ -2,6 +2,7 @@ import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { marketingContacts, marketingSegmentMembers, marketingSegments } from "@shared/schema";
 import { activeContact } from "./contact-management";
+import { setContactChangeActor, type ContactChangeActor } from "./contact-change-history";
 
 function audienceError(message: string, status: number): never {
   throw Object.assign(new Error(message), { status });
@@ -28,8 +29,10 @@ export async function freezeSegment(tenantDomain: string, segmentId: string) {
 /** Membership edits never mutate contacts, consent, suppressions, or other audiences. */
 export async function editStaticSegmentMembers(
   tenantDomain: string, segmentId: string, contactIds: string[], action: "add" | "remove",
+  actor?: ContactChangeActor,
 ) {
   return db.transaction(async tx => {
+    await setContactChangeActor(tx, actor);
     const [segment] = await tx.select().from(marketingSegments).where(and(
       eq(marketingSegments.id, segmentId), eq(marketingSegments.tenantDomain, tenantDomain),
     )).for("update");

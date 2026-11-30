@@ -644,10 +644,12 @@ function TimelinePanel({
 
   // Fetch the full contact detail to get all campaign memberships.
   // The list endpoint only returns the latest membership.
+  const [deletedKey, setDeletedKey] = useState<string | null>(null);
+  const isDeleted = deletedKey === `${context}:${contact?.id}`;
   const { data: fullContact } = useQuery<MarketingContact>({
     queryKey: ["/api/marketing-contacts", contact?.id, "detail", context],
     queryFn: () => contactManagementRequest(context, `/api/marketing-contacts/${contact!.id}`),
-    enabled: !!contact && open,
+    enabled: !!contact && open && !isDeleted,
   });
 
   const { data: events, isLoading } = useQuery<ContactEvent[]>({
@@ -656,7 +658,7 @@ function TimelinePanel({
       if (!contact) return [];
       return contactManagementRequest(context, `/api/marketing-contacts/${contact.id}/events`);
     },
-    enabled: !!contact && open,
+    enabled: !!contact && open && !isDeleted,
   });
 
   const syncHubspotMutation = useMutation({
@@ -738,6 +740,7 @@ function TimelinePanel({
                     variant="outline"
                     size="sm"
                     onClick={() => onEditContact(displayedContact)}
+                    disabled={isDeleted}
                     data-testid="button-edit-contact"
                   >
                     <Pencil className="h-3.5 w-3.5 mr-1.5" />
@@ -747,7 +750,7 @@ function TimelinePanel({
                     variant="outline"
                     size="sm"
                     onClick={() => syncHubspotMutation.mutate()}
-                    disabled={syncHubspotMutation.isPending || !displayedContact.email}
+                    disabled={isDeleted || syncHubspotMutation.isPending || !displayedContact.email}
                     data-testid="button-sync-contact-hubspot"
                   >
                     {syncHubspotMutation.isPending ? (
@@ -772,7 +775,7 @@ function TimelinePanel({
                 </a>
               )}
               {!displayedContact.email && <p className="text-sm text-muted-foreground">No email address</p>}
-              <ContactRelationships contactId={displayedContact.id} name={[displayedContact.firstName, displayedContact.lastName].filter(Boolean).join(" ") || displayedContact.email || "this contact"} onDeleted={onClose} />
+              <ContactRelationships contactId={displayedContact.id} name={[displayedContact.firstName, displayedContact.lastName].filter(Boolean).join(" ") || displayedContact.email || "this contact"} onDeleted={() => setDeletedKey(`${context}:${displayedContact.id}`)} onRestored={() => setDeletedKey(null)} />
               <details><summary className="text-xs text-muted-foreground cursor-pointer">Import and protection history</summary><ContactImportEvidence contactId={displayedContact.id} /></details>
             </div>
           )}

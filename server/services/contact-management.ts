@@ -2,6 +2,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { marketingContacts, emailSuppressions, emailRecipients } from "@shared/schema";
 import { db } from "../db";
 import { z } from "zod";
+import { setContactChangeActor, type ContactChangeActor } from "./contact-change-history";
 
 // Lifecycle flags live independently of address-level consent and suppression.
 export const activeContact = sql`${marketingContacts.metadata}->>'deletedAt' IS NULL`;
@@ -39,9 +40,10 @@ export async function withContactIdentityLock<T>(tenant: string, fn: (tx: Parame
 export async function savePerson(tenant: string, id: string, input: {
   email: string | null; firstName: string | null; lastName: string | null;
   company: string | null; jobTitle: string | null; linkedinUrl: string | null; lifecycleStage: string;
-}, deleting = false, executor?: Parameters<Parameters<typeof db.transaction>[0]>[0]) {
+}, deleting = false, executor?: Parameters<Parameters<typeof db.transaction>[0]>[0], actor?: ContactChangeActor) {
   if (!deleting) validatePerson(input);
   const persist = async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
+    await setContactChangeActor(tx, actor);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenant + ":contact-person-identity"},0))`);
     const [current] = await tx.select().from(marketingContacts).where(and(
       eq(marketingContacts.id, id), eq(marketingContacts.tenantDomain, tenant), activeContact,
@@ -100,4 +102,18 @@ export async function savePerson(tenant: string, id: string, input: {
     return updated;
   };
   return executor ? persist(executor) : withContactIdentityLock(tenant, persist);
+}
+
+/** Restoration never restores membership, consent, or queued delivery. */
+export async function restorePerson(tenant: string, id: string, actor: ContactChangeActor) {
+  return withContactIdentityLock(tenant, async tx => {
+    await setContactChangeActor(tx, actor);
+    const [restored] = await tx.update(marketingContacts).set({
+      metadata: sql`coalesce(${marketingContacts.metadata},'{}'::jsonb) - 'deletedAt'`,
+      outreachHold: true, updatedAt: new Date(),
+    }).where(and(eq(marketingContacts.tenantDomain, tenant), eq(marketingContacts.id, id),
+      sql`${marketingContacts.metadata}->>'deletedAt' IS NOT NULL`)).returning();
+    if (!restored) throw Object.assign(new Error("Deleted contact not found"), { statusCode: 404 });
+    return restored;
+  });
 }

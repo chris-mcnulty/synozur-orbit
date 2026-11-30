@@ -30,6 +30,7 @@
  */
 
 import { db } from "../db";
+import { reconcileSegmentMembership } from "./segment-membership-reconciliation";
 import {
   marketingContacts,
   marketingContactEvents,
@@ -268,7 +269,7 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
 
   let contactIds = await evaluateSegmentRule(segment.tenantDomain, rule);
 
-  // Replace the entire member set in a transaction
+  // Reconcile logical changes in a transaction, retaining unchanged members.
   return db.transaction(async (tx) => {
     // A refresh may have started before conversion. Lock and re-read the mode
     // before replacing membership, so a stale refresh cannot undo static edits.
@@ -286,27 +287,7 @@ export async function refreshSegmentMembership(segment: MarketingSegment): Promi
       WHERE tenant_domain=${segment.tenantDomain} AND audience_type='marketing' AND audience_id=${segment.id}`);
     const excludedIds = new Set(exclusions.rows.map((r: any) => r.contact_id));
     contactIds = contactIds.filter(id => !excludedIds.has(id));
-    // Delete current members
-    await tx
-      .delete(marketingSegmentMembers)
-      .where(and(eq(marketingSegmentMembers.segmentId, segment.id),
-        eq(marketingSegmentMembers.tenantDomain, segment.tenantDomain)));
-
-    // Insert new members in batches
-    const BATCH = 500;
-    for (let i = 0; i < contactIds.length; i += BATCH) {
-      const batch = contactIds.slice(i, i + BATCH);
-      if (batch.length > 0) {
-        await tx.insert(marketingSegmentMembers).values(
-          batch.map((contactId) => ({
-            segmentId: segment.id,
-            contactId,
-            tenantDomain: segment.tenantDomain,
-            addedAt: new Date(),
-          })),
-        );
-      }
-    }
+    await reconcileSegmentMembership(tx, segment.tenantDomain, segment.id, contactIds);
 
     // Stamp last refreshed timestamp
     await tx

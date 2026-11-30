@@ -35,6 +35,7 @@ import { syncSegmentToHubSpotList } from "../services/hubspot-service";
 import { selectedContactIdsSchema } from "@shared/audience-selection";
 import { editStaticSegmentMembers, freezeSegment } from "../services/static-segment-service";
 import { activeContact } from "../services/contact-management";
+import { contactChangeActor } from "../services/contact-change-history";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -334,7 +335,7 @@ export function registerMarketingSegmentsRoutes(app: Express): void {
       if (!parsed.success) return res.status(400).json({ error: "Select between 1 and 500 contacts." });
       try {
         res.json(await editStaticSegmentMembers(tenantDomain, req.params.id, parsed.data.contactIds,
-          method === "post" ? "add" : "remove"));
+          method === "post" ? "add" : "remove", await contactChangeActor(req.session.userId!)));
       } catch (err: any) {
         res.status(err.status ?? 500).json({ error: err.status ? err.message : "Failed to update segment members." });
       }
