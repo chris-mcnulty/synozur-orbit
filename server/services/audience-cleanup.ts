@@ -4,6 +4,7 @@ import { marketingContacts, marketingSegments, marketingContactSegments, emailRe
 import { evaluateSegmentRules, type SegmentRule } from "./marketing-contact-service";
 import { importedDeliveryReasons } from "./contact-import-protection-service";
 import { activeContact } from "./contact-management";
+import { setContactChangeActor, type ContactChangeActor } from "./contact-change-history";
 
 export type AudienceKind = "marketing" | "legacy" | "list";
 export interface AudiencePerson { id: string; contactId: string | null; name: string; email: string | null; reasons: string[] }
@@ -122,8 +123,9 @@ export async function previewPeople(tenant: string, people: AudiencePerson[], ca
     permissionNotice: "Email availability is not permission. Category consent and delivery protections are checked again before sending." };
 }
 
-export async function cleanAudience(tenant: string, market: string, kind: AudienceKind, id: string, ids: string[]) {
+export async function cleanAudience(tenant: string, market: string, kind: AudienceKind, id: string, ids: string[], actor?: ContactChangeActor) {
   return db.transaction(async tx => {
+    await setContactChangeActor(tx, actor);
     // Serialize with segment refresh and static edits. Re-check source under lock.
     const table = kind === "marketing" ? marketingSegments : kind === "legacy" ? marketingContactSegments : emailRecipientLists;
     const [audience] = await tx.select().from(table).where(and(eq(table.id, id), eq(table.tenantDomain, tenant),

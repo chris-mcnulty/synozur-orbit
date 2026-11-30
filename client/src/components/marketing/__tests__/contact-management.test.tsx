@@ -24,6 +24,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/audience-cleanup")) return json(init?.method === "POST" ? { removed: 1 } : preview);
     if (url.endsWith("/audiences")) return json([]);
+    if (url.includes("/history")) return json({ entries: [], nextOffset: null });
     if (init?.method === "POST") return json({ id: "note" });
     return json([]);
   });
@@ -56,6 +57,48 @@ describe("contact management controls and context safety", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete contact" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Delete contact" }).at(-1)!);
     await waitFor(() => expect(deleted).toHaveBeenCalledOnce());
+    expect(await screen.findByText("Contact deleted. Change history has been retained.")).toBeTruthy();
+    expect(screen.queryByLabelText("New relationship note")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restore contact" }));
+    expect(screen.getByText(/Audience memberships are not restored/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+    await screen.findByLabelText("New relationship note");
+    expect(fetchMock.mock.calls.some(([url, init]) => url.endsWith("/restore") && init?.method === "POST")).toBe(true);
+  });
+  it("shows read-only actor, action and audience history independently of notes, with older pages", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/history")) return json({ entries: [{
+        id: url.includes("offset=50") ? "older" : "change", actorId: "operator", actorName: "Alex Editor",
+        origin: url.includes("offset=50") ? "automatic" : "manual", action: "audience_removed",
+        changedFields: [], audienceId: "static", audienceKind: "marketing", audienceName: "Local friends",
+        createdAt: "2026-11-29T10:00:00Z",
+      }], nextOffset: url.includes("offset=50") ? null : 50 });
+      return json([]);
+    });
+    mount(<ContactRelationships contactId="friend" name="Old friend" onDeleted={vi.fn()} />);
+    expect(await screen.findByText("Removed from audience")).toBeTruthy();
+    expect(screen.getByText(/Alex Editor/)).toBeTruthy();
+    expect(screen.getByText(/Local friends/)).toBeTruthy();
+    expect(screen.getByText("Local change")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Contact change history" }).querySelector("textarea")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Load older changes" }));
+    await screen.findByText("Automatic source update");
+    expect(screen.queryByRole("button", { name: "Load older changes" })).toBeNull();
+  });
+  it("retries failed history reads and never treats an error as empty history", async () => {
+    let failed = false;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/history")) {
+        if (!failed) { failed = true; return json({ error: "Unavailable" }, 503); }
+        return json({ entries: [], nextOffset: null });
+      }
+      return json([]);
+    });
+    mount(<ContactRelationships contactId="friend" name="Friend" onDeleted={vi.fn()} />);
+    await screen.findByRole("button", { name: "Retry history" });
+    expect(screen.queryByText("No recorded changes yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+    await screen.findByText("No recorded changes yet.");
   });
   it("previews cleanup counts, permits exceptions, and sends only one confirmed removal", async () => {
     mount(<AudienceCleanup kind="marketing" id="static" />);

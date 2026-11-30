@@ -32,6 +32,7 @@ import {
 import { normaliseEmail } from "./marketing-contact-service";
 import { enqueue } from "./job-queue";
 import { activeContact, withContactIdentityLock } from "./contact-management";
+import { reconcileSegmentMembership } from "./segment-membership-reconciliation";
 
 export const HUBSPOT_LIST_SEGMENT_SOURCE = "hubspot_list";
 
@@ -204,22 +205,13 @@ export async function syncHubspotListSegment(segment: MarketingSegment): Promise
 
     const replacedAt = new Date();
     await db.transaction(async (tx) => {
-      // Full replace — reconciles both additions and removals.
-      await tx.delete(marketingSegmentMembers).where(eq(marketingSegmentMembers.segmentId, segment.id));
-      const BATCH = 500;
-      for (let i = 0; i < contactIds.length; i += BATCH) {
-        const batch = contactIds.slice(i, i + BATCH);
-        if (batch.length > 0) {
-          await tx.insert(marketingSegmentMembers).values(
-            batch.map((contactId) => ({
-              segmentId: segment.id,
-              contactId,
-              tenantDomain: segment.tenantDomain,
-              addedAt: now,
-            })),
-          );
-        }
+      const [current] = await tx.select().from(marketingSegments).where(and(
+        eq(marketingSegments.id, segment.id), eq(marketingSegments.tenantDomain, segment.tenantDomain),
+      )).for("update");
+      if (!current || current.source !== "hubspot_list" || current.hubspotListId !== segment.hubspotListId) {
+        throw new Error("Audience source changed during refresh. Retry with the current audience.");
       }
+      await reconcileSegmentMembership(tx, segment.tenantDomain, segment.id, contactIds, now);
       await tx
         .update(marketingSegments)
         .set({

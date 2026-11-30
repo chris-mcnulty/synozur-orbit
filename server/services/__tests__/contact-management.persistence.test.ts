@@ -27,6 +27,7 @@ vi.mock("../hubspot-integration", () => ({ listAllContactsFromHubspotList: async
   email: "old@example.test", hubspotContactId: "crm-friend", firstName: "CRM friend",
 }] }));
 import { registerMarketingContactsRoutes } from "../../routes/marketing-contacts";
+import { registerMarketingDeliveryRoutes } from "../../routes/marketing-delivery";
 import { savePerson, validatePerson } from "../contact-management";
 import { cleanAudience, previewAudience, addressRestrictions } from "../audience-cleanup";
 import { upsertContact, enrichContactFromHubSpot, resolveSegmentContacts } from "../marketing-contact-service";
@@ -34,6 +35,7 @@ import { refreshSegmentMembership } from "../segment-evaluation-service";
 import { syncHubspotListSegment } from "../hubspot-list-segment-service";
 import { ensureContactForPerson, mergeContacts, updateContactPersonFields } from "../prospect-contact-service";
 import { editCampaignContact } from "../campaign-contact-edit-service";
+import { setContactChangeActor } from "../contact-change-history";
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 function app(authenticated = true) {
@@ -41,6 +43,7 @@ function app(authenticated = true) {
   server.use(express.json());
   server.use((req, _res, next) => { (req as any).session = authenticated ? { userId: "operator" } : {}; next(); });
   registerMarketingContactsRoutes(server);
+  registerMarketingDeliveryRoutes(server);
   return server;
 }
 const base = "/api/marketing-contacts";
@@ -59,14 +62,20 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
       await client.query(`CREATE TEMP TABLE ${table} (LIKE public.${table} INCLUDING ALL)`);
     }
     await client.query(readFileSync("migrations/0118_contact_management.sql", "utf8").replaceAll("CREATE TABLE IF NOT EXISTS", "CREATE TEMP TABLE IF NOT EXISTS"));
+    await client.query(readFileSync("migrations/0119_contact_change_history.sql", "utf8")
+      .replaceAll("CREATE TABLE IF NOT EXISTS", "CREATE TEMP TABLE IF NOT EXISTS")
+      .replaceAll("record_contact_change()", "pg_temp.record_contact_change()"));
+    await client.query(readFileSync("migrations/0120_contact_list_address_history.sql", "utf8")
+      .replaceAll("record_contact_change()", "pg_temp.record_contact_change()")
+      .replaceAll("record_recipient_address_change()", "pg_temp.record_recipient_address_change()"));
     const tables = await client.query(`SELECT relname FROM pg_class WHERE relnamespace=pg_my_temp_schema() AND relkind='r'`);
-    expect(tables.rows.length).toBe(21);
+    expect(tables.rows.length).toBe(22);
   });
   afterAll(async () => { await client.end(); });
   beforeEach(async () => {
     state.tenant = "a.test"; state.market = "market-a"; state.role = "Domain Admin"; state.allowed = true;
     await client.query(`TRUNCATE pg_temp.marketing_workflow_enrollments,pg_temp.outreach_touches,
-      pg_temp.contact_relationship_notes,pg_temp.audience_contact_exclusions,
+      pg_temp.contact_change_history,pg_temp.contact_relationship_notes,pg_temp.audience_contact_exclusions,
       pg_temp.marketing_segment_members,pg_temp.marketing_segments,pg_temp.marketing_contact_segments,
       pg_temp.email_recipients,pg_temp.email_recipient_lists,pg_temp.email_suppressions,
       pg_temp.marketing_contact_events,pg_temp.marketing_contacts,pg_temp.contact_import_protections,
@@ -94,6 +103,7 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
         VALUES ('entry-old','list','a.test','old@example.test','Old friend','active'),
         ('entry-optout','list','a.test','optout@example.test','Unsubscribed','unsubscribed'),
         ('entry-blocked','list','a.test','blocked@example.test','Suppressed','active');
+      TRUNCATE pg_temp.contact_change_history;
     `);
   });
   it("creates a named person without email or LinkedIn and rejects malformed or empty identities", async () => {
@@ -268,5 +278,170 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
     expect((await request(app()).get("/api/audience-cleanup/list/list")).status).toBe(404);
     state.allowed = false;
     expect((await request(app()).get(`${base}/foreign/notes`)).status).toBe(403);
+  });
+  it("records manual field names and trusted actor separately from automatic updates and ordinary notes", async () => {
+    expect((await request(app()).patch(`${base}/friend`).send({ firstName: "Corrected", actor: { name: "Spoofed" }, body: "private body" })).status).toBe(200);
+    await request(app()).post(`${base}/friend/notes`).send({ body: "Private relationship note" });
+    await client.query("UPDATE pg_temp.marketing_contacts SET company='Source company' WHERE id='friend'");
+    const result = await request(app()).get(`${base}/friend/history`);
+    expect(result.status).toBe(200);
+    expect(result.body.entries).toHaveLength(2);
+    expect(result.body.entries.find((e: any) => e.origin === "manual")).toMatchObject({
+      actorId: "operator", actorName: "Test author", action: "identity_updated", changedFields: ["first_name"],
+    });
+    expect(result.body.entries.find((e: any) => e.origin === "automatic")).toMatchObject({
+      actorId: null, actorName: "Automatic source update", changedFields: ["company"],
+    });
+    expect(JSON.stringify(result.body)).not.toMatch(/private body|Private relationship note|Spoofed|Source company|Corrected/);
+    // No-op saves do not create fictitious corrections.
+    await request(app()).patch(`${base}/friend`).send({ firstName: "Corrected" });
+    expect((await request(app()).get(`${base}/friend/history`)).body.entries).toHaveLength(2);
+  });
+  it("audits exact local audience changes, cleanup and no-op retries", async () => {
+    const path = `${base}/friend/audiences`;
+    const change = { kind: "marketing", audienceId: "static", action: "remove" };
+    expect((await request(app()).post(path).send(change)).status).toBe(200);
+    await request(app()).post(path).send(change);
+    await request(app()).post(path).send({ ...change, action: "add" });
+    await request(app()).post(path).send({ kind: "list", audienceId: "list", action: "remove", entryId: "entry-old" });
+    await request(app()).post(path).send({ kind: "list", audienceId: "list", action: "add" });
+    const entries = (await request(app()).get(`${base}/friend/history`)).body.entries;
+    expect(entries).toHaveLength(4);
+    expect(entries.every((e: any) => e.origin === "manual" && e.actorId === "operator")).toBe(true);
+    expect(entries.filter((e: any) => e.audienceName === "Static friends")).toHaveLength(2);
+    expect(entries.filter((e: any) => e.audienceName === "Friends")).toHaveLength(2);
+    const cleaned = await request(app()).post("/api/audience-cleanup/list/list").send({ ids: ["entry-blocked"], confirmed: true });
+    expect(cleaned.status).toBe(200);
+    expect((await request(app()).get(`${base}/blocked/history`)).body.entries[0]).toMatchObject({
+      action: "audience_removed", audienceName: "Friends", actorId: "operator", origin: "manual",
+    });
+    await request(app()).post("/api/audience-cleanup/legacy/legacy").send({ ids: ["missing"], confirmed: true });
+    expect((await request(app()).get(`${base}/missing/history`)).body.entries[0]).toMatchObject({
+      action: "audience_removed", audienceKind: "legacy", actorId: "operator",
+    });
+  });
+  it("retains deletion and restoration history without restoring memberships, permission or sends", async () => {
+    await request(app()).delete(`${base}/optout`).send({ confirmName: "optout" });
+    const deleted = await request(app()).get(`${base}/optout/history`);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.entries.some((e: any) => e.action === "contact_deleted")).toBe(true);
+    expect(deleted.body.entries.filter((e: any) => e.action === "audience_removed")).toHaveLength(4);
+    expect((await request(app()).post(`${base}/optout/restore`).send({ confirmName: "optout" })).status).toBe(200);
+    const contact = (await client.query("SELECT metadata,email_opt_out,outreach_hold FROM pg_temp.marketing_contacts WHERE id='optout'")).rows[0];
+    expect(contact.metadata.deletedAt).toBeUndefined();
+    expect(contact.email_opt_out).toBe(true); expect(contact.outreach_hold).toBe(true);
+    expect((await client.query("SELECT * FROM pg_temp.marketing_segment_members WHERE contact_id='optout'")).rows).toHaveLength(0);
+    expect((await client.query("SELECT status FROM pg_temp.email_recipients WHERE id='entry-optout'")).rows[0].status).toBe("manual_remove");
+    expect((await request(app()).get(`${base}/optout/history`)).body.entries[0]).toMatchObject({
+      action: "contact_restored", actorId: "operator", origin: "manual",
+    });
+  });
+  it("rolls back changes and audit entries together and clears actor context after rollback", async () => {
+    await expect(state.db.transaction(async (tx: any) => {
+      await setContactChangeActor(tx, { id: "operator", name: "Test author" });
+      await savePerson("a.test", "friend", { ...person, email: "old@example.test", firstName: "Rolled back" }, false, tx);
+      throw new Error("Simulated failure");
+    })).rejects.toThrow("Simulated failure");
+    expect((await client.query("SELECT first_name FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0].first_name).toBe("Old friend");
+    expect((await client.query("SELECT * FROM pg_temp.contact_change_history")).rows).toHaveLength(0);
+    await client.query("UPDATE pg_temp.marketing_contacts SET company='Automatic' WHERE id='friend'");
+    expect((await request(app()).get(`${base}/friend/history`)).body.entries[0].origin).toBe("automatic");
+    await client.query("ALTER TABLE pg_temp.contact_change_history ADD CONSTRAINT reject_audit CHECK (action <> 'contact_deleted')");
+    try {
+      expect((await request(app()).delete(`${base}/friend`).send({ confirmName: "friend" })).status).toBe(500);
+      expect((await request(app()).get(`${base}/friend`)).status).toBe(200);
+      expect((await client.query("SELECT * FROM pg_temp.marketing_segment_members WHERE contact_id='friend'")).rows).toHaveLength(3);
+    } finally { await client.query("ALTER TABLE pg_temp.contact_change_history DROP CONSTRAINT reject_audit"); }
+  });
+  it("authorizes history reads, rejects foreign contact IDs and has no history write API", async () => {
+    expect((await request(app(false)).get(`${base}/friend/history`)).status).toBe(401);
+    expect((await request(app()).get(`${base}/foreign/history`)).status).toBe(404);
+    state.role = "Analyst";
+    expect((await request(app()).get(`${base}/friend/history`)).status).toBe(200);
+    expect((await request(app()).post(`${base}/friend/restore`).send({ confirmName: "friend" })).status).toBe(403);
+    expect((await request(app()).post(`${base}/friend/history`).send({ action: "fake" })).status).toBe(404);
+    expect((await request(app()).get(`${base}/friend/history?offset=-1`)).status).toBe(400);
+    state.allowed = false;
+    expect((await request(app()).get(`${base}/friend/history`)).status).toBe(403);
+  });
+  it("rolls back list cleanup and membership changes if history cannot be recorded", async () => {
+    await client.query("ALTER TABLE pg_temp.contact_change_history ADD CONSTRAINT reject_audience_audit CHECK (action <> 'audience_removed')");
+    try {
+      expect((await request(app()).post("/api/audience-cleanup/list/list").send({ ids: ["entry-optout"], confirmed: true })).status).toBe(500);
+      expect((await request(app()).post(`${base}/friend/audiences`).send({
+        kind: "list", audienceId: "list", action: "remove", entryId: "entry-old",
+      })).status).toBe(500);
+      expect((await client.query("SELECT id,status FROM pg_temp.email_recipients WHERE id IN ('entry-optout','entry-old') ORDER BY id")).rows)
+        .toEqual([{ id: "entry-old", status: "active" }, { id: "entry-optout", status: "unsubscribed" }]);
+      expect((await client.query("SELECT * FROM pg_temp.email_suppressions WHERE email='optout@example.test'")).rows).toHaveLength(0);
+      expect((await client.query("SELECT * FROM pg_temp.contact_change_history")).rows).toHaveLength(0);
+      expect((await request(app()).post("/api/audience-cleanup/marketing/static").send({ ids: ["missing"], confirmed: true })).status).toBe(500);
+      expect((await client.query("SELECT * FROM pg_temp.marketing_segment_members WHERE contact_id='missing' AND segment_id='static'")).rows).toHaveLength(1);
+    } finally { await client.query("ALTER TABLE pg_temp.contact_change_history DROP CONSTRAINT reject_audience_audit"); }
+  });
+  it("paginates tenant-scoped history without leaking other contacts", async () => {
+    await client.query(`INSERT INTO pg_temp.contact_change_history(tenant_domain,contact_id,actor_name,origin,action)
+      SELECT 'a.test','friend','Automatic source update','automatic','identity_updated' FROM generate_series(1,55);
+      INSERT INTO pg_temp.contact_change_history(tenant_domain,contact_id,actor_name,origin,action)
+      VALUES ('b.test','friend','Private actor','manual','identity_updated'),('a.test','foreign','Private actor','manual','identity_updated')`);
+    const first = (await request(app()).get(`${base}/friend/history`)).body;
+    const second = (await request(app()).get(`${base}/friend/history?offset=${first.nextOffset}`)).body;
+    expect(first.entries).toHaveLength(50); expect(second.entries).toHaveLength(5);
+    expect(second.nextOffset).toBeNull();
+    expect(new Set([...first.entries, ...second.entries].map((e: any) => e.id)).size).toBe(55);
+    expect(JSON.stringify([first, second])).not.toContain("Private actor");
+  });
+  it("records no phantom membership events on repeated rule and HubSpot refreshes", async () => {
+    const [dynamic] = await state.db.select().from(marketingSegments).where(eq(marketingSegments.id, "dynamic"));
+    await refreshSegmentMembership(dynamic);
+    await client.query("TRUNCATE pg_temp.contact_change_history");
+    const before = (await client.query("SELECT contact_id,added_at FROM pg_temp.marketing_segment_members WHERE segment_id='dynamic' ORDER BY contact_id")).rows;
+    await refreshSegmentMembership(dynamic);
+    expect((await client.query("SELECT * FROM pg_temp.contact_change_history WHERE audience_id='dynamic'")).rows).toHaveLength(0);
+    expect((await client.query("SELECT contact_id,added_at FROM pg_temp.marketing_segment_members WHERE segment_id='dynamic' ORDER BY contact_id")).rows).toEqual(before);
+    await client.query("UPDATE pg_temp.marketing_segments SET hubspot_list_id='crm-list' WHERE id='mirror'");
+    const [mirror] = await state.db.select().from(marketingSegments).where(eq(marketingSegments.id, "mirror"));
+    await syncHubspotListSegment(mirror);
+    await client.query("TRUNCATE pg_temp.contact_change_history");
+    const mirrored = (await client.query("SELECT contact_id,added_at FROM pg_temp.marketing_segment_members WHERE segment_id='mirror'")).rows;
+    await syncHubspotListSegment(mirror);
+    expect((await client.query("SELECT * FROM pg_temp.contact_change_history WHERE audience_id='mirror'")).rows).toHaveLength(0);
+    expect((await client.query("SELECT contact_id,added_at FROM pg_temp.marketing_segment_members WHERE segment_id='mirror'")).rows).toEqual(mirrored);
+  });
+  it("attributes legacy recipient-list additions, edits and deletions to the authenticated actor", async () => {
+    const path = "/api/email-recipient-lists/list/recipients";
+    const added = await request(app()).post(path).send({ email: "blocked@example.test", actor: { name: "Spoofed" } });
+    expect(added.status).toBe(201); expect(added.body.inserted).toBe(0); // existing entry: no phantom add
+    expect((await request(app()).post(path).send({ email: "soft@example.test" })).status).toBe(201);
+    const row = (await client.query("SELECT id FROM pg_temp.email_recipients WHERE email='soft@example.test'")).rows[0];
+    expect((await request(app()).patch(`${path}/${row.id}`).send({ status: "manual_remove" })).status).toBe(200);
+    expect((await request(app()).patch(`${path}/${row.id}`).send({ status: "active" })).status).toBe(200);
+    expect((await request(app()).delete(`${path}/${row.id}`)).status).toBe(200);
+    const events = (await request(app()).get(`${base}/soft/history`)).body.entries;
+    expect(events).toHaveLength(4);
+    expect(events.every((e: any) => e.origin === "manual" && e.actorId === "operator" && e.actorName === "Test author" && e.audienceName === "Friends")).toBe(true);
+  });
+  it("records a list address replacement against the old and new people without changing shared identities", async () => {
+    const result = await request(app()).patch("/api/email-recipient-lists/list/recipients/entry-old").send({ email: "soft@example.test" });
+    expect(result.status).toBe(200);
+    expect((await request(app()).get(`${base}/friend/history`)).body.entries).toMatchObject([
+      { action: "audience_removed", actorId: "operator", origin: "manual" },
+    ]);
+    expect((await request(app()).get(`${base}/soft/history`)).body.entries).toMatchObject([
+      { action: "audience_added", actorId: "operator", origin: "manual" },
+    ]);
+    expect((await client.query("SELECT email FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0].email).toBe("old@example.test");
+  });
+  it("fails legacy list edits atomically when an audit write fails", async () => {
+    await client.query("ALTER TABLE pg_temp.contact_change_history ADD CONSTRAINT reject_legacy_audit CHECK (origin <> 'manual')");
+    try {
+      const path = "/api/email-recipient-lists/list/recipients";
+      expect((await request(app()).post(path).send({ email: "soft@example.test" })).status).toBe(500);
+      expect((await request(app()).patch(`${path}/entry-old`).send({ status: "manual_remove" })).status).toBe(500);
+      expect((await request(app()).delete(`${path}/entry-old`)).status).toBe(500);
+      expect((await client.query("SELECT status FROM pg_temp.email_recipients WHERE id='entry-old'")).rows[0].status).toBe("active");
+      expect((await client.query("SELECT * FROM pg_temp.email_recipients WHERE email='soft@example.test'")).rows).toHaveLength(0);
+      expect((await client.query("SELECT * FROM pg_temp.contact_change_history")).rows).toHaveLength(0);
+    } finally { await client.query("ALTER TABLE pg_temp.contact_change_history DROP CONSTRAINT reject_legacy_audit"); }
   });
 });

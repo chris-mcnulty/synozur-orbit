@@ -53,6 +53,7 @@ import { contactProtectionConditions, contactProtectionProjection } from "../ser
 import { previewKnownMailboxes, confirmKnownMailboxes } from "../services/bulk-known-mailboxes";
 import { activeContact, findManagedContact, savePerson, validatePerson } from "../services/contact-management";
 import { registerContactManagement } from "./contact-management";
+import { contactChangeActor } from "../services/contact-change-history";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -925,7 +926,7 @@ export function registerMarketingContactsRoutes(app: Express) {
       )).limit(1);
       if (!existing) return res.status(404).json({ error: "Contact not found" });
       const input = contactInputFromBody({ ...existing, ...(req.body ?? {}) });
-      const updated = await savePerson(ctx.tenantDomain, req.params.id, input);
+      const updated = await savePerson(ctx.tenantDomain, req.params.id, input, false, undefined, await contactChangeActor(ctx.userId));
       res.json({ ok: true, contact: updated });
     } catch (err: any) {
       const status = err?.statusCode ?? (err?.code === "23505" ? 409 : 500);

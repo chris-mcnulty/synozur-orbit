@@ -5,7 +5,7 @@
  *   - list members are batch-upserted into the contact spine WITHOUT touching
  *     opt-out fields (so a sync can never re-activate an unsubscribed contact)
  *   - contacts without an email are skipped, duplicates deduped
- *   - membership is fully replaced (removals reconcile)
+ *   - membership differences reconcile without rewriting retained members
  *   - non-hubspot segments are rejected
  */
 
@@ -36,6 +36,7 @@ const { state, makeMockDb } = vi.hoisted(() => {
         return {
           then: (res: any, rej?: any) => Promise.resolve(pop()).then(res, rej),
           limit: (_n: number) => Promise.resolve(pop()),
+          for: (_lock: string) => Promise.resolve(pop()),
         };
       },
       set: (v: any) => {
@@ -46,7 +47,7 @@ const { state, makeMockDb } = vi.hoisted(() => {
         const rows = Array.isArray(v) ? v : [v];
         if (rows[0] && "segmentId" in rows[0]) {
           state.memberBatches.push(rows);
-          return Promise.resolve([]);
+          return { onConflictDoNothing: () => Promise.resolve([]) };
         }
         // marketing_contacts batch upsert
         return {
@@ -118,6 +119,7 @@ describe("syncHubspotListSegment", () => {
       { hubspotContactId: "3", email: "a@example.com" }, // dupe of #1 after normalisation
       { hubspotContactId: "4", email: "b@example.com", firstName: "B" },
     ]);
+    state.selectQ.push([], [], [segment], []);
 
     const count = await syncHubspotListSegment(segment);
     expect(count).toBe(2);
@@ -138,13 +140,14 @@ describe("syncHubspotListSegment", () => {
     }
   });
 
-  it("fully replaces membership so removals reconcile", async () => {
+  it("reconciles removed members rather than wiping the member set", async () => {
     listAllContactsFromHubspotList.mockResolvedValue([
       { hubspotContactId: "1", email: "a@example.com" },
     ]);
+    state.selectQ.push([], [], [segment], [{ contactId: "departed-contact" }]);
     await syncHubspotListSegment(segment);
 
-    // One delete (wipe old membership) followed by one batch insert.
+    // Only the departed member is deleted, followed by the new member insert.
     expect(state.deletes.length).toBe(1);
     expect(state.memberBatches).toHaveLength(1);
     expect(state.memberBatches[0]).toHaveLength(1);

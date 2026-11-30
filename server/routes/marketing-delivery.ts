@@ -33,6 +33,7 @@
 
 import type { Express, Request, Response } from "express";
 import { db } from "../db";
+import { contactChangeActor, setContactChangeActor } from "../services/contact-change-history";
 import { and, eq, ne, desc, inArray, sql, notInArray, isNull } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { testRecipientsSchema } from "@shared/audience-selection";
@@ -1275,11 +1276,27 @@ export function registerMarketingDeliveryRoutes(app: Express) {
       inArray(emailSends.status, ["pending", "queued", "sending", "ab_holdback"]),
     )).limit(1);
     if (activeSend) return res.status(409).json({ error: "This list is used by an upcoming or active email delivery. Cancel or finish that delivery before deleting the list." });
-    const [deleted] = await db.delete(emailRecipientLists).where(and(scope,
+    const actor = await contactChangeActor(ctx.userId);
+    try {
+    const [deleted] = await db.transaction(async tx => {
+      await setContactChangeActor(tx, actor);
+      await tx.select({ id: emailRecipientLists.id }).from(emailRecipientLists).where(scope).for("update");
+      // Delete entries while the audience name is still available to history.
+      await tx.delete(emailRecipients).where(and(eq(emailRecipients.listId, req.params.id),
+        eq(emailRecipients.tenantDomain, ctx.tenantDomain),
+        sql`exists (select 1 from ${emailRecipientLists} where ${scope})`,
+        sql`not exists (select 1 from ${emailSends} where ${emailSends.listId} = ${req.params.id} and ${emailSends.status} in ('pending', 'queued', 'sending', 'ab_holdback'))`));
+      const result = await tx.delete(emailRecipientLists).where(and(scope,
       sql`not exists (select 1 from ${emailSends} where ${emailSends.listId} = ${emailRecipientLists.id} and ${emailSends.status} in ('pending', 'queued', 'sending', 'ab_holdback'))`,
     )).returning({ id: emailRecipientLists.id });
+      if (!result.length) throw new Error("List changed or an email delivery started. Reload before deleting.");
+      return result;
+    });
     if (!deleted) return res.status(409).json({ error: "List changed or an email delivery started. Reload before deleting." });
     res.json({ success: true });
+    } catch {
+      res.status(409).json({ error: "List changed or could not be deleted. No changes were saved. Reload before deleting." });
+    }
   });
 
   // ───── HubSpot lists as send audiences ─────
@@ -1411,7 +1428,8 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     if (!await guardFeature(req, res, "directEmailDelivery")) return;
     const ctx = await getRequestContext(req);
     const [list] = await db.select().from(emailRecipientLists)
-      .where(and(eq(emailRecipientLists.id, req.params.id), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain)));
+      .where(and(eq(emailRecipientLists.id, req.params.id), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
+        ctx.marketId ? eq(emailRecipientLists.marketId, ctx.marketId) : isNull(emailRecipientLists.marketId)));
     if (!list) return res.status(404).json({ error: "List not found" });
 
     // Accept either { email, name } or { entries: "email,name\nemail2..." } CSV-ish.
@@ -1438,11 +1456,18 @@ export function registerMarketingDeliveryRoutes(app: Express) {
 
     // Count only rows actually inserted by checking the returning() result
     // length — duplicates suppressed by onConflictDoNothing return zero rows.
-    let inserted = 0;
-    let skipped = 0;
-    for (const r of incoming) {
-      try {
-        const result = await db.insert(emailRecipients).values({
+    try {
+      const actor = await contactChangeActor(ctx.userId);
+      const result = await db.transaction(async tx => {
+        await setContactChangeActor(tx, actor);
+        const [locked] = await tx.select().from(emailRecipientLists).where(and(
+          eq(emailRecipientLists.id, list.id), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
+        )).for("update");
+        if (!locked) throw new Error("List no longer available");
+        let inserted = 0;
+        let skipped = 0;
+        for (const r of incoming) {
+        const result = await tx.insert(emailRecipients).values({
           listId: list.id,
           tenantDomain: ctx.tenantDomain,
           email: r.email,
@@ -1451,16 +1476,17 @@ export function registerMarketingDeliveryRoutes(app: Express) {
         }).onConflictDoNothing().returning({ id: emailRecipients.id });
         if (result.length > 0) inserted += 1;
         else skipped += 1;
-      } catch (err) {
-        skipped += 1;
-      }
+        }
+        const [{ c }] = await tx.select({ c: sql<number>`count(*)::int` }).from(emailRecipients)
+          .where(and(eq(emailRecipients.listId, list.id), eq(emailRecipients.tenantDomain, ctx.tenantDomain)));
+        await tx.update(emailRecipientLists).set({ recipientCount: c, updatedAt: new Date() })
+          .where(and(eq(emailRecipientLists.id, list.id), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain)));
+        return { inserted, skipped, total: c };
+      });
+      res.status(201).json(result);
+    } catch {
+      res.status(500).json({ error: "Could not save list recipients. No changes were saved." });
     }
-    // Recompute count.
-    const [{ c }] = await db.select({ c: sql<number>`count(*)::int` }).from(emailRecipients)
-      .where(eq(emailRecipients.listId, list.id));
-    await db.update(emailRecipientLists).set({ recipientCount: c, updatedAt: new Date() })
-      .where(eq(emailRecipientLists.id, list.id));
-    res.status(201).json({ inserted, skipped, total: c });
   });
 
   // Update a recipient's name, email, and/or status.
@@ -1506,30 +1532,47 @@ export function registerMarketingDeliveryRoutes(app: Express) {
 
     if (Object.keys(updates).length === 0) return res.json(existing);
 
-    const [updated] = await db.update(emailRecipients).set(updates)
+    const actor = await contactChangeActor(ctx.userId);
+    try {
+    const [updated] = await db.transaction(async tx => {
+      await setContactChangeActor(tx, actor);
+      return tx.update(emailRecipients).set(updates)
       .where(and(
         eq(emailRecipients.id, req.params.rid),
         eq(emailRecipients.listId, req.params.id),
         eq(emailRecipients.tenantDomain, ctx.tenantDomain),
       ))
       .returning();
+    });
     res.json(updated);
+    } catch {
+      res.status(500).json({ error: "Could not update recipient. No changes were saved." });
+    }
   });
 
   app.delete("/api/email-recipient-lists/:id/recipients/:rid", async (req, res) => {
     if (!await guardFeature(req, res, "directEmailDelivery")) return;
     const ctx = await getRequestContext(req);
-    await db.delete(emailRecipients)
+    const actor = await contactChangeActor(ctx.userId);
+    try {
+    const c = await db.transaction(async tx => {
+    await setContactChangeActor(tx, actor);
+    await tx.delete(emailRecipients)
       .where(and(
         eq(emailRecipients.id, req.params.rid),
         eq(emailRecipients.listId, req.params.id),
         eq(emailRecipients.tenantDomain, ctx.tenantDomain),
       ));
-    const [{ c }] = await db.select({ c: sql<number>`count(*)::int` }).from(emailRecipients)
+    const [{ c }] = await tx.select({ c: sql<number>`count(*)::int` }).from(emailRecipients)
       .where(eq(emailRecipients.listId, req.params.id));
-    await db.update(emailRecipientLists).set({ recipientCount: c, updatedAt: new Date() })
+    await tx.update(emailRecipientLists).set({ recipientCount: c, updatedAt: new Date() })
       .where(eq(emailRecipientLists.id, req.params.id));
+    return c;
+    });
     res.json({ success: true, total: c });
+    } catch {
+      res.status(500).json({ error: "Could not remove recipient. No changes were saved." });
+    }
   });
 
   // ───── Suppressions ─────

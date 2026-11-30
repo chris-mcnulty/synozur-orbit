@@ -32,6 +32,7 @@ const { dbQ, makeMockDb, audienceWrites } = vi.hoisted(() => {
       orderBy: (..._: any[]) => t,
       groupBy: (..._: any[]) => t,
       limit: (_n: any) => Promise.resolve(val),
+      for: (_lock: string) => Promise.resolve(val),
     };
     return t;
   }
@@ -53,6 +54,7 @@ const { dbQ, makeMockDb, audienceWrites } = vi.hoisted(() => {
 
   function makeMockDb() {
     const db: any = {
+      execute: async () => ({ rows: [] }),
       select: mkChain,
       insert: mkChain,
       update: (table: any) => ({
@@ -180,11 +182,10 @@ describe("recipient list rename and deletion", () => {
     expect(audienceWrites).toHaveLength(0);
   });
   it("deletes the list only, not contacts, suppression records, or delivery history", async () => {
-    dbQ.push([{ id: "list-1" }], [], [{ id: "list-1" }]);
+    dbQ.push([{ id: "list-1" }], [], [{ id: "list-1" }], [], [{ id: "list-1" }]);
     expect((await request(makeApp()).delete("/api/email-recipient-lists/list-1")).status).toBe(200);
-    expect(audienceWrites).toHaveLength(1);
-    expect(getTableName(audienceWrites[0].table)).toBe("email_recipient_lists");
-    const condition = new PgDialect().sqlToQuery(audienceWrites[0].where);
+    expect(audienceWrites.map(w => getTableName(w.table))).toEqual(["email_recipients", "email_recipient_lists"]);
+    const condition = new PgDialect().sqlToQuery(audienceWrites[1].where);
     expect(condition.params).toContain("acme.example.com");
     expect(condition.sql).toContain('"market_id" is null');
     expect(condition.sql).toContain("not exists");

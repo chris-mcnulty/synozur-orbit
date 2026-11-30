@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { contactManagementRequest, contactManagementQueryPrefixes, getContactManagementScope } from "@/lib/contact-management-request";
 import { useUser } from "@/lib/userContext";
+import ContactChangeHistory from "./ContactChangeHistory";
 
 interface Note { id: string; body: string; authorName: string; createdAt: string; updatedAt: string }
 interface Membership { id: string; name: string; kind: string; type: string; member: boolean; email?: string; entryId?: string; rules?: unknown; sourceUrl?: string | null }
@@ -22,12 +23,12 @@ function describeRules(rules: any): string {
   return text.length ? text.join(rules?.logic === "OR" ? " OR " : " AND ") : "Matches this audience's saved rules.";
 }
 
-export default function ContactRelationships(props: { contactId: string; name: string; onDeleted: () => void }) {
+export default function ContactRelationships(props: { contactId: string; name: string; onDeleted: () => void; onRestored?: () => void }) {
   const context = useSyncExternalStore(subscribeTabContext, getContactManagementScope);
   return <Relationships key={`${context}:${props.contactId}`} {...props} context={context} />;
 }
 
-function Relationships({ contactId, name, onDeleted, context }: { contactId: string; name: string; onDeleted: () => void; context: string }) {
+function Relationships({ contactId, name, onDeleted, onRestored, context }: { contactId: string; name: string; onDeleted: () => void; onRestored?: () => void; context: string }) {
   const client = useQueryClient();
   const { user } = useUser();
   const canManage = ["Domain Admin", "Global Admin"].includes(user?.role ?? "");
@@ -35,11 +36,13 @@ function Relationships({ contactId, name, onDeleted, context }: { contactId: str
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteNote, setDeleteNote] = useState<string | null>(null);
+  const [contactDeleted, setContactDeleted] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const base = `/api/marketing-contacts/${contactId}`;
   const notes = useQuery<Note[]>({ queryKey: ["/api/marketing-contacts", context, contactId, "notes"],
-    queryFn: () => contactManagementRequest(context, `${base}/notes`) });
+    queryFn: () => contactManagementRequest(context, `${base}/notes`), enabled: !contactDeleted });
   const audiences = useQuery<Membership[]>({ queryKey: ["/api/marketing-contacts", context, contactId, "audiences"],
-    queryFn: () => contactManagementRequest(context, `${base}/audiences`) });
+    queryFn: () => contactManagementRequest(context, `${base}/audiences`), enabled: !contactDeleted });
   const mutation = useMutation({
     mutationFn: (action: { url: string; method: string; data?: unknown; close?: boolean }) =>
       contactManagementRequest(context, action.url, action.method, action.data),
@@ -47,7 +50,8 @@ function Relationships({ contactId, name, onDeleted, context }: { contactId: str
       if (getContactManagementScope() !== context) return;
       for (const prefix of contactManagementQueryPrefixes) client.invalidateQueries({ queryKey: [prefix] });
       if (action.url.includes("/notes")) { setBody(""); setEditing(null); setDeleteNote(null); }
-      if (action.close) onDeleted();
+      if (action.close) { setContactDeleted(true); setDeleting(false); onDeleted(); }
+      if (action.url === `${base}/restore`) { setContactDeleted(false); setRestoring(false); onRestored?.(); }
     },
   });
   const [addAudience, setAddAudience] = useState(false);
@@ -56,6 +60,19 @@ function Relationships({ contactId, name, onDeleted, context }: { contactId: str
   const membershipAction = (a: Membership, action: "add" | "remove") => mutation.mutate({
     url: `${base}/audiences`, method: "POST", data: { kind: a.kind, audienceId: a.id, action, entryId: a.entryId },
   });
+  if (contactDeleted) return <div className="space-y-4 border-t pt-4 mt-4">
+    <p role="status" className="text-sm">Contact deleted. Change history has been retained.</p>
+    <ContactChangeHistory contactId={contactId} context={context} />
+    {canManage && <Button size="sm" variant="outline" onClick={() => setRestoring(true)}>Restore contact</Button>}
+    <Dialog open={restoring} onOpenChange={setRestoring}>
+      <DialogContent><DialogHeader><DialogTitle>Restore “{name}”?</DialogTitle>
+        <DialogDescription>Restore this person to Contacts only. Audience memberships are not restored. Outreach remains on hold. Unsubscribe and bounce protections, historical sends and remote CRM records remain unchanged.</DialogDescription></DialogHeader>
+        {mutation.isError && <p role="alert">{mutation.error.message}</p>}
+        <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setRestoring(false)}>Cancel</Button>
+          <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ url: `${base}/restore`, method: "POST", data: { confirmName: contactId } })}>{mutation.isPending ? "Restoring…" : "Confirm restore"}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>;
   return <div className="space-y-5 border-t pt-4 mt-4">
     <section className="space-y-3" aria-label="Contact notes">
       <h3 className="text-sm font-semibold">Notes</h3>
@@ -92,6 +109,7 @@ function Relationships({ contactId, name, onDeleted, context }: { contactId: str
         <div className="flex items-center justify-between gap-2" key={`${a.kind}:${a.id}`}><span className="text-sm">{a.name} · {a.type}</span><Button size="sm" disabled={mutation.isPending} onClick={() => membershipAction(a, "add")}>Add</Button></div>)}</div>}
     </section>
     {mutation.isError && <p role="alert" className="text-sm text-destructive">{mutation.error.message}</p>}
+    <ContactChangeHistory contactId={contactId} context={context} />
     <Button variant="destructive" size="sm" onClick={() => setDeleting(true)}>Delete contact</Button>
     <Dialog open={deleting || !!deleteNote} onOpenChange={open => { if (!open) { setDeleting(false); setDeleteNote(null); } }}>
       <DialogContent><DialogHeader><DialogTitle>{deleteNote ? "Delete this note?" : `Delete “${name}”?`}</DialogTitle>

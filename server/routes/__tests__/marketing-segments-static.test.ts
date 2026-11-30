@@ -149,7 +149,7 @@ describe("static audience write routes", () => {
     const response = await request(app())[method]("/api/marketing-segments/segment/members")
       .send({ contactIds: ["c1", "c1", "c2"], tenantDomain: "b.test" });
     expect(response.status).toBe(200);
-    expect(state.edit).toHaveBeenCalledWith("a.test", "segment", ["c1", "c2"], method === "post" ? "add" : "remove");
+    expect(state.edit).toHaveBeenCalledWith("a.test", "segment", ["c1", "c2"], method === "post" ? "add" : "remove", { id: "admin", name: "Workspace member" });
   });
   it.each([[], [""], Array.from({ length: 501 }, (_, i) => `c${i}`)])("rejects invalid selections without editing membership", async contactIds => {
     const response = await request(app()).post("/api/marketing-segments/segment/members").send({ contactIds });
