@@ -5,6 +5,7 @@ import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { getFullStalenessInfo, checkArtifactFreshness } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { refreshCompetitorSocial } from "@/lib/social-refresh";
 
 export interface StaleItem {
   id: string;
@@ -240,7 +241,7 @@ export function useStaleIntelligence() {
       } else if (item.category === "competitor" && item.targetId) {
         await post(`/api/competitors/${item.targetId}/crawl`);
       } else if (item.category === "social" && item.targetId) {
-        await post(`/api/competitors/${item.targetId}/monitor-social`);
+        await refreshCompetitorSocial(item.targetId);
       } else if (item.category === "analysis") {
         await post("/api/analysis/generate", { analysisType: "full" });
       } else if (item.category === "battlecard") {
