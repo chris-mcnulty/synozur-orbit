@@ -9,7 +9,6 @@ import {
   Target,
   BarChart2,
   Lightbulb,
-  Sparkles,
   Activity,
   Brain,
   Map,
@@ -62,7 +61,10 @@ import {
   Crosshair,
   Network,
   Lock,
+  Newspaper,
 } from "lucide-react";
+import { companyWorkspaceHref } from "@/lib/company-workspace";
+
 export interface AreaNavItem {
   label: string;
   icon: ComponentType<{ size?: number; className?: string }>;
@@ -111,9 +113,9 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       inHeader: true,
       items: [
         { label: "Home", icon: Home, href: "/app", description: "Your company at a glance: signals, summary, and what needs attention." },
-        { label: "Executive Briefing", icon: Sparkles, href: "/app/executive-briefing", description: "One unified summary across market position, strategy, marketing, and sales." },
+        { label: "Briefings", icon: Newspaper, href: "/app/briefings", description: "Executive and market intelligence briefings, with one schedule for every recurring report and digest." },
         { label: "Ask Orbit", icon: Brain, href: "/app/ask-orbit", enterprise: true, description: "Question your existing intelligence records and verify every answer against its sources." },
-        { label: "Needs Attention", icon: Inbox, href: "/app/inbox", description: "Approvals and alerts that need you, across Marketing, Sales, and Research." },
+        { label: "Needs Attention", icon: Inbox, href: "/app/inbox", description: "One queue for approvals, failures, stale data, signals, and action items across every area." },
         { label: "Getting Started", icon: Rocket, href: "/app/getting-started" },
       ],
     },
@@ -128,16 +130,12 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       // of clusters rather than a flat 16-item list.
       items: [
         { label: "Overview", icon: LayoutDashboard, href: "/app/dashboard", section: "Workspace" },
-        { label: "Company Profile", icon: Building2, href: "/app/company-profile", section: "Workspace" },
+        { label: "Company Profile", icon: Building2, href: "/app/company-profile", section: "Workspace", description: "Your company workspace: profile, analysis, recommendations, summary, GTM plan, and messaging as tabs." },
         { label: "Competitors", icon: Target, href: "/app/competitors", section: "Workspace" },
-        { label: "Analysis", icon: BarChart2, href: "/app/analysis", section: "Analysis" },
-        { label: "Action Items", icon: Lightbulb, href: "/app/action-items", section: "Analysis" },
-        { label: "AI Recommendations", icon: Sparkles, href: "/app/recommendations", section: "Analysis" },
+        { label: "Action Items", icon: Lightbulb, href: "/app/action-items", section: "Analysis", description: "AI recommendations, gaps, and roadmap suggestions in one list." },
         { label: "Activity", icon: Activity, href: "/app/activity", section: "Signals" },
-        { label: "Intelligence Feed", icon: Brain, href: "/app/intelligence", section: "Signals" },
         { label: "SEO & Share of Voice", icon: LineChart, href: "/app/seo-dashboard", section: "Signals", description: "Keyword rankings (SERP) and competitive share-of-voice tracking." },
         { label: "Positioning Map", icon: Map, href: "/app/positioning-map", section: "Insights" },
-        { label: "Executive Summary", icon: FileText, href: "/app/executive-summary", section: "Insights", description: "Baseline executive summary: company snapshot, market position, landscape, opportunities." },
         { label: "Visualizations", icon: BarChart2, href: "/app/insights/visualizations", section: "Insights" },
         { label: "Outcomes & Orbit Score", icon: Gauge, href: "/app/insights/outcomes", section: "Insights", description: "ROI dashboard: Orbit Score, GA4 analytics, and outcome trends." },
         { label: "Data Sources", icon: Database, href: "/app/data-sources", section: "Sources" },
@@ -182,8 +180,10 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
         { label: "Pipeline Board", icon: ListChecks, href: "/app/marketing/pipeline", enterprise: true, section: "Calendar", indent: true, description: "Every in-flight post, email, and brief on one board, draggable between stages." },
         { label: "Social Calendar", icon: Share2, href: "/app/marketing/calendar", enterprise: true, section: "Calendar", indent: true, description: "Social-only view to schedule, reschedule, and add graphics to posts." },
         { label: "Posting Queue", icon: Zap, href: "/app/marketing/queue", enterprise: true, section: "Calendar", indent: true, description: "Everything Orbit is publishing across campaigns, sorted by send time, failures first." },
-        { label: "Messaging Framework", icon: MessageCircle, href: "/app/marketing/messaging-framework", section: "Plan", description: "AI-generated messaging and positioning built from your competitive gaps." },
-        { label: "GTM Plan", icon: Rocket, href: "/app/marketing/gtm-plan", section: "Plan", description: "A strategic go-to-market plan derived from your competitive analysis." },
+        // GTM Plan and Messaging Framework live as tabs in the company
+        // workspace (Research → Company Profile); these are shortcuts to them.
+        { label: "Messaging Framework", icon: MessageCircle, href: companyWorkspaceHref("messaging"), section: "Plan", description: "AI-generated messaging and positioning built from your competitive gaps. Opens in the company workspace." },
+        { label: "GTM Plan", icon: Rocket, href: companyWorkspaceHref("gtm-plan"), section: "Plan", description: "A strategic go-to-market plan derived from your competitive analysis. Opens in the company workspace." },
         { label: "Personas", icon: UserCircle, href: "/app/marketing/personas", section: "Plan", description: "Define buyer personas and ICPs to ground content in your audience." },
         { label: "Market Segments", icon: Gauge, href: "/app/marketing/market-segments", enterprise: true, section: "Plan", description: "Quantified market segments: AI-estimated TAM/SAM, priority ranking, and Needs Maps." },
         { label: "Opportunity Matrix", icon: Grid3x3, href: "/app/marketing/opportunity-matrix", enterprise: true, section: "Plan", description: "Rank GTM focus: segments × needs × channels scored on ROI, with whitespace detection." },

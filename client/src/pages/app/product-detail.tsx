@@ -28,6 +28,7 @@ import RecentUpdatesCard from "@/components/RecentUpdatesCard";
 import { getTabMarketId } from "@/lib/tabContext";
 import { useUser } from "@/lib/userContext";
 import { AnnotationRail, CommentPopoverButton } from "@/components/collaboration/CollabComponents";
+import ExecutiveSummary from "@/pages/app/executive-summary";
 
 interface Product {
   id: string;
@@ -212,7 +213,7 @@ export default function ProductDetail() {
   
   const [location, setLocation] = useLocation();
   
-  const validTabs = ["overview", "gaps", "recommendations", "summary", "gtm_plan", "messaging", "features", "roadmap", "feedback"];
+  const validTabs = ["overview", "gaps", "recommendations", "summary", "gtm_plan", "messaging", "one_sheet", "features", "roadmap", "feedback"];
   const urlParams = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
   const tabFromUrl = urlParams.get("tab");
   const initialTab = tabFromUrl && validTabs.includes(tabFromUrl) ? tabFromUrl : "overview";
@@ -1274,12 +1275,10 @@ export default function ProductDetail() {
                 )}
                 Check All for Changes
               </Button>
-              <Link href={`/app/products/${project.id}/executive-summary`}>
-                <Button variant="outline" className="gap-2" data-testid="button-executive-summary">
-                  <FileText className="h-4 w-4" />
-                  Executive Summary
-                </Button>
-              </Link>
+              <Button variant="outline" className="gap-2" onClick={() => setActiveTab("summary")} data-testid="button-executive-summary">
+                <FileText className="h-4 w-4" />
+                Executive Summary
+              </Button>
             </div>
           </div>
 
@@ -2459,6 +2458,12 @@ export default function ProductDetail() {
                   )}
                 </CardContent>
               </Card>
+              {/* The full executive report (scores, rankings, insights) used to
+                  be a separate page behind a header button; it now lives here
+                  with the competitive summary. */}
+              <div className="mt-6">
+                <ExecutiveSummary projectId={id} embedded />
+              </div>
             </TabsContent>
 
             {/* GTM Plan Tab Content */}

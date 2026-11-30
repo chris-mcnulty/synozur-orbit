@@ -11,7 +11,7 @@ import { getTabMarketId } from "@/lib/tabContext";
 import { useUser } from "@/lib/userContext";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
-import { useSearch, useLocation } from "wouter";
+import { useSearch, useLocation, Link } from "wouter";
 import { calculateStaleness, getTimeAgo, getStalenessInfo, type StalenessLevel } from "@/lib/staleness";
 import {
   Brain,
@@ -48,8 +48,6 @@ import {
   Play,
   Pause,
   Volume2,
-  Bell,
-  BellOff,
   Mic,
 } from "lucide-react";
 import {
@@ -80,6 +78,7 @@ import { AnnotationRail, CommentPopoverButton } from "@/components/collaboration
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
+import { refreshCompetitorSocial } from "@/lib/social-refresh";
 
 interface BriefingTheme {
   title: string;
@@ -252,7 +251,6 @@ export default function IntelligenceBriefingPage() {
   });
   const isAllowed = useFeatureFlag("intelligenceBriefings");
   const { enabled: podcastAllowed, isLoading: podcastFlagLoading } = useFeatureFlagWithLoading("podcastBriefings");
-  const { enabled: scheduledUpdatesAllowed, isLoading: scheduledFlagLoading } = useFeatureFlagWithLoading("scheduledBriefingUpdates");
   // collaboration is an opt-OUT flag: enabled unless explicitly set to false,
   // so `!== false` (default-true, including while tenant info loads) is
   // deliberate — it intentionally differs from useFeatureFlag's post-load
@@ -533,82 +531,6 @@ export default function IntelligenceBriefingPage() {
     },
   });
 
-  const { data: subscription } = useQuery<{ enabled: boolean; frequency: string; id?: string }>({
-    queryKey: ["/api/briefing-subscriptions"],
-    queryFn: async () => {
-      const res = await fetch("/api/briefing-subscriptions", { credentials: "include" });
-      if (!res.ok) return { enabled: false, frequency: "weekly" };
-      return res.json();
-    },
-    enabled: !scheduledFlagLoading && scheduledUpdatesAllowed,
-  });
-
-  const { data: scheduledConfig } = useQuery<{ enabled: boolean; frequency: string; id?: string }>({
-    queryKey: ["/api/scheduled-briefing-config"],
-    queryFn: async () => {
-      const res = await fetch("/api/scheduled-briefing-config", { credentials: "include" });
-      if (!res.ok) return { enabled: false, frequency: "weekly" };
-      return res.json();
-    },
-    enabled: !scheduledFlagLoading && scheduledUpdatesAllowed && isAdmin,
-  });
-
-  const scheduledConfigMutation = useMutation({
-    mutationFn: async (enabled: boolean) => {
-      const res = await fetch("/api/scheduled-briefing-config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ enabled, frequency: "weekly" }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Failed to update config");
-      }
-      return res.json();
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/scheduled-briefing-config"] });
-      toast({
-        title: data.enabled ? "Scheduled Updates Enabled" : "Scheduled Updates Disabled",
-        description: data.enabled
-          ? "Weekly intelligence briefings will be auto-generated for this market."
-          : "Automatic weekly briefing generation has been turned off.",
-      });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Update Failed", description: err.message, variant: "destructive" });
-    },
-  });
-
-  const subscriptionMutation = useMutation({
-    mutationFn: async (enabled: boolean) => {
-      const res = await fetch("/api/briefing-subscriptions", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ enabled, frequency: "weekly" }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Failed to update subscription");
-      }
-      return res.json();
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/briefing-subscriptions"] });
-      toast({
-        title: data.enabled ? "Subscribed" : "Unsubscribed",
-        description: data.enabled
-          ? "You'll receive weekly intelligence briefing emails."
-          : "You've been unsubscribed from weekly briefing emails.",
-      });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Update Failed", description: err.message, variant: "destructive" });
-    },
-  });
-
   const handleTogglePlay = () => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -803,57 +725,13 @@ export default function IntelligenceBriefingPage() {
             </p>
           </div>
 
-          {scheduledFlagLoading ? (
-            <Skeleton className="h-9 w-36 rounded-md" />
-          ) : scheduledUpdatesAllowed && (
-            <div className="flex items-center gap-2">
-              {isAdmin && (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant={scheduledConfig?.enabled ? "default" : "outline"}
-                        size="sm"
-                        className="h-9 gap-2"
-                        onClick={() => scheduledConfigMutation.mutate(!scheduledConfig?.enabled)}
-                        disabled={scheduledConfigMutation.isPending}
-                        data-testid="button-toggle-scheduled-config"
-                      >
-                        {scheduledConfigMutation.isPending ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Calendar className="w-4 h-4" />
-                        )}
-                        {scheduledConfig?.enabled ? "Auto-Gen On" : "Auto-Gen Off"}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {scheduledConfig?.enabled
-                        ? "Weekly briefings are auto-generated for subscribers. Click to disable."
-                        : "Enable weekly auto-generation of briefings for this market."}
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-              <Button
-                variant={subscription?.enabled ? "default" : "outline"}
-                size="sm"
-                className="h-9 gap-2"
-                onClick={() => subscriptionMutation.mutate(!subscription?.enabled)}
-                disabled={subscriptionMutation.isPending}
-                data-testid="button-toggle-subscription"
-              >
-                {subscriptionMutation.isPending ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : subscription?.enabled ? (
-                  <Bell className="w-4 h-4" />
-                ) : (
-                  <BellOff className="w-4 h-4" />
-                )}
-                {subscription?.enabled ? "Subscribed" : "Subscribe Weekly"}
-              </Button>
-            </div>
-          )}
+          {/* Weekly auto-generation and the email subscription moved to
+              Briefings → Schedule & delivery, alongside every other recurring report. */}
+          <Button variant="ghost" size="sm" className="h-9" asChild>
+            <Link href="/app/briefings?view=schedule" data-testid="link-briefing-schedule">
+              <Calendar className="w-4 h-4 mr-2" /> Schedule &amp; delivery
+            </Link>
+          </Button>
 
           <div className="flex items-center gap-2">
             {loadingList && briefings.length === 0 ? (
@@ -1689,10 +1567,17 @@ export default function IntelligenceBriefingPage() {
                           selections={refreshSelections}
                           onToggle={(key) => setRefreshSelections(prev => ({ ...prev, [key]: !prev[key] }))}
                           onRefresh={async (sourceType, itemId) => {
-                            const url = sourceType === "social"
-                              ? `/api/competitors/${itemId}/refresh-social`
-                              : `/api/competitors/${itemId}/crawl`;
-                            await fetch(url, { method: "POST", credentials: "include" });
+                            if (sourceType === "social") {
+                              // The row doesn't catch errors, so report them here.
+                              try {
+                                await refreshCompetitorSocial(itemId);
+                                toast({ title: "Social data refreshed" });
+                              } catch (error) {
+                                toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
+                              }
+                              return;
+                            }
+                            await fetch(`/api/competitors/${itemId}/crawl`, { method: "POST", credentials: "include" });
                           }}
                         />
                       ))}

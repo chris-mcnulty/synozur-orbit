@@ -113,8 +113,16 @@ export function registerExecutiveRegenRoutes(app: Express) {
 
       if (!await guardManualAction(req, res, "aiResearch")) return;
 
-      const { customGuidance } = req.body;
-      const savedPrompts = { customGuidance };
+      // Regenerating must not discard what the user saved. When the caller
+      // sends no guidance (e.g. "Rebuild" from Needs Attention), reuse the
+      // saved guidance; prompt metadata such as versionHistory and
+      // lastManualEdit is merged below rather than replaced.
+      const prior = await storage.getLongFormRecommendationByType("gtm_plan", undefined, companyProfile.id);
+      const priorPrompts = (prior?.savedPrompts as Record<string, unknown> | null) ?? {};
+      const requestedGuidance = req.body?.customGuidance;
+      const customGuidance: string | undefined = typeof requestedGuidance === "string"
+        ? requestedGuidance
+        : typeof priorPrompts.customGuidance === "string" ? priorPrompts.customGuidance : undefined;
 
       // Get competitors for context
       const competitors = await storage.getCompetitorsByContext(toContextFilter(ctx));
@@ -243,7 +251,7 @@ Make this practical and actionable for the team.`;
       if (existing) {
         const updated = await storage.updateLongFormRecommendation(existing.id, {
           content,
-          savedPrompts,
+          savedPrompts: { ...((existing.savedPrompts as Record<string, unknown> | null) ?? {}), customGuidance },
           status: "generated",
           lastGeneratedAt: new Date(),
           generatedFromDataAsOf: sourceDataAsOf,
@@ -257,7 +265,7 @@ Make this practical and actionable for the team.`;
           tenantDomain: ctx.tenantDomain,
           marketId: ctx.marketId,
           content,
-          savedPrompts,
+          savedPrompts: { customGuidance },
           status: "generated",
           generatedBy: ctx.userId,
           lastGeneratedAt: new Date(),
@@ -288,8 +296,16 @@ Make this practical and actionable for the team.`;
 
       if (!await guardManualAction(req, res, "aiResearch")) return;
 
-      const { customGuidance } = req.body;
-      const savedPrompts = { customGuidance };
+      // Regenerating must not discard what the user saved. When the caller
+      // sends no guidance (e.g. "Rebuild" from Needs Attention), reuse the
+      // saved guidance; prompt metadata such as versionHistory and
+      // lastManualEdit is merged below rather than replaced.
+      const prior = await storage.getLongFormRecommendationByType("messaging_framework", undefined, companyProfile.id);
+      const priorPrompts = (prior?.savedPrompts as Record<string, unknown> | null) ?? {};
+      const requestedGuidance = req.body?.customGuidance;
+      const customGuidance: string | undefined = typeof requestedGuidance === "string"
+        ? requestedGuidance
+        : typeof priorPrompts.customGuidance === "string" ? priorPrompts.customGuidance : undefined;
 
       // Get competitors for context
       const competitors = await storage.getCompetitorsByContext(toContextFilter(ctx));
@@ -417,7 +433,7 @@ Make this practical and ready for use by ${isB2C ? "marketing, brand, and social
       if (existing) {
         const updated = await storage.updateLongFormRecommendation(existing.id, {
           content,
-          savedPrompts,
+          savedPrompts: { ...((existing.savedPrompts as Record<string, unknown> | null) ?? {}), customGuidance },
           status: "generated",
           lastGeneratedAt: new Date(),
           generatedFromDataAsOf: sourceDataAsOf,
@@ -431,7 +447,7 @@ Make this practical and ready for use by ${isB2C ? "marketing, brand, and social
           tenantDomain: ctx.tenantDomain,
           marketId: ctx.marketId,
           content,
-          savedPrompts,
+          savedPrompts: { customGuidance },
           status: "generated",
           generatedBy: ctx.userId,
           lastGeneratedAt: new Date(),

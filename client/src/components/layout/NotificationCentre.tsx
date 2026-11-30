@@ -11,6 +11,7 @@ import {
   TrendingUp,
   Clock,
   ExternalLink,
+  ArrowRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -274,17 +275,24 @@ export default function NotificationCentre() {
           </ScrollArea>
         )}
 
-        {/* Footer */}
-        {notifications.length > 0 && (
-          <>
-            <Separator />
-            <div className="px-4 py-2 text-center">
-              <p className="text-xs text-muted-foreground">
-                Showing last {notifications.length} notification{notifications.length !== 1 ? "s" : ""}
-              </p>
-            </div>
-          </>
-        )}
+        {/* Footer — the bell is a preview; the Needs Attention page is the
+            single queue for approvals, failures, stale data and signals. */}
+        <Separator />
+        <div className="flex items-center justify-between gap-2 px-4 py-2">
+          <p className="text-xs text-muted-foreground">
+            {notifications.length > 0
+              ? `Showing last ${notifications.length} notification${notifications.length !== 1 ? "s" : ""}`
+              : "Approvals and alerts live in one place"}
+          </p>
+          <Link
+            href="/app/inbox"
+            onClick={() => setOpen(false)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
+            data-testid="notification-centre-open-inbox"
+          >
+            Open Needs Attention <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
       </PopoverContent>
     </Popover>
   );
