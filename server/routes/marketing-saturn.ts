@@ -96,6 +96,7 @@ import { checkFeatureAccessAsync } from "../services/plan-policy";
 import { storage, type ContextFilter } from "../storage";
 import { completeForFeature } from "../services/ai-provider";
 import { extractContentFromUrl, generateContentSummary, loadGroundingContext } from "../services/content-extraction";
+import { refreshCampaignSourceAssets } from "../services/campaign-source-refresh";
 import { loadStrategicContext, formatStrategicContextForPrompt, formatPersonaContextForPrompt, formatFoundingSignalsForPrompt } from "../services/strategic-context";
 import { loadCampaignGenerationSupplementalContext } from "../services/campaign-generation-context";
 import { captureFoundingSignals } from "../services/founding-signals";
@@ -6366,7 +6367,7 @@ async function generatePostsAsync(
       .orderBy(campaignAssets.sortOrder);
 
     const assetIds = camAssets.map(ca => ca.assetId);
-    const selectedAssets = assetIds.length
+    let selectedAssets = assetIds.length
       ? await db.select().from(contentAssets).where(
           and(
             eq(contentAssets.tenantDomain, tenantDomain),
@@ -6375,6 +6376,19 @@ async function generatePostsAsync(
           ),
         )
       : [];
+
+    reportProgress?.({ phase: "Refreshing source pages", percent: 8 });
+    const sourcesToRefresh = wrapOpts.sourceBriefContentAsset
+      ? [...selectedAssets, wrapOpts.sourceBriefContentAsset]
+      : selectedAssets;
+    const refreshedSources = await refreshCampaignSourceAssets(
+      sourcesToRefresh, { tenantDomain, marketId }, signal,
+    );
+    selectedAssets = refreshedSources.slice(0, selectedAssets.length);
+    if (wrapOpts.sourceBriefContentAsset) {
+      wrapOpts.sourceBriefContentAsset = refreshedSources[refreshedSources.length - 1];
+    }
+    ensureNotAborted();
 
     // Load linked social accounts
     const camSocial = await db.select().from(campaignSocialAccounts)
