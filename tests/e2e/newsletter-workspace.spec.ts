@@ -28,6 +28,12 @@ test("newsletter management, separate approval, focused editing and cancelled de
     await pool.query(`INSERT INTO company_profiles(user_id,tenant_domain,market_id,company_name,website_url)
       VALUES($1,$2,$3,'Newsletter fixture company','https://example.invalid')`, [userId, domain, marketId]);
     await pool.query(`INSERT INTO email_recipient_lists(id,tenant_domain,market_id,name,created_by) VALUES($1,$2,$3,'Fixture recipients',$4)`, [listId, domain, marketId, userId]);
+    for (const [firstName, address] of [
+      ["Missing address", null], ["Empty address", ""], ["Whitespace address", "   "],
+      ["Usable address", " Mixed@Example.test "],
+    ]) {
+      await pool.query("INSERT INTO marketing_contacts(tenant_domain,first_name,email) VALUES($1,$2,$3)", [domain, firstName, address]);
+    }
     for (let i = 0; i < ids.length; i++) {
       await pool.query(`INSERT INTO generated_emails(id,tenant_domain,market_id,subject,html_body,text_body,label,status,created_by,created_at)
         VALUES($1,$2,$3,$4,'<p>Reviewed fixture body</p>','Reviewed fixture body','Monthly','draft',$5,'2024-01-01'::timestamp + $6 * interval '1 day')`,
@@ -96,6 +102,23 @@ test("newsletter management, separate approval, focused editing and cancelled de
     // Bulk confirmation is an Orbit dialog and Cancel does no preparation work.
     await page.getByTestId("input-newsletter-search").fill("Fixture 28");
     await page.getByTestId(`button-send-email-${ids[27]}`).click();
+    const sendDialog = page.getByRole("dialog", { name: "Send email", exact: true });
+    // Real authenticated contact results include null, empty and whitespace
+    // emails. Neither test nor campaign mode may offer them as recipients.
+    for (const mode of ["test", "contacts"]) {
+      await page.getByTestId(`button-send-mode-${mode}`).click();
+      await expect(sendDialog.getByText("No email address — cannot receive email")).toHaveCount(3);
+      for (const name of ["Missing address", "Empty address", "Whitespace address"]) {
+        await expect(sendDialog.locator("label").filter({ hasText: name }).getByRole("checkbox")).toBeDisabled();
+      }
+      await sendDialog.locator("label").filter({ hasText: "Usable address" }).getByRole("checkbox").click();
+      await expect(page.getByTestId("button-confirm-send")).toBeEnabled();
+      if (mode === "test") {
+        await sendDialog.getByLabel("Additional test addresses").fill("mixed@example.test");
+        await sendDialog.getByRole("button", { name: "Add", exact: true }).click();
+        await expect(sendDialog.getByText("1/10 total test recipients").first()).toBeVisible();
+      }
+    }
     await page.getByTestId("button-send-mode-list").click();
     await page.getByTestId("select-recipient-list").click();
     await page.getByRole("option", { name: /Fixture recipients/ }).click();
@@ -146,6 +169,7 @@ test("newsletter management, separate approval, focused editing and cancelled de
     expect(pageErrors).toEqual([]);
     expect(sendAttempts).toBe(0);
   } finally {
+    await pool.query("DELETE FROM marketing_contacts WHERE tenant_domain=$1", [domain]);
     await pool.query("DELETE FROM generated_emails WHERE tenant_domain=$1", [domain]);
     await pool.query("DELETE FROM email_recipient_lists WHERE tenant_domain=$1", [domain]);
     await pool.query("DELETE FROM company_profiles WHERE tenant_domain=$1", [domain]);

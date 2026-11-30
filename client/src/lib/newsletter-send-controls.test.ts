@@ -3,6 +3,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
 import { isCurrentDeliveryConfirmation } from "../pages/app/marketing/email-newsletters-core";
+import { uniqueRecipientEmails } from "./email-recipients";
 
 // Execute the actual button expressions without mounting the entire newsletter
 // workspace and its unrelated network queries.
@@ -42,7 +43,7 @@ function setup(status = "approved") {
     sendDialogEmail: { id: "email-1", subject: "Review", status },
     sendMode: "contacts",
     pickedRecipientIds: ["contact-1", "contact-2"],
-    selectedContactIdsSchema, testRecipientsSchema,
+    selectedContactIdsSchema, testRecipientsSchema, uniqueRecipientEmails,
     getTabContextSnapshot: () => "tenant-context",
     captureActionContext: () => "tenant-context",
     isActionContextCurrent: (context: string) => context === "tenant-context",
@@ -75,6 +76,45 @@ function setup(status = "approved") {
 }
 
 describe("newsletter campaign send controls", () => {
+  const mixedContacts = [
+    { email: null }, { email: "" }, { email: "   " },
+    { email: " One@Example.com " }, { email: "one@example.com" },
+  ];
+
+  it("submits only usable, normalized test recipients from mixed saved contacts", async () => {
+    const context = { ...setup(), sendMode: "test", pickedTestContacts: mixedContacts, pickedTestAddresses: [" TWO@example.com ", "one@EXAMPLE.com"] };
+    expect(evaluate("disabled", context)).toBe(false);
+    await evaluate("onClick", context)();
+    expect(context.sendEmailMutation.mutate).toHaveBeenCalledWith(expect.objectContaining({
+      testRecipients: ["one@example.com", "two@example.com"],
+    }));
+    expect(context.fetchJsonForContext).not.toHaveBeenCalled();
+    expect(context.toast).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "", "   "])("rejects a test selection containing only %j emails", async email => {
+    const context = { ...setup(), sendMode: "test", pickedTestContacts: [{ email }] };
+    expect(evaluate("disabled", context)).toBe(true);
+    await evaluate("onClick", context)();
+    expect(context.sendEmailMutation.mutate).not.toHaveBeenCalled();
+    expect(context.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Test recipients need attention" }));
+  });
+
+  it.each([10, 11])("enforces the test limit on %i unique addresses rather than contact rows", async count => {
+    const emails = Array.from({ length: count }, (_, i) => `test${i}@example.com`);
+    const context = {
+      ...setup(), sendMode: "test", pickedTestAddresses: emails,
+      pickedTestContacts: [{ email: " TEST0@example.com " }, { email: null }],
+    };
+    expect(evaluate("disabled", context)).toBe(count > 10);
+    await evaluate("onClick", context)();
+    if (count === 10) {
+      expect(context.sendEmailMutation.mutate).toHaveBeenCalledWith(expect.objectContaining({ testRecipients: emails }));
+    } else {
+      expect(context.sendEmailMutation.mutate).not.toHaveBeenCalled();
+    }
+  });
+
   it("requires the shared confirmation before any audience preparation or delivery", async () => {
     const context = setup();
     context.bulkSendApprovedRef.current = null;

@@ -30,7 +30,7 @@ vi.mock("@/pages/app/marketing/sends", () => ({ default: () => <div>Existing rec
 vi.mock("@/lib/userContext", () => ({ useUser: () => ({ user: { role: runtime.role } }) }));
 
 import AudienceMembersPanel from "../AudienceMembersPanel";
-import ContactRecipientPicker from "../ContactRecipientPicker";
+import ContactRecipientPicker, { type MarketingContact } from "../ContactRecipientPicker";
 
 const rulesAudience = { id: "rules-1", name: "Opened newsletter", source: "rules", memberCount: 2, ruleJson: { logic: "AND", conditions: [] } };
 const staticAudience = { id: "static-1", name: "Launch group", source: "static", memberCount: 2 };
@@ -54,7 +54,7 @@ function PickerHarness() {
 function ModeSwitchPickerHarness() {
   const [mode, setMode] = React.useState<"campaign" | "test">("campaign");
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
-  const [selectedContacts, setSelectedContacts] = React.useState<Array<{ id: string; email: string }>>([]);
+  const [selectedContacts, setSelectedContacts] = React.useState<MarketingContact[]>([]);
   const [typedEmails, setTypedEmails] = React.useState<string[]>([]);
   return <>
     <button type="button" onClick={() => {

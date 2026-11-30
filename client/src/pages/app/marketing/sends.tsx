@@ -17,6 +17,7 @@ import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { format } from "date-fns";
 import AudienceCleanup from "@/components/marketing/AudienceCleanup";
+import { uniqueRecipientEmails } from "@/lib/email-recipients";
 
 interface RecipientList {
   id: string;
@@ -70,7 +71,7 @@ interface EmailSend {
 
 interface EmailSendRecipient {
   id: string;
-  email: string;
+  email: string | null;
   name: string | null;
   status: string;
   suppressionReason: string | null;
@@ -941,7 +942,7 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
 
   const skippedRecipients = data?.recipients.filter(r => r.status === "suppressed") ?? [];
   const skippedCount = data ? data.skippedCount ?? skippedRecipients.length : 0;
-  const selectedRecipientCount = data ? data.selectedRecipientCount ?? Math.max(data.totalRecipients, new Set(data.recipients.map(row => row.email.toLowerCase())).size) : 0;
+  const selectedRecipientCount = data ? data.selectedRecipientCount ?? Math.max(data.totalRecipients, uniqueRecipientEmails(data.recipients.map(row => row.email)).length) : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -51,6 +51,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useSearch, useLocation } from "wouter";
 import ContactRecipientPicker, { type MarketingContact } from "@/components/marketing/ContactRecipientPicker";
+import { uniqueRecipientEmails } from "@/lib/email-recipients";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
 import {
   buildSavedNewsletterSearchParams,
@@ -3402,10 +3403,10 @@ export default function EmailNewslettersPage() {
                     (sendResultRows.length === 0 && (
                     ((sendMode === "list" || sendMode === "segment" || sendMode === "contacts" || sendMode === "hubspot") && (!hasMailingAddress || !["approved", "sent"].includes(sendDialogEmail?.status ?? ""))) ||
                     (sendMode === "test"
-                      ? ((!sendTestRecipient.trim() && !pickedTestContacts.length && !pickedTestAddresses.length) ||
+                      ? ((!sendTestRecipient.trim() && !uniqueRecipientEmails([...pickedTestContacts.map(contact => contact.email), ...pickedTestAddresses]).length) ||
                         (!!sendTestRecipient.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sendTestRecipient.trim())) ||
-                        (!!sendTestRecipient.trim() && (!!pickedTestContacts.length || !!pickedTestAddresses.length)) ||
-                        pickedTestContacts.length + pickedTestAddresses.length > 10) :
+                        (!!sendTestRecipient.trim() && !!uniqueRecipientEmails([...pickedTestContacts.map(contact => contact.email), ...pickedTestAddresses]).length) ||
+                        uniqueRecipientEmails([...pickedTestContacts.map(contact => contact.email), ...pickedTestAddresses]).length > 10) :
                      sendMode === "segment" ? !sendSegmentId :
                      sendMode === "hubspot" ? !sendHubspotListId :
                      sendMode === "contacts" ? pickedRecipientIds.length === 0 || pickedRecipientIds.length > 500 :
@@ -3439,7 +3440,7 @@ export default function EmailNewslettersPage() {
                       return;
                     }
                     if (sendMode === "test" && !sendTestRecipient.trim()) {
-                      const candidateRecipients = [...new Set([...pickedTestContacts.map(contact => contact.email.toLowerCase()), ...pickedTestAddresses])];
+                      const candidateRecipients = uniqueRecipientEmails([...pickedTestContacts.map(contact => contact.email), ...pickedTestAddresses]);
                       if (!testRecipientsSchema.safeParse(candidateRecipients).success) {
                         toast({ title: "Test recipients need attention", description: "Choose up to 10 valid email addresses.", variant: "destructive" });
                         return;
@@ -3501,7 +3502,7 @@ export default function EmailNewslettersPage() {
                       segmentId: sendMode === "segment" ? sendSegmentId : sendMode === "contacts" ? selectedContactsSegmentId : sendMode === "hubspot" ? hubspotSegmentId : undefined,
                       testRecipient: sendMode === "test" && sendTestRecipient.trim() ? sendTestRecipient.trim() : undefined,
                       testRecipients: sendMode === "test" && !sendTestRecipient.trim()
-                        ? [...new Set([...pickedTestContacts.map(contact => contact.email.toLowerCase()), ...pickedTestAddresses])]
+                        ? uniqueRecipientEmails([...pickedTestContacts.map(contact => contact.email), ...pickedTestAddresses])
                         : undefined,
                       scheduledAt,
                       trackOpens: isBulk ? sendTrackOpens : undefined,
