@@ -5,7 +5,7 @@ import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { getFullStalenessInfo, checkArtifactFreshness } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
-import { refreshCompetitorSocial } from "@/lib/social-refresh";
+import { SocialRefreshContextChangedError, refreshCompetitorSocial } from "@/lib/social-refresh";
 
 export interface StaleItem {
   id: string;
@@ -267,6 +267,7 @@ export function useStaleIntelligence() {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
     } catch (error) {
+      if (error instanceof SocialRefreshContextChangedError) return;
       toast({
         title: `Couldn't refresh ${item.name}`,
         description: error instanceof Error ? error.message : "Failed to start refresh",

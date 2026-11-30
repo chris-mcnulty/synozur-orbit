@@ -33,7 +33,7 @@ import AppLayout from "@/components/layout/AppLayout";
 import { useToast } from "@/hooks/use-toast";
 import StalenessDot from "@/components/ui/StalenessDot";
 import DataFreshnessBar from "@/components/DataFreshnessBar";
-import { describeSocialRefresh, hasSocialProfile, refreshCompetitorSocial, refreshCompetitorsSocial } from "@/lib/social-refresh";
+import { SocialRefreshContextChangedError, describeSocialRefresh, hasSocialProfile, refreshCompetitorSocial, refreshCompetitorsSocial } from "@/lib/social-refresh";
 
 interface SocialMetrics {
   platform: string;
@@ -396,6 +396,7 @@ export default function DataSourcesPage() {
       toast({ title: "Social data refreshed", description: "Social profile updated" });
       queryClient.invalidateQueries({ queryKey: ["/api/competitors"] });
     } catch (error) {
+      if (error instanceof SocialRefreshContextChangedError) return;
       toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
     } finally {
       setRefreshingSocial(prev => { const n = new Set(prev); n.delete(entityId); return n; });
@@ -409,7 +410,8 @@ export default function DataSourcesPage() {
     try {
       toast(describeSocialRefresh(await refreshCompetitorsSocial(competitors)));
       queryClient.invalidateQueries({ queryKey: ["/api/competitors"] });
-    } catch {
+    } catch (error) {
+      if (error instanceof SocialRefreshContextChangedError) return;
       toast({ title: "Error", description: "Failed to refresh social data", variant: "destructive" });
     } finally {
       setRefreshingSocial(new Set());

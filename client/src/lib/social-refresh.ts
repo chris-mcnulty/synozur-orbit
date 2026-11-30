@@ -12,6 +12,30 @@
  * (manual action "linkedinRefresh"), so a plan or quota rejection is a 403.
  */
 
+import { getTabContextEpoch, getTabContextHeaders, getTabContextSnapshot } from "./tabContext";
+
+export interface SocialRefreshContext {
+  epoch: number;
+  snapshot: string;
+}
+
+export class SocialRefreshContextChangedError extends Error {
+  constructor() {
+    super("Workspace changed; the remaining social refreshes were cancelled.");
+    this.name = "SocialRefreshContextChangedError";
+  }
+}
+
+export function captureSocialRefreshContext(): SocialRefreshContext {
+  return { epoch: getTabContextEpoch(), snapshot: getTabContextSnapshot() };
+}
+
+export function assertSocialRefreshContext(context: SocialRefreshContext): void {
+  if (context.epoch !== getTabContextEpoch() || context.snapshot !== getTabContextSnapshot()) {
+    throw new SocialRefreshContextChangedError();
+  }
+}
+
 export interface SocialProfileTarget {
   id: string;
   linkedInUrl?: string | null;
@@ -39,14 +63,56 @@ export function hasSocialProfile(competitor: Pick<SocialProfileTarget, "linkedIn
   return !!(competitor.linkedInUrl || competitor.instagramUrl);
 }
 
-/** Refreshes one competitor's social data. Throws SocialRefreshError when the server rejects it. */
-export async function refreshCompetitorSocial(competitorId: string): Promise<{ results?: Array<{ hasChanges?: boolean }> }> {
-  const res = await fetch(competitorSocialRefreshUrl(competitorId), { method: "POST", credentials: "include" });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new SocialRefreshError(data?.error || `Social refresh failed (${res.status})`, res.status);
+interface SocialPlatformResult {
+  platform: string;
+  status: "success" | "blocked" | "error" | "no_url";
+  hasChanges?: boolean;
+  message?: string;
+}
+
+/** An HTTP 200 can still contain failed or blocked platform fetches. */
+export async function refreshCompetitorSocial(
+  competitorId: string,
+  context = captureSocialRefreshContext(),
+): Promise<{ results: SocialPlatformResult[] }> {
+  assertSocialRefreshContext(context);
+  try {
+    const res = await fetch(competitorSocialRefreshUrl(competitorId), {
+      method: "POST",
+      credentials: "include",
+      headers: getTabContextHeaders(),
+    });
+    assertSocialRefreshContext(context);
+    const data = await res.json().catch(() => null);
+    assertSocialRefreshContext(context);
+    if (!res.ok) {
+      throw new SocialRefreshError(
+        typeof data?.error === "string" ? data.error : `Social refresh failed (${res.status})`,
+        res.status,
+      );
+    }
+    if (data?.success !== true || !Array.isArray(data.results) || data.results.length === 0) {
+      throw new SocialRefreshError("The server returned no social profile refresh results.", 502);
+    }
+    const results: SocialPlatformResult[] = data.results;
+    const successful = results.filter(result => result?.status === "success");
+    const unsuccessful = results.filter(result => result?.status !== "success");
+    if (unsuccessful.length > 0) {
+      const details = unsuccessful.map(result =>
+        `${result?.platform || "Social profile"}: ${result?.message || result?.status || "invalid result"}`,
+      ).join("; ");
+      throw new SocialRefreshError(
+        `Updated ${successful.length} of ${results.length} social profiles. ${details}`,
+        502,
+      );
+    }
+    return { results };
+  } catch (error) {
+    // A late success, JSON error, or HTTP failure belongs to the original
+    // workspace, not the one the user may have switched to meanwhile.
+    assertSocialRefreshContext(context);
+    throw error;
   }
-  return data;
 }
 
 export interface SocialRefreshSummary {
@@ -68,7 +134,11 @@ export interface SocialRefreshSummary {
  * plan or quota rejection so it doesn't repeat a metered request that can't
  * succeed (or re-open the upgrade modal for each competitor).
  */
-export async function refreshCompetitorsSocial(competitors: SocialProfileTarget[]): Promise<SocialRefreshSummary> {
+export async function refreshCompetitorsSocial(
+  competitors: SocialProfileTarget[],
+  context = captureSocialRefreshContext(),
+): Promise<SocialRefreshSummary> {
+  assertSocialRefreshContext(context);
   const targets = competitors.filter(hasSocialProfile);
   const summary: SocialRefreshSummary = {
     eligible: targets.length,
@@ -79,9 +149,10 @@ export async function refreshCompetitorsSocial(competitors: SocialProfileTarget[
   };
   for (const competitor of targets) {
     try {
-      await refreshCompetitorSocial(competitor.id);
+      await refreshCompetitorSocial(competitor.id, context);
       summary.refreshed += 1;
     } catch (error) {
+      if (error instanceof SocialRefreshContextChangedError) throw error;
       summary.failed += 1;
       summary.error = error instanceof Error ? error.message : "Social refresh failed";
       if (error instanceof SocialRefreshError && error.blocksBatch) {
@@ -90,6 +161,7 @@ export async function refreshCompetitorsSocial(competitors: SocialProfileTarget[
       }
     }
   }
+  assertSocialRefreshContext(context);
   return summary;
 }
 

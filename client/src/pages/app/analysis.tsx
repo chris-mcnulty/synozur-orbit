@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import SharedSourceFreshnessRow, { type SourceFreshnessItem, type SourceFreshnessData } from "@/components/SourceFreshnessRow";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
-import { refreshCompetitorSocial } from "@/lib/social-refresh";
+import { SocialRefreshContextChangedError, refreshCompetitorSocial } from "@/lib/social-refresh";
 
 // StalenessDot is now handled by shared SourceFreshnessRow component
 
@@ -1444,6 +1444,7 @@ export default function Analysis() {
                                 await refreshCompetitorSocial(itemId);
                                 toast.success("Social data refreshed");
                               } catch (error) {
+                                if (error instanceof SocialRefreshContextChangedError) return;
                                 toast.error(error instanceof Error ? error.message : "Failed to refresh social data");
                               }
                               return;

@@ -39,7 +39,7 @@ import { getTabMarketId } from "@/lib/tabContext";
 import { getHubspotEnrichmentHistorySummary } from "@/lib/hubspot-enrichment";
 import StalenessDot from "@/components/ui/StalenessDot";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
-import { describeSocialRefresh, refreshCompetitorsSocial } from "@/lib/social-refresh";
+import { SocialRefreshContextChangedError, assertSocialRefreshContext, captureSocialRefreshContext, describeSocialRefresh, refreshCompetitorsSocial } from "@/lib/social-refresh";
 
 interface QuickAction {
   id: string;
@@ -194,6 +194,7 @@ export default function RefreshCenter() {
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/active"] });
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/recent"] });
     } catch (error) {
+      if (error instanceof SocialRefreshContextChangedError) return;
       toast({ title: "Error", description: "Failed to start social refresh", variant: "destructive" });
     } finally {
       setActionLoading("social", false);
@@ -236,10 +237,12 @@ export default function RefreshCenter() {
   };
 
   const refreshAllData = async () => {
+    const socialContext = captureSocialRefreshContext();
     setActionLoading("all", true);
     try {
       // Baseline website crawl
       if (companyProfile) {
+        assertSocialRefreshContext(socialContext);
         await fetch(`/api/company-profile/${companyProfile.id}/crawl`, {
           method: "POST",
           credentials: "include",
@@ -247,20 +250,25 @@ export default function RefreshCenter() {
       }
       // Competitor website crawls
       for (const competitor of competitors) {
+        assertSocialRefreshContext(socialContext);
         await fetch(`/api/competitors/${competitor.id}/crawl`, {
           method: "POST",
           credentials: "include",
         });
       }
       // Social refresh for every competitor with a LinkedIn or Instagram URL
-      const social = await refreshCompetitorsSocial(competitors);
+      const social = await refreshCompetitorsSocial(competitors, socialContext);
       // News scan
       try {
+        assertSocialRefreshContext(socialContext);
         await fetch("/api/data-sources/news/refresh", {
           method: "POST",
           credentials: "include",
         });
-      } catch {}
+      } catch (error) {
+        if (error instanceof SocialRefreshContextChangedError) throw error;
+      }
+      assertSocialRefreshContext(socialContext);
       toast({
         title: "Full refresh started",
         description: `Queued baseline + ${competitors.length} websites + news scan; refreshed ${social.refreshed} of ${social.eligible} social profiles`,
@@ -270,6 +278,7 @@ export default function RefreshCenter() {
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/active"] });
       queryClient.invalidateQueries({ queryKey: ["/api/jobs/recent"] });
     } catch (error) {
+      if (error instanceof SocialRefreshContextChangedError) return;
       toast({ title: "Error", description: "Failed to start full refresh", variant: "destructive" });
     } finally {
       setActionLoading("all", false);

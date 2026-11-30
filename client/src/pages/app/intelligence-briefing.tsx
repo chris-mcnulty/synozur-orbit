@@ -78,7 +78,7 @@ import { AnnotationRail, CommentPopoverButton } from "@/components/collaboration
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { useJobStatus, jobStatusLabel } from "@/hooks/use-job-status";
-import { refreshCompetitorSocial } from "@/lib/social-refresh";
+import { SocialRefreshContextChangedError, refreshCompetitorSocial } from "@/lib/social-refresh";
 
 interface BriefingTheme {
   title: string;
@@ -1573,6 +1573,7 @@ export default function IntelligenceBriefingPage() {
                                 await refreshCompetitorSocial(itemId);
                                 toast({ title: "Social data refreshed" });
                               } catch (error) {
+                                if (error instanceof SocialRefreshContextChangedError) return;
                                 toast({ title: "Couldn't refresh social data", description: error instanceof Error ? error.message : "Failed to refresh social data", variant: "destructive" });
                               }
                               return;
