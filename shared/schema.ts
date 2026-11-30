@@ -5982,6 +5982,38 @@ export const marketingSegments = pgTable(
   }),
 );
 export type EmailCampaignVariant = typeof emailCampaignVariants.$inferSelect;
+export const hubspotAudienceImports = pgTable("hubspot_audience_imports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  // Origin context only: contacts and marketing audiences remain tenant-wide.
+  marketId: varchar("market_id"),
+  requestKey: text("request_key").notNull(),
+  listId: text("list_id").notNull(),
+  listName: text("list_name").notNull(),
+  mode: text("mode").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  status: text("status").notNull().default("queued"),
+  segmentId: varchar("segment_id").references(() => marketingSegments.id, { onDelete: "set null" }),
+  created: integer("created").notNull().default(0),
+  updated: integer("updated").notNull().default(0),
+  skipped: integer("skipped").notNull().default(0),
+  failed: integer("failed").notNull().default(0),
+  processed: integer("processed").notNull().default(0),
+  total: integer("total").notNull().default(0),
+  error: text("error"),
+  claimToken: text("claim_token"),
+  leaseUntil: timestamp("lease_until"),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, t => ({
+  request: uniqueIndex("hubspot_audience_imports_tenant_domain_request_key_key").on(t.tenantDomain, t.requestKey),
+  scope: index("hubspot_audience_imports_scope_idx").on(t.tenantDomain, t.createdAt),
+  mirror: uniqueIndex("hubspot_audience_imports_active_mirror_idx").on(t.tenantDomain, t.listId)
+    .where(sql`${t.mode}='mirror' AND ${t.status} IN ('queued','running')`),
+}));
+export type HubspotAudienceImport = typeof hubspotAudienceImports.$inferSelect;
 
 export type MarketingLifecycleThreshold = typeof marketingLifecycleThresholds.$inferSelect;
 

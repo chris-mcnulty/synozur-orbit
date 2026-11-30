@@ -17,6 +17,7 @@ import { SegmentDialog, type Segment } from "@/pages/app/marketing/segments";
 import SendsPage from "@/pages/app/marketing/sends";
 import { useUser } from "@/lib/userContext";
 import AudienceCleanup from "./AudienceCleanup";
+import HubspotSegmentImport from "./HubspotSegmentImport";
 
 export interface MarketingSegment extends Partial<Omit<Segment, "source">> {
   id: string;
@@ -26,6 +27,8 @@ export interface MarketingSegment extends Partial<Omit<Segment, "source">> {
   memberCount: number;
   isActive?: boolean;
   hubspotListId?: string | null;
+  hubspotListName?: string | null;
+  lastHubspotSyncAt?: string | null;
   ruleJson?: Segment["ruleJson"];
   lastRefreshedAt?: string | null;
 }
@@ -210,6 +213,7 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
           <Button size="sm" variant="outline" onClick={() => { setEditingRuleSegment(undefined); setRulesDialogOpen(true); }}>New rules</Button>
           <Button size="sm" onClick={() => setStaticDialogOpen(true)}>New static</Button>
         </div>
+        <div className="mb-4"><HubspotSegmentImport onAudienceSelected={setSelectedId} /></div>
         {segments.length === 0 ? <div className="rounded-md border border-dashed p-5 text-center text-sm text-muted-foreground">No audiences yet. Create a rule-based audience or choose contacts from a campaign.</div> :
           <div className="space-y-1">{segments.map(segment => <button key={segment.id} type="button" onClick={() => { setSelectedId(segment.id); setMemberPage(1); setSelectedMemberIds([]); }} className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors hover:bg-muted/50 ${selectedId === segment.id ? "border-primary/40 bg-primary/5" : "border-transparent"}`}>
             <span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{segment.name}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /></span>
@@ -223,9 +227,9 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div><div className="flex items-center gap-2"><h3 className="text-xl font-semibold">{selected.name}</h3><Badge variant="outline">{selected.source === "hubspot_list" ? "HubSpot mirror" : selected.source === "static" ? "Static snapshot" : "Rule-based"}</Badge></div>
                 {selected.description && <p className="mt-1 text-sm text-muted-foreground">{selected.description}</p>}
-                <p className="mt-2 text-xs text-muted-foreground">{selected.memberCount.toLocaleString()} current members{selected.source === "static" ? " · membership changes only when edited" : " · membership updates from matching rules"}</p>
+                 <p className="mt-2 text-xs text-muted-foreground">{selected.memberCount.toLocaleString()} current members{selected.source === "static" ? " · membership changes only when edited" : selected.source === "hubspot_list" ? " · membership reflects the most recent HubSpot import" : " · membership updates from matching rules"}</p>
               </div>
-               {selected.source === "hubspot_list" ? <div className="text-right"><Badge variant="secondary">Mirrored from HubSpot · read-only</Badge><p className="mt-1 text-xs text-muted-foreground">Manage this audience in HubSpot.</p></div> : <div className="flex flex-wrap gap-2">{selected.source === "static" ? <Button onClick={() => setAddOpen(true)}><UserRoundPlus className="mr-2 h-4 w-4" />Add contacts</Button> : <><Button variant="outline" onClick={() => { setEditingRuleSegment(selected as unknown as Segment); setRulesDialogOpen(true); }}>Edit rules</Button><Button variant="outline" onClick={() => setFreezeConfirm(selected)} disabled={freezeMutation.isPending}><RefreshCw className="mr-2 h-4 w-4" />Convert to static</Button></>}{canManageSelectedSegment && <><Button variant="outline" onClick={() => { setSegmentAction({ kind: "rename", segment: selected, context: getTabContextSnapshot() }); setSegmentNameDraft(selected.name); setSegmentActionError(""); }}><Pencil className="mr-2 h-4 w-4" />Rename</Button><Button variant="destructive" onClick={() => { setSegmentAction({ kind: "delete", segment: selected, context: getTabContextSnapshot() }); setSegmentActionError(""); }}><Trash2 className="mr-2 h-4 w-4" />Delete</Button></>}</div>}
+                {selected.source === "hubspot_list" ? <HubspotSegmentImport segment={selected} onAudienceSelected={setSelectedId} /> : <div className="flex flex-wrap gap-2">{selected.source === "static" ? <Button onClick={() => setAddOpen(true)}><UserRoundPlus className="mr-2 h-4 w-4" />Add contacts</Button> : <><Button variant="outline" onClick={() => { setEditingRuleSegment(selected as unknown as Segment); setRulesDialogOpen(true); }}>Edit rules</Button><Button variant="outline" onClick={() => setFreezeConfirm(selected)} disabled={freezeMutation.isPending}><RefreshCw className="mr-2 h-4 w-4" />Convert to static</Button></>}{canManageSelectedSegment && <><Button variant="outline" onClick={() => { setSegmentAction({ kind: "rename", segment: selected, context: getTabContextSnapshot() }); setSegmentNameDraft(selected.name); setSegmentActionError(""); }}><Pencil className="mr-2 h-4 w-4" />Rename</Button><Button variant="destructive" onClick={() => { setSegmentAction({ kind: "delete", segment: selected, context: getTabContextSnapshot() }); setSegmentActionError(""); }}><Trash2 className="mr-2 h-4 w-4" />Delete</Button></>}</div>}
             </header>
             <AudienceCleanup kind="marketing" id={selected.id} />
             {freezeMutation.isError && <Alert variant="destructive"><AlertDescription>{freezeMutation.error instanceof Error ? freezeMutation.error.message : "Conversion failed."}</AlertDescription></Alert>}
@@ -247,8 +251,8 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
                   if (!contactId) return;
                   setSelectedMemberIds(current => checked === true ? [...new Set([...current, contactId])] : current.filter(id => id !== contactId));
                 }} />}
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm">{member.name || [member.firstName, member.lastName].filter(Boolean).join(" ") || member.email}</span><span className="block truncate font-mono text-xs text-muted-foreground">{member.email}</span></span>
-                {selected.source === "static" && <Button size="icon" variant="ghost" aria-label={`Remove ${member.email}`} disabled={removeMutation.isPending || !(member.contactId || member.id)} onClick={() => removeMutation.mutate({ id: selected.id, contactIds: [member.contactId || member.id || ""], context: getTabContextSnapshot() })}><X className="h-4 w-4" /></Button>}
+                 <span className="min-w-0 flex-1"><span className="block truncate text-sm">{member.name || [member.firstName, member.lastName].filter(Boolean).join(" ") || member.email || "Unnamed contact"}</span><span className="block truncate font-mono text-xs text-muted-foreground">{member.email || "No email address"}</span></span>
+                 {selected.source === "static" && <Button size="icon" variant="ghost" aria-label={`Remove ${member.email || member.name || "contact"}`} disabled={removeMutation.isPending || !(member.contactId || member.id)} onClick={() => removeMutation.mutate({ id: selected.id, contactIds: [member.contactId || member.id || ""], context: getTabContextSnapshot() })}><X className="h-4 w-4" /></Button>}
               </div>)}</div></div>}
             <div className="flex justify-end gap-2"><Button variant="outline" disabled={memberPage <= 1 || membersQuery.isFetching} onClick={() => setMemberPage(value => value - 1)}>Previous</Button><Button variant="outline" disabled={!hasNext || membersQuery.isFetching} onClick={() => setMemberPage(value => value + 1)}>Next</Button></div>
           </div>

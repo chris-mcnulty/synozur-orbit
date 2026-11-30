@@ -332,6 +332,10 @@ app.use((req, res, next) => {
   // persisted page checkpoint before accepting new operator work.
   const { resumeFullHubSpotContactRefreshes } = await import("./services/hubspot-service");
   if (!verificationStartup) await resumeFullHubSpotContactRefreshes();
+  if (!verificationStartup) {
+    const { startHubspotAudienceImportRecovery } = await import("./services/hubspot-audience-import-service");
+    await startHubspotAudienceImportRecovery();
+  }
   
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

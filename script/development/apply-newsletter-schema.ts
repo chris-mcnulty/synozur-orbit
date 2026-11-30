@@ -11,6 +11,7 @@ try {
   await client.connect();
   await client.query("BEGIN");
   await client.query(readFileSync(new URL("./newsletter-schema.sql", import.meta.url), "utf8"));
+  await client.query(readFileSync(new URL("../../migrations/0121_hubspot_audience_imports.sql", import.meta.url), "utf8"));
   await client.query("COMMIT");
   console.log("Newsletter development schema is ready.");
 } catch (error) {

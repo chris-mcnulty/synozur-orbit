@@ -91,6 +91,7 @@
 - [Area nav inHeader must stay true](area-nav-inheader.md) — research/product/marketing/sales need inHeader:true; task agents repeatedly reset it to false, hiding the top-nav tabs entirely.
 - [GitHub remote force-push required to clear Observatory leakage](github-sync-observatory-leakage.md) — Observatory Repl pushed commits to the same synozur-orbit remote; verified as leakage (pen-test/VPAT/accessibility scanner — all removed from Orbit in migration 0076); force-push is appropriate. Also: backups/prod-snapshot contains Azure Entra token — strip with git-filter-repo before pushing; token must be rotated independently.
 - [External-list send audiences](hubspot-list-segments.md) — mirrored lists are inbound-only; A/B cohorts immutable but eligibility rechecked at delivery; never accept truncated external audiences.
+- [HubSpot segment identifiers](hubspot-segment-identifiers.md) — legacy and CRM v3 list IDs differ; map old IDs before comparing sources or reusing inbound mirrors.
 - [Audience segment requirements](audience-segment-product-contract.md) — dynamic rule-based segments must convert to static snapshots with removable members, without deleting contacts.
 - [Newsletter workspace boundaries](newsletter-workspace-boundaries.md) — approval is independent of sending; creation and long-term management need separate views using Orbit dialogs.
 - [Newsletter audience history](newsletter-audience-history.md) — retain historical audience namespaces; a foreign-key mismatch never authorizes reinterpreting old send targets.

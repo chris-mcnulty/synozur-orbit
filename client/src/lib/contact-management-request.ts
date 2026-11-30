@@ -13,7 +13,7 @@ export async function contactManagementRequest(context: string, url: string, met
     body: body === undefined ? undefined : JSON.stringify(body) });
   const result = await response.json().catch(() => ({}));
   assertScope();
-  if (!response.ok) throw new Error(result.error || "Request failed. Please retry.");
+  if (!response.ok) throw Object.assign(new Error(result.error || "Request failed. Please retry."), { status: response.status });
   return result;
 }
 
