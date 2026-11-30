@@ -14,3 +14,9 @@ Niche workflows (used by a few tenants) must not add standing cards or duplicate
 **Why:** The user objected (Nov 2026) that the daily rotation planner dominated every campaign page and that design work "drops duplicate components onto the page instead of harmonizing" with existing ones.
 
 **How to apply:** Before adding UI to a shared page, check for an existing control that does the same job and extend it; brief design delegates with this constraint.
+
+Event graphic selection must reuse the established campaign image picker rather than introduce a separate event-specific asset browser.
+
+**Why:** The user explicitly chose reuse after the replacement event picker became unusable with their large asset library. A larger preview is not a reason to duplicate browsing controls.
+
+**How to apply:** Share the browsing implementation across campaign and event entry points, retain full-size inspection, and preserve existing asset identities and selected images.

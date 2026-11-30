@@ -95,7 +95,7 @@ describe("Visual Asset choice picker", () => {
     ]} />);
     fireEvent.click(screen.getByRole("button", { name: /Visual Assets/ }));
     expect(screen.getByText("Current choice")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Webinar.*corrected/ }));
+    fireEvent.click(screen.getByTestId("artwork-choice-item-corrected"));
     expect(select).not.toHaveBeenCalled();
     expect(within(screen.getByRole("dialog")).getByRole("img").getAttribute("src")).toBe("/public-objects/dec9.png");
     fireEvent.click(screen.getByRole("button", { name: "Use this image" }));
