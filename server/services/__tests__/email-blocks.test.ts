@@ -28,7 +28,7 @@ const { dbQ, makeMockDb, selectCalls } = vi.hoisted(() => {
 
 vi.mock("../../db", () => ({ db: makeMockDb() }));
 
-import { reRenderSectionsHtml, renderEmailBlocks, renderEmailSections } from "../email-sections-renderer";
+import { appendSectionsToBody, reRenderSectionsHtml, renderEmailBlocks, renderEmailSections, renderSectionsPreviewHtml, stripDuplicateAboutSection } from "../email-sections-renderer";
 import { defaultFeaturedButtonLabel, emailBlocksSchema, emailBlockTemplateInputSchema, cloneBlocksWithNewIds } from "@shared/email-blocks";
 
 const CTX = { tenantDomain: "acme.example.com", marketId: "market-1" };
@@ -148,6 +148,48 @@ describe("reRenderSectionsHtml with blocks", () => {
     dbQ.push([{ id: "p1", title: "Post", url: "https://acme.example.com/p", assetDate: null, createdAt: new Date() }], TENANT_ROW);
     await reRenderSectionsHtml({ blogAssetIds: ["p1"] }, CTX);
     assert.equal(selectCalls[0], 2);
+  });
+
+  it("preview mode marks archived/deleted items in place without changing send output", async () => {
+    const rows = () => [
+      TENANT_ROW,
+      [{ id: "img-1", name: "Heron", url: null, fileUrl: "/objects/uploads/heron.png" }],
+      [{ id: "ca-1", title: "Current Title", url: "https://shop.example/store/heron", assetType: "landing_page", leadImageUrl: null, aiSummary: "S", description: null, overview: null }],
+    ];
+    dbQ.push(...rows());
+    const preview = (await reRenderSectionsHtml({ blocks } as any, CTX, { markUnavailable: true }))!;
+    // gallery: one placeholder for the archived image, labelled with its caption
+    // featured: placeholders for "Should vanish" (ca-archived) and ca-2 (missing here)
+    assert.equal((preview.match(/data-orbit-unavailable="true"/g) ?? []).length, 3);
+    assert.ok(preview.includes("Image “Gone”"));
+    assert.ok(preview.includes("Item “Should vanish”"));
+    assert.ok(preview.indexOf("Kept") < preview.indexOf("Image “Gone”"), "placeholder stays in position");
+
+    dbQ.push(...rows());
+    const send = (await reRenderSectionsHtml({ blocks } as any, CTX))!;
+    assert.ok(!send.includes("data-orbit-unavailable") && !send.includes("Gone"));
+  });
+
+  it("preview mode keeps an all-gone block visible, placed before the sign-off", async () => {
+    dbQ.push(TENANT_ROW, [], []);
+    const html = (await reRenderSectionsHtml({
+      blocks: [blocks[1], blocks[2]],
+      generalInfo: { senderName: "Pat Signer" },
+    } as any, CTX, { markUnavailable: true }))!;
+    assert.ok(html.includes("data-orbit-unavailable"));
+    assert.ok(html.lastIndexOf("data-orbit-unavailable") < html.indexOf("Pat Signer"));
+  });
+
+  it("preview renders a sign-off/About-only config and replaces a duplicate About in the body", async () => {
+    const generalInfo = { senderSignoff: "Cheers,", senderName: "Pat Signer", aboutTitle: "About Acme", aboutText: "New about copy." };
+    const html = await renderSectionsPreviewHtml({ generalInfo } as any, CTX);
+    assert.equal(selectCalls[0], 0, "no queries for an info-only config");
+    assert.ok(html.includes("orbit:sections:start"));
+    assert.ok(html.includes("Pat Signer") && html.includes("New about copy."));
+    const body = `<table><tr><td><p>Hello</p></td></tr><tr><td><h2>About Acme</h2><p>Old about copy.</p></td></tr></table>`;
+    const doc = appendSectionsToBody(stripDuplicateAboutSection(body, generalInfo.aboutTitle, "Acme"), html);
+    assert.ok(!doc.includes("Old about copy.") && doc.includes("New about copy."));
+    assert.equal((doc.match(/About Acme/g) ?? []).length, 1);
   });
 
   it("skips malformed stored blocks rather than failing the whole render", async () => {

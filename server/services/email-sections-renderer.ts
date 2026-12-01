@@ -70,13 +70,14 @@ export type ResolvedEmailBlock =
       type: "gallery";
       title?: string | null;
       columns: 2 | 3;
-      images: Array<{ url: string; alt: string; caption?: string | null; linkUrl?: string | null }>;
+      /** `unavailable` entries exist only in editor previews (never sends/exports). */
+      images: Array<{ url: string; alt: string; caption?: string | null; linkUrl?: string | null; unavailable?: boolean }>;
     }
   | {
       type: "featured";
       title?: string | null;
       layout: "list" | "grid";
-      items: Array<{ title: string; description?: string | null; imageUrl?: string | null; url?: string | null; buttonLabel: string }>;
+      items: Array<{ title: string; description?: string | null; imageUrl?: string | null; url?: string | null; buttonLabel: string; unavailable?: boolean }>;
     };
 
 /**
@@ -301,6 +302,18 @@ function emailButton(href: string, label: string, brand: string): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0 0;"><tr><td bgcolor="${brand}" style="background:${brand};border-radius:6px;"><a href="${esc(href)}" target="_blank" style="display:inline-block;padding:12px 22px;${FONT}font-size:16px;line-height:1.2;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:6px;">${esc(label)}</a></td></tr></table>`;
 }
 
+/**
+ * Editor-preview placeholder for an archived/deleted asset. Never produced
+ * for sends or exports — resolveEmailBlocks only emits unavailable entries
+ * when the caller asks for preview markers.
+ */
+function unavailablePlaceholder(what: string, name?: string | null): string {
+  const label = name?.trim() ? `${what} “${esc(name.trim())}”` : what;
+  return `<div data-orbit-unavailable="true" style="box-sizing:border-box;border:2px dashed #DC2626;border-radius:6px;background:#FEF2F2;padding:12px;${FONT}font-size:16px;line-height:1.4;color:#991B1B;">
+          <strong>Unavailable:</strong> ${label} was archived or deleted and will be left out when this email is sent.
+        </div>`;
+}
+
 function renderHeadingBlock(b: Extract<ResolvedEmailBlock, { type: "heading" }>, brand: string): string {
   return blockShell(`    <h2 style="${FONT}font-size:24px;line-height:1.3;color:${brand};font-weight:bold;margin:0 0 ${b.intro ? "8px" : "0"} 0;">${esc(b.text)}</h2>
     ${b.intro ? `<p style="margin:0;${BODY_TEXT}">${esc(b.intro)}</p>` : ""}`);
@@ -316,6 +329,9 @@ function renderGalleryBlock(b: Extract<ResolvedEmailBlock, { type: "gallery" }>,
   const cellW = cols === 2 ? 280 : 186;
   const imgW = cellW - 12;
   const cells = b.images.map((im) => {
+    if (im.unavailable) {
+      return `<div style="display:inline-block;width:100%;max-width:${cellW}px;vertical-align:top;box-sizing:border-box;padding:0 12px 16px 0;">${unavailablePlaceholder("Image", im.caption)}</div>`;
+    }
     const img = `<img src="${esc(im.url)}" alt="${esc(im.alt)}" width="${imgW}" style="width:100%;max-width:${imgW}px;height:auto;display:block;border-radius:6px;border:0;">`;
     const linked = im.linkUrl ? `<a href="${esc(im.linkUrl)}" target="_blank">${img}</a>` : img;
     const caption = im.caption
@@ -353,8 +369,9 @@ function renderFeaturedBlock(b: Extract<ResolvedEmailBlock, { type: "featured" }
   };
 
   if (b.layout === "grid") {
-    const cells = b.items.map((it) =>
-      `<div style="display:inline-block;width:100%;max-width:280px;vertical-align:top;box-sizing:border-box;padding:0 12px 24px 0;">
+    const cells = b.items.map((it) => it.unavailable
+      ? `<div style="display:inline-block;width:100%;max-width:280px;vertical-align:top;box-sizing:border-box;padding:0 12px 24px 0;">${unavailablePlaceholder("Item", it.title)}</div>`
+      : `<div style="display:inline-block;width:100%;max-width:280px;vertical-align:top;box-sizing:border-box;padding:0 12px 24px 0;">
         ${it.imageUrl ? `<div style="padding:0 0 12px 0;">${image(it, 268)}</div>` : ""}
         <div style="${BODY_TEXT}">${text(it)}</div>
       </div>`);
@@ -370,6 +387,7 @@ function renderFeaturedBlock(b: Extract<ResolvedEmailBlock, { type: "featured" }
   }
 
   const items = b.items.map((it) => {
+    if (it.unavailable) return `<div style="padding:0 0 20px 0;">${unavailablePlaceholder("Item", it.title)}</div>`;
     const hasImg = !!it.imageUrl;
     const textMax = hasImg ? 320 : 560;
     const msoOpen = hasImg ? `<!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td width="220" valign="top"><![endif]-->` : "";
@@ -412,10 +430,21 @@ export interface BlockResolution {
  * Archived or deleted assets are dropped; a gallery or featured block whose
  * assets are all gone is dropped entirely.
  */
+export interface ResolveBlocksOptions {
+  /**
+   * Editor preview only: keep archived/deleted assets as `unavailable`
+   * placeholders (and keep blocks whose assets are all gone) so editors can
+   * see what will be dropped. Sends and exports must never set this.
+   */
+  markUnavailable?: boolean;
+}
+
 export async function resolveEmailBlocks(
   blocks: EmailBlock[] | null | undefined,
   context: { tenantDomain: string; marketId: string },
+  options: ResolveBlocksOptions = {},
 ): Promise<BlockResolution> {
+  const mark = options.markUnavailable === true;
   // Stored JSON is re-validated per block so one malformed entry never takes
   // down the whole sections render.
   const list = (Array.isArray(blocks) ? blocks : []).flatMap((raw) => {
@@ -472,13 +501,14 @@ export async function resolveEmailBlocks(
       const images = b.images.flatMap((im) => {
         const r = brandById.get(im.brandAssetId);
         const url = brandUrl(im.brandAssetId);
-        return r && url ? [{ url, alt: im.caption || r.name || "", caption: im.caption ?? null, linkUrl: im.linkUrl ?? null }] : [];
+        if (r && url) return [{ url, alt: im.caption || r.name || "", caption: im.caption ?? null, linkUrl: im.linkUrl ?? null }];
+        return mark ? [{ url: "", alt: "", caption: im.caption ?? null, linkUrl: null, unavailable: true }] : [];
       });
       if (images.length) resolved.push({ type: "gallery", title: b.title ?? null, columns: b.columns === 2 ? 2 : 3, images });
     } else {
       const items = b.items.flatMap((it) => {
         const r = contentById.get(it.contentAssetId);
-        if (!r) return [];
+        if (!r) return mark ? [{ title: it.title || "", description: null, imageUrl: null, url: null, buttonLabel: "", unavailable: true }] : [];
         return [{
           title: it.title || r.title,
           description: it.description || r.aiSummary || r.description || r.overview || null,
@@ -606,6 +636,7 @@ export function stripDuplicateAboutSection(html: string, aboutTitle?: string | n
 export async function reRenderSectionsHtml(
   sections: SectionsConfig | null | undefined,
   context: { tenantDomain: string; marketId: string },
+  options: ResolveBlocksOptions = {},
 ): Promise<string | null> {
   if (!sections) return null;
 
@@ -721,7 +752,7 @@ export async function reRenderSectionsHtml(
 
   // Blocks resolve after the legacy section queries so emails without blocks
   // issue exactly the same queries as before.
-  const resolvedBlocks = storedBlocks.length ? (await resolveEmailBlocks(storedBlocks, context)).blocks : [];
+  const resolvedBlocks = storedBlocks.length ? (await resolveEmailBlocks(storedBlocks, context, options)).blocks : [];
 
   const cs = (caseStudyRows as any[])[0];
   const html = renderEmailSections({
@@ -748,4 +779,19 @@ export async function reRenderSectionsHtml(
   // gone — return "" so callers don't fall back to the stale stored snapshot.
   if (!html && storedBlocks.length) return "";
   return html || null;
+}
+
+/**
+ * Editor preview of UNSAVED section selections. Uses the same re-render as
+ * send/export, plus visible placeholders for archived/deleted block assets.
+ * A sign-off/About-only config renders too (send/export get it from the
+ * saved snapshot, which "Save sections" always renders).
+ */
+export async function renderSectionsPreviewHtml(
+  sections: SectionsConfig,
+  context: { tenantDomain: string; marketId: string },
+): Promise<string> {
+  const html = await reRenderSectionsHtml(sections, context, { markUnavailable: true });
+  if (html !== null) return html;
+  return renderEmailSections({ generalInfo: sections.generalInfo ?? null });
 }

@@ -51,6 +51,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useSearch, useLocation } from "wouter";
 import ContactRecipientPicker, { type MarketingContact } from "@/components/marketing/ContactRecipientPicker";
@@ -3958,23 +3959,44 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
     };
   };
 
+  const buildSectionsPayload = () => ({
+    caseStudyAssetId: caseStudyAssetId === "none" ? null : caseStudyAssetId,
+    eventIds,
+    blogAssetIds: blogIds,
+    eventsCalendarUrl: eventsCalendarUrl.trim() || null,
+    blogIndexUrl: blogIndexUrl.trim() || null,
+    blogSectionTitle: blogSectionTitle.trim() || null,
+    blogIntro: blogIntro.trim() || null,
+    blocks,
+    generalInfo: buildGeneralInfo(),
+  });
+
+  // Live preview of the unsaved selections, rendered by the same server
+  // renderer used for send/export. Debounced so typing doesn't spam requests.
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewPayload = useDebouncedValue(JSON.stringify(buildSectionsPayload()), 600);
+  const previewQuery = useQuery<{ html: string }>({
+    queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), email.id, "sections-preview", previewPayload],
+    queryFn: () => fetchJsonForContext(`/api/email/saved/${email.id}/sections/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: previewPayload,
+    }, getTabContextSnapshot()),
+    enabled: open && previewOpen,
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const unavailableCount = (previewQuery.data?.html.match(/data-orbit-unavailable="true"/g) ?? []).length;
+
   const saveMutation = useMutation({
     mutationFn: async (context: string) => {
       return fetchJsonForContext(`/api/email/saved/${email.id}/sections`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          caseStudyAssetId: caseStudyAssetId === "none" ? null : caseStudyAssetId,
-          eventIds,
-          blogAssetIds: blogIds,
-          eventsCalendarUrl: eventsCalendarUrl.trim() || null,
-          blogIndexUrl: blogIndexUrl.trim() || null,
-          blogSectionTitle: blogSectionTitle.trim() || null,
-          blogIntro: blogIntro.trim() || null,
-          blocks,
-          generalInfo: buildGeneralInfo(),
-        }),
+        body: JSON.stringify(buildSectionsPayload()),
       }, context) as Promise<SavedEmail>;
     },
     onSuccess: (updated, context) => {
@@ -4233,7 +4255,43 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
           </div>
         </div>
 
-        <div className="flex justify-end">
+        {previewOpen && (
+          <div className="space-y-1.5 border-t pt-3" data-testid="sections-preview">
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-xs font-semibold">Preview (unsaved changes)</Label>
+              <span className="text-[11px] text-muted-foreground" data-testid="text-sections-preview-status">
+                {previewQuery.isFetching ? "Updating…" : "Main message as last saved"}
+              </span>
+            </div>
+            {unavailableCount > 0 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400" data-testid="text-sections-preview-unavailable">
+                {unavailableCount} archived or deleted item{unavailableCount === 1 ? " is" : "s are"} marked in red below and will be left out when this email is sent.
+              </p>
+            )}
+            {previewQuery.isError && (
+              <p className="text-[11px] text-destructive" data-testid="text-sections-preview-error">
+                {previewQuery.error instanceof Error ? previewQuery.error.message : "Could not load the preview."}
+              </p>
+            )}
+            {previewQuery.data ? (
+              <iframe
+                title="Sections preview"
+                sandbox=""
+                srcDoc={previewQuery.data.html}
+                className="w-full border rounded bg-white"
+                style={{ height: "60vh" }}
+                data-testid="iframe-sections-preview"
+              />
+            ) : !previewQuery.isError && (
+              <Skeleton className="w-full h-40" />
+            )}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="outline" onClick={() => setPreviewOpen(v => !v)} data-testid="button-toggle-sections-preview">
+            {previewOpen ? "Hide preview" : "Preview"}
+          </Button>
           <Button size="sm" onClick={() => saveMutation.mutate(getTabContextSnapshot())} disabled={saveMutation.isPending} data-testid="button-save-sections">
             {saveMutation.isPending ? "Saving..." : "Save sections"}
           </Button>
