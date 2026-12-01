@@ -4901,6 +4901,7 @@ Return ONLY a valid JSON object (no markdown fences) with:
       brandBodyFont,
       brandBodyFontLabel,
       brandBodyFontIsCustom,
+      brandBodyFontStack: brandBodyFont ? buildFontStack(brandBodyFont) : null,
     });
   });
 

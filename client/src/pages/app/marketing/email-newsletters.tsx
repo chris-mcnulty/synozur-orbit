@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import DOMPurify from "dompurify";
+import { EMAIL_FONT_STACK, normalizeFontFamily } from "@shared/email-font-normalization";
 import { useDeepLinkFocus } from "@/lib/use-deep-link-focus";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -742,10 +743,11 @@ export default function EmailNewslettersPage() {
 
   // Font options from the curated list + the tenant's brand body font default.
   const { data: fontOptions } = useQuery<{
-    fonts: Array<{ label: string; value: string; isCustom?: boolean; googleFont?: string }>;
+    fonts: Array<{ label: string; value: string; stack: string; isCustom?: boolean; googleFont?: string }>;
     brandBodyFont: string | null;
     brandBodyFontLabel: string | null;
     brandBodyFontIsCustom: boolean;
+    brandBodyFontStack?: string | null;
   }>({
     queryKey: ["/api/email/font-options", getTabTenantId()],
     queryFn: async () => {
@@ -761,12 +763,13 @@ export default function EmailNewslettersPage() {
     const base = fontOptions?.fonts ?? [];
     if (fontOptions?.brandBodyFontIsCustom && fontOptions.brandBodyFont) {
       return [
-        { value: fontOptions.brandBodyFont, label: `${fontOptions.brandBodyFontLabel ?? fontOptions.brandBodyFont} (Brand)`, isBrandCustom: true },
+        { value: fontOptions.brandBodyFont, label: `${fontOptions.brandBodyFontLabel ?? fontOptions.brandBodyFont} (Brand)`, isBrandCustom: true, stack: fontOptions.brandBodyFontStack || EMAIL_FONT_STACK },
         ...base,
       ];
     }
     return base;
   }, [fontOptions]);
+  const editorFontStack = effectiveFontList.find(font => font.value === editFontFamily)?.stack || EMAIL_FONT_STACK;
 
   // Auto-select the tenant brand body font the first time options load —
   // but only if the user hasn't manually changed the selector yet.
@@ -1146,7 +1149,7 @@ export default function EmailNewslettersPage() {
     if (editingEmail?.platform === "hubspot-marketing" && editMode === "visual") {
       const inject = () => {
         if (editableRef.current) {
-          editableRef.current.innerHTML = DOMPurify.sanitize(editBody, {
+          editableRef.current.innerHTML = DOMPurify.sanitize(normalizeFontFamily(editBody, editorFontStack), {
             ADD_ATTR: ["width", "height", "cellpadding", "cellspacing", "border", "align", "valign", "bgcolor", "target"],
           });
         }
@@ -1155,6 +1158,13 @@ export default function EmailNewslettersPage() {
       return () => cancelAnimationFrame(raf);
     }
   }, [editingEmail?.id, editMode, editBody]);
+
+  // Changing the font must preserve unsaved visual edits, not reload editBody.
+  useEffect(() => {
+    if (editingEmail?.platform === "hubspot-marketing" && editMode === "visual" && editableRef.current) {
+      editableRef.current.innerHTML = normalizeFontFamily(editableRef.current.innerHTML, editorFontStack);
+    }
+  }, [editorFontStack, editMode, editingEmail?.id]);
 
   // Regenerate the open email from its sources. Fills the editor only; nothing
   // is saved until the user clicks Save Changes.
@@ -1194,7 +1204,8 @@ export default function EmailNewslettersPage() {
     mutationFn: async ({ emailId, subject, body, isHtml, sourceAssetIds, fontFamily, context }: { emailId: string; subject: string; body: string; isHtml: boolean; sourceAssetIds: string[]; fontFamily?: string | null; context: string }) => {
       const payload: Record<string, unknown> = { subject, sourceAssetIds, fontFamily: fontFamily || null };
       if (isHtml) {
-        payload.htmlBody = body;
+        const stack = effectiveFontList.find(font => font.value === fontFamily)?.stack || EMAIL_FONT_STACK;
+        payload.htmlBody = normalizeFontFamily(body, stack);
       } else {
         payload.textBody = body;
       }
@@ -2346,7 +2357,7 @@ export default function EmailNewslettersPage() {
                   credentials: "include",
                   body: JSON.stringify({
                     subject: editSubject,
-                    htmlBody: editingEmail.platform === "hubspot-marketing" ? body : undefined,
+                    htmlBody: editingEmail.platform === "hubspot-marketing" ? normalizeFontFamily(body, editorFontStack) : undefined,
                     textBody: editingEmail.platform === "hubspot-marketing" ? undefined : body,
                     sourceAssetIds: editSourceAssetIds,
                     fontFamily: editFontFamily || null,
@@ -2460,7 +2471,7 @@ export default function EmailNewslettersPage() {
                         <button
                           onClick={() => {
                             if (editMode === "visual" && editableRef.current) {
-                              setEditBody(editableRef.current.innerHTML);
+                              setEditBody(normalizeFontFamily(editableRef.current.innerHTML, editorFontStack));
                             }
                             setEditMode("visual");
                           }}
@@ -2470,7 +2481,7 @@ export default function EmailNewslettersPage() {
                         <button
                           onClick={() => {
                             if (editMode === "visual" && editableRef.current) {
-                              setEditBody(editableRef.current.innerHTML);
+                              setEditBody(normalizeFontFamily(editableRef.current.innerHTML, editorFontStack));
                             }
                             setEditMode("source");
                           }}
@@ -2484,8 +2495,20 @@ export default function EmailNewslettersPage() {
                         ref={editableRef}
                         contentEditable
                         suppressContentEditableWarning
+                        onPaste={event => {
+                          const pasted = event.clipboardData.getData("text/html");
+                          if (!pasted) return;
+                          event.preventDefault();
+                          const clean = DOMPurify.sanitize(normalizeFontFamily(pasted, editorFontStack), {
+                            ADD_ATTR: ["width", "height", "cellpadding", "cellspacing", "border", "align", "valign", "bgcolor", "target"],
+                          });
+                          document.execCommand("insertHTML", false, clean);
+                        }}
+                        onBlur={event => {
+                          event.currentTarget.innerHTML = normalizeFontFamily(event.currentTarget.innerHTML, editorFontStack);
+                        }}
                         className="email-html-surface border rounded bg-card text-sm overflow-y-auto focus:outline-none focus:ring-2 focus:ring-ring p-1"
-                        style={{ minHeight: "300px", maxHeight: "55vh" }}
+                        style={{ minHeight: "300px", maxHeight: "55vh", fontFamily: editorFontStack }}
                         data-testid="visual-edit-email"
                       />
                     ) : (
