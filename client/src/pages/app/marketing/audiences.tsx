@@ -35,8 +35,14 @@ const EMAIL_GATE = {
   description: "Manage subscription types and recipient preferences. Upgrade to unlock this feature.",
 };
 
+// Each tab carries its own plan gate, so a plan with email delivery but not
+// Marketing Contacts keeps its subscription and suppression screens.
 const TAB_PANELS: Record<AudienceTab, () => ReactNode> = {
-  audiences: () => <AudienceMembersPanel legacyGroupsManager={<SegmentsPanel />} />,
+  audiences: () => (
+    <PageFeatureGate featureKey="marketingContacts" label="Audiences" description="Rule-based, static and HubSpot-mirrored audiences. Upgrade to unlock this feature.">
+      <AudienceMembersPanel legacyGroupsManager={<SegmentsPanel />} />
+    </PageFeatureGate>
+  ),
   subscriptions: () => (
     <PageFeatureGate {...EMAIL_GATE}>
       <div className="space-y-6">
@@ -45,6 +51,7 @@ const TAB_PANELS: Record<AudienceTab, () => ReactNode> = {
       </div>
     </PageFeatureGate>
   ),
+  // Email Sends shows its own email-delivery upgrade card when that's off.
   suppressions: () => <SendsPage embeddedTab="suppressions" />,
 };
 
