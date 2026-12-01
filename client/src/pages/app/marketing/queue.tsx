@@ -22,8 +22,7 @@ import {
   Clock,
   ImageOff,
 } from "lucide-react";
-import AppLayout from "@/components/layout/AppLayout";
-import { CalendarViewSwitcher } from "@/components/marketing/CalendarViewSwitcher";
+import AppLayout, { useIsNestedLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
 import EmptyPageState from "@/components/EmptyPageState";
 import { cn } from "@/lib/utils";
@@ -37,6 +36,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useScheduleCampaignFilter } from "@/lib/schedule";
 
 // One row per Orbit-managed post, from /api/generated-posts/calendar.
 interface CalendarPost {
@@ -250,8 +250,11 @@ function AccountPausePanel() {
 // ── Main Page ───────────────────────────────────────────────────────────────
 
 export default function QueuePage() {
+  // Inside Schedule the page sits in a tab panel that already has the page padding.
+  const isNested = useIsNestedLayout();
   const [filter, setFilter] = useState<QueueFilter>("current");
-  const [campaignFilter, setCampaignFilter] = useState("all");
+  // Shared with every Schedule view via ?campaignId= ("standalone" = no campaign).
+  const [campaignFilter, setCampaignFilter] = useScheduleCampaignFilter();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCancelOpen, setBulkCancelOpen] = useState(false);
   const [imageErrors, setImageErrors] = useState<Set<string>>(() => new Set());
@@ -287,8 +290,13 @@ export default function QueuePage() {
   useEffect(() => {
     if (deepLinkPost && !editPost) {
       setEditPost(deepLinkPost);
-      // Clean the ?postId= param from the URL without a page reload.
-      window.history.replaceState(null, "", "/app/marketing/queue");
+      // Clean the ?postId= param from the URL without a page reload, keeping
+      // the rest (this page is the Schedule's Queue view, so the path and the
+      // view/campaign params must stay).
+      const params = new URLSearchParams(window.location.search);
+      params.delete("postId");
+      const qs = params.toString();
+      window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
     }
   }, [deepLinkPost]);
 
@@ -476,7 +484,7 @@ export default function QueuePage() {
 
   return (
     <AppLayout breadcrumbs={[{ label: "Marketing", href: "/app/marketing" }, { label: "Posting Queue" }]}>
-      <div className="p-6 max-w-5xl mx-auto space-y-4">
+      <div className={isNested ? "space-y-4" : "p-6 max-w-5xl mx-auto space-y-4"}>
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <ListChecks className="w-6 h-6" /> Posting Queue
@@ -484,7 +492,6 @@ export default function QueuePage() {
           <p className="text-muted-foreground text-sm mt-1">
             Current work is shown first. Click any post to edit, reschedule, or cancel it.
           </p>
-          <CalendarViewSwitcher className="mt-3" />
         </div>
 
         {/* Per-account pause controls */}

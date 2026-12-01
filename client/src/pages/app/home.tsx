@@ -1,12 +1,15 @@
 import { Link, useLocation } from "wouter";
-import { getTabMarketId } from "@/lib/tabContext";
+import { getTabMarketId, getTabTenantId } from "@/lib/tabContext";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
   Activity as ActivityIcon,
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   ChevronRight,
+  Inbox as InboxIcon,
+  Loader2,
   Eye,
   FileText,
   Globe,
@@ -27,15 +30,29 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useUser } from "@/lib/userContext";
-import { PositioningScatter, ScoreTrend, type PositioningPoint, type ScorePoint } from "@/components/hub/hub-charts";
+import { ScoreTrend, type ScorePoint } from "@/components/hub/hub-charts";
+import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
+import { ATTENTION_FILTERS, useAttentionQueue } from "@/hooks/use-attention-queue";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
 
 /**
- * Global Home — the company at a glance. A pure landing page, not a
- * workspace: live signals first, then the baseline executive summary
- * digest, then one glance-card per area with its most urgent action.
- * The Research workspace dashboard lives at /app/dashboard.
+ * Global Home — the cross-area cockpit. A pure landing page, not a
+ * workspace: what needs you (Needs Attention counts), live signals, the
+ * latest cross-area briefing, the Orbit Score trend, and one glance-card per
+ * area. Research detail (company summary, positioning, competitors, sources)
+ * lives on Research → Overview (/app/dashboard), so the two pages no longer
+ * show the same cards.
  */
+interface LatestBriefing {
+  status: "generating" | "completed" | "failed";
+  completedAt?: string | null;
+  summaryData?: {
+    scope?: { marketId: string; companyName: string; marketName: string };
+    headline: string;
+    sections: { key: string; title: string }[];
+  } | null;
+}
+
 export default function HomePage() {
   const [, setLocation] = useLocation();
   const { user } = useUser();
@@ -49,23 +66,34 @@ export default function HomePage() {
     },
   });
 
-  const { data: execSummary } = useQuery<{
-    exists: boolean;
-    lastGeneratedAt?: string;
-    data?: {
-      companySnapshot?: string;
-      marketPosition?: string;
-      competitiveLandscape?: string;
-      opportunities?: string;
-    };
-  }>({
-    queryKey: ["/api/baseline/executive-summary", getTabMarketId()],
-    queryFn: async () => {
-      const r = await fetch("/api/baseline/executive-summary", { credentials: "include" });
-      if (!r.ok) return { exists: false };
-      return r.json();
+  // Latest cross-area Executive Briefing (same query as Briefings), only
+  // where the plan includes it: a gated request would pop the upgrade modal.
+  const briefingFlag = useFeatureFlagWithLoading("executiveSummary");
+  const canBriefing = !briefingFlag.isLoading && briefingFlag.enabled;
+  const tenantId = getTabTenantId();
+  const marketId = getTabMarketId();
+  const { data: latestBriefing, isLoading: briefingLoading } = useQuery<LatestBriefing | null>({
+    queryKey: ["/api/executive-summary/latest", tenantId, marketId],
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/api/executive-summary/latest", {
+        credentials: "include",
+        signal,
+        headers: {
+          ...(tenantId ? { "X-Active-Tenant-Id": tenantId } : {}),
+          ...(marketId ? { "X-Active-Market-Id": marketId } : {}),
+        },
+      });
+      if (!res.ok) throw new Error("Unable to load this market's briefing");
+      return res.json();
     },
+    enabled: canBriefing,
+    // Poll while a run is in flight (as Briefings does), so a briefing started
+    // elsewhere replaces "being written" here without a refresh.
+    refetchInterval: (query) => (query.state.data?.status === "generating" ? 4000 : false),
   });
+
+  // What needs someone now, across every area (same data as Needs Attention).
+  const attention = useAttentionQueue();
 
   const { data: dashboardScores } = useQuery<{
     baseline: {
@@ -168,23 +196,8 @@ export default function HomePage() {
 
   const baseline = dashboardScores?.baseline;
   const scoreDelta = baseline?.trend?.delta ?? 0;
-  const summary = execSummary?.data;
-  const hasSummary = !!(summary?.companySnapshot || summary?.marketPosition);
-
-  // Market-positioning scatter: our baseline plus up to six competitors.
-  const positioningData: PositioningPoint[] = [
-    ...(baseline
-      ? [{ x: baseline.innovationScore, y: baseline.marketPresenceScore, name: baseline.name || "Your company", type: "us" as const, id: "baseline" }]
-      : []),
-    ...(dashboardScores?.competitors ?? []).slice(0, 6).map((c) => ({
-      x: c.innovationScore,
-      y: c.marketPresenceScore,
-      name: c.name,
-      type: "competitor" as const,
-      id: c.id,
-    })),
-  ];
-  const hasPositioning = positioningData.length > 0 && positioningData.some((p) => p.x || p.y);
+  const briefing = latestBriefing?.status === "completed" && latestBriefing.summaryData?.scope
+    && (!marketId || latestBriefing.summaryData.scope.marketId === marketId) ? latestBriefing.summaryData : null;
 
   // Orbit Score trend (oldest → newest) from score history.
   const scoreTrend: ScorePoint[] = [...scoreHistory]
@@ -236,7 +249,7 @@ export default function HomePage() {
       stat: `${marketingSummary?.totals?.totalPosts ?? 0} posts in flight`,
       sub: `${marketingSummary?.totals?.scheduledPosts ?? 0} scheduled · ${marketingSummary?.totals?.campaigns ?? 0} campaigns`,
       cta: "Open pipeline",
-      href: "/app/marketing/pipeline",
+      href: "/app/marketing/schedule?view=board",
     },
     {
       id: "sales",
@@ -280,6 +293,43 @@ export default function HomePage() {
             </Link>
           )}
         </div>
+
+        {/* What needs you, across every area: counts from the Needs Attention
+            queue, each opening the queue filtered to that group. */}
+        <Card data-testid="home-attention">
+          <CardContent className="flex flex-wrap items-center gap-3 py-4">
+            <div className="flex items-center gap-2 mr-auto">
+              <InboxIcon className="w-4 h-4 text-primary" />
+              <span className="text-sm font-semibold">Needs your attention</span>
+              {!attention.isLoading && attention.countByGroup.all > 0 && (
+                <Badge variant="secondary" className="text-[10px] tabular-nums">{attention.countByGroup.all}</Badge>
+              )}
+            </div>
+            {attention.isLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+            ) : attention.countByGroup.all === 0 ? (
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500" /> You're all caught up
+              </span>
+            ) : (
+              ATTENTION_FILTERS.filter((f) => f.id !== "all" && attention.countByGroup[f.id] > 0).map((f) => (
+                <Link
+                  key={f.id}
+                  href={`/app/inbox?filter=${f.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium hover:bg-muted/50"
+                  data-testid={`home-attention-${f.id}`}
+                >
+                  <span className="tabular-nums">{attention.countByGroup[f.id]}</span> {f.label}
+                </Link>
+              ))
+            )}
+            <Link href="/app/inbox">
+              <Button variant="ghost" size="sm" className="text-xs" data-testid="home-open-inbox">
+                Open queue <ChevronRight className="w-4 h-4 ml-1" />
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
 
         {/* Live signals — first, per the front-page priority on market movement */}
         <Card data-testid="home-signals">
@@ -339,54 +389,66 @@ export default function HomePage() {
           </CardContent>
         </Card>
 
-        {/* Executive summary digest */}
-        <Card data-testid="home-exec-summary">
+        {/* Latest cross-area briefing. The company baseline summary lives in
+            the company workspace and on Research → Overview. */}
+        <Card data-testid="home-latest-briefing">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-primary" />
-              Executive summary
+              Latest briefing
             </CardTitle>
-            <Link href={companyWorkspaceHref("summary")}>
-              <Button variant="ghost" size="sm" className="text-xs">
-                Open full <ChevronRight className="w-4 h-4 ml-1" />
+            <Link href="/app/briefings">
+              <Button variant="ghost" size="sm" className="text-xs" data-testid="home-open-briefings">
+                Briefings <ChevronRight className="w-4 h-4 ml-1" />
               </Button>
             </Link>
           </CardHeader>
           <CardContent>
-            {!hasSummary ? (
-              <div className="text-center py-6">
-                <p className="text-sm text-muted-foreground mb-3">
-                  No executive summary yet. Run an analysis to generate your baseline summary.
-                </p>
-                <Link href={companyWorkspaceHref("analysis")}>
-                  <Button size="sm" variant="outline">
-                    Run analysis <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
-                  </Button>
-                </Link>
+            {briefingFlag.isLoading || (canBriefing && briefingLoading) ? (
+              <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>
+            ) : !canBriefing ? (
+              <div className="text-sm text-muted-foreground">
+                Executive briefings aren't on your plan. Your{" "}
+                <Link href={companyWorkspaceHref("summary")} className="text-primary hover:underline">company summary</Link>{" "}
+                lives in your company workspace.
+              </div>
+            ) : briefing ? (
+              <div className="space-y-2">
+                <p className="text-sm font-medium" data-testid="home-briefing-headline">{briefing.headline}</p>
+                {latestBriefing?.completedAt && (
+                  <p className="text-xs text-muted-foreground">
+                    Generated {formatDistanceToNow(new Date(latestBriefing.completedAt), { addSuffix: true })}
+                  </p>
+                )}
+                {briefing.sections?.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {briefing.sections.slice(0, 5).map((sec) => (
+                      <Badge key={sec.key} variant="secondary" className="text-[10px] font-normal">{sec.title}</Badge>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
-                {[
-                  { label: "Company snapshot", text: summary?.companySnapshot },
-                  { label: "Market position", text: summary?.marketPosition },
-                  { label: "Competitive landscape", text: summary?.competitiveLandscape },
-                  { label: "Opportunities", text: summary?.opportunities },
-                ].map(({ label, text }) => (
-                  <div key={label}>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-primary mb-1">{label}</div>
-                    <p className="text-sm text-muted-foreground line-clamp-3">{text || "Not yet generated"}</p>
-                  </div>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-muted-foreground">
+                  {latestBriefing?.status === "generating"
+                    ? "Your briefing is being written. It will appear here shortly."
+                    : "No briefing for this market yet. It pulls market position, strategy, marketing and sales into one read."}
+                </p>
+                <Link href="/app/briefings">
+                  <Button size="sm" variant="outline">
+                    Open Briefings <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+                  </Button>
+                </Link>
               </div>
             )}
           </CardContent>
         </Card>
 
-        {/* Visual analytics — Orbit Score trend + market positioning, the
-            graphical depth the mockups called for, reusing the dashboard's
-            chart configs. Each renders only when it has real data. */}
-        {(hasScoreTrend || hasPositioning) && (
-          <div className="grid gap-4 lg:grid-cols-2">
+        {/* Orbit Score trend. Market positioning lives on Research → Overview
+            and the Positioning Map. Renders only when it has real data. */}
+        {hasScoreTrend && (
+          <div className="grid gap-4">
             {hasScoreTrend && (
               <Card data-testid="home-score-trend">
                 <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -402,27 +464,6 @@ export default function HomePage() {
                 </CardHeader>
                 <CardContent>
                   <ScoreTrend data={scoreTrend} />
-                </CardContent>
-              </Card>
-            )}
-            {hasPositioning && (
-              <Card data-testid="home-positioning">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Telescope className="w-4 h-4 text-primary" />
-                    Market positioning
-                  </CardTitle>
-                  <Link href="/app/positioning-map">
-                    <Button variant="ghost" size="sm" className="text-xs">
-                      Full map <ChevronRight className="w-4 h-4 ml-1" />
-                    </Button>
-                  </Link>
-                </CardHeader>
-                <CardContent>
-                  <PositioningScatter
-                    data={positioningData}
-                    onSelect={(p) => setLocation(p.type === "us" ? "/app/company-profile" : `/app/competitors/${p.id}`)}
-                  />
                 </CardContent>
               </Card>
             )}

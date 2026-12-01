@@ -2619,7 +2619,7 @@ export default function OutreachCampaignDetailPage() {
               <p className="text-sm font-medium text-amber-800 dark:text-amber-300">HubSpot isn't connected</p>
               <p className="text-xs text-amber-700 dark:text-amber-400">Connect your HubSpot account in Settings to import contacts from your CRM.</p>
               <Button size="sm" variant="outline" asChild>
-                <a href="/app/settings/integrations" data-testid="link-connect-hubspot">Go to Integrations →</a>
+                <a href="/app/settings?tab=connections" data-testid="link-connect-hubspot">Go to Integrations →</a>
               </Button>
             </div>
           ) : (

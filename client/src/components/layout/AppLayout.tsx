@@ -44,6 +44,7 @@ import MobileBottomNav from "@/components/layout/MobileBottomNav";
 
 import { buildAreas, getActiveArea, type AppArea, type AreaNavItem } from "@/lib/areaNavigation";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { sourcesHref } from "@/lib/sources";
 
 type NavIndicator = {
   type: "action" | "new" | "count";
@@ -118,10 +119,10 @@ function AppLayoutShell({ children, breadcrumbs }: AppLayoutProps) {
       // Skip other shortcuts if in input field
       if (isInputField) return;
       
-      // Ctrl/Cmd + Shift + R: Full refresh (go to refresh center)
+      // Ctrl/Cmd + Shift + R: Full refresh (Sources & Freshness → Refresh & jobs)
       if (e.key.toLowerCase() === "r" && (e.ctrlKey || e.metaKey) && e.shiftKey) {
         e.preventDefault();
-        setLocation("/app/refresh-center");
+        setLocation(sourcesHref("refresh"));
       }
       
       // Ctrl/Cmd + Shift + A: Run analysis
@@ -337,7 +338,6 @@ function AppLayoutShell({ children, breadcrumbs }: AppLayoutProps) {
     if (f.seoTracking === false) locked.add("/app/seo-dashboard");
     if (f.outcomeMetrics === false) {
       locked.add("/app/insights/outcomes");
-      locked.add("/app/settings/integrations");
     }
     if (f.partnerApi === false) locked.add("/app/developer");
     if (f.emailNewsletters === false) locked.add("/app/marketing/email-newsletters");
@@ -431,7 +431,7 @@ function AppLayoutShell({ children, breadcrumbs }: AppLayoutProps) {
       ...competitors.map((c: any) => c.lastSocialCrawl),
     ].filter((ts) => ts && calculateStaleness(ts) === "stale").length;
     if (staleDatasources > 0) {
-      indicators["/app/data-sources"] = { type: "count", count: staleDatasources };
+      indicators["/app/sources"] = { type: "count", count: staleDatasources };
     }
 
     const onboardingTotal = 5;

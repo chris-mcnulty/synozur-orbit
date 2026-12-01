@@ -1,6 +1,6 @@
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import React, { useState } from "react";
-import AppLayout from "@/components/layout/AppLayout";
+import AppLayout, { NestedLayoutProvider } from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -11,8 +11,12 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { CreditCard, Users, Palette, UserPlus, Trash2, Shield, Loader2, Lock, UserCog, Bell, Send, Zap, Webhook, Plus, Edit, MessageSquare, Plug, Type, Upload, X } from "lucide-react";
+import { CreditCard, Users, Palette, UserPlus, Trash2, Shield, Loader2, Lock, UserCog, Bell, Send, Zap, Webhook, Plus, Edit, MessageSquare, Plug, Type, Upload, X, Building2, KeyRound } from "lucide-react";
 import { Ga4IntegrationCard } from "@/components/Ga4IntegrationCard";
+import { WebsiteIntegrationCard } from "@/components/WebsiteIntegrationCard";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
+import UsersPage from "@/pages/app/users";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabContextHeaders, getTabMarketId, getTabTenantId } from "@/lib/tabContext";
@@ -355,15 +359,51 @@ function BillingActions_STRIPE_DISABLED() {
   );
 }
 
+/**
+ * Settings tabs. Team and Connections are admin-only. Team embeds User
+ * Management (which redirects here) next to invitations and sign-in/SSO;
+ * Connections gathers every integration (the old Integrations page redirects
+ * here too) and links to the ones set up on their own pages.
+ */
+export const SETTINGS_TABS = [
+  { id: "workspace", label: "Workspace", icon: Building2, adminOnly: false },
+  { id: "team", label: "Team", icon: Users, adminOnly: true },
+  { id: "connections", label: "Connections", icon: Plug, adminOnly: true },
+  { id: "notifications", label: "Notifications", icon: Bell, adminOnly: false },
+  { id: "account", label: "Your account", icon: KeyRound, adminOnly: false },
+  { id: "billing", label: "Plan & billing", icon: CreditCard, adminOnly: false },
+] as const;
+export type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
+
+/** Tab to open when no ?tab= is given: OAuth, billing and Entra returns land on theirs. */
+export function defaultSettingsTab(params: URLSearchParams, isAdmin: boolean): SettingsTabId {
+  if (isAdmin && params.has("hubspot")) return "connections";
+  if (isAdmin && params.has("entraConsent")) return "team";
+  if (params.has("billing")) return "billing";
+  return "workspace";
+}
+
 export default function Settings() {
   const { user } = useUser();
   const queryClient = useQueryClient();
   const isAdmin = user?.role === "Domain Admin" || user?.role === "Global Admin";
-  
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("Standard User");
-  const [inviteOpen, setInviteOpen] = useState(false);
-  
+  const settingsSearch = useSearch();
+  const [settingsLocation, navigateSettings] = useLocation();
+  const visibleSettingsTabs = SETTINGS_TABS.filter((t) => !t.adminOnly || isAdmin);
+  const settingsParams = new URLSearchParams(settingsSearch);
+  const requestedSettingsTab = settingsParams.get("tab");
+  const activeSettingsTab: SettingsTabId = visibleSettingsTabs.some((t) => t.id === requestedSettingsTab)
+    ? (requestedSettingsTab as SettingsTabId)
+    : defaultSettingsTab(settingsParams, isAdmin);
+  const setActiveSettingsTab = (next: string) => {
+    if (!visibleSettingsTabs.some((t) => t.id === next)) return;
+    navigateSettings(next === "workspace" ? settingsLocation : `${settingsLocation}?tab=${next}`, { replace: true });
+  };
+  // The website (CMS) connection was on the Integrations page, which was
+  // gated on outcomeMetrics; keep that gate now that it lives in Connections.
+  const websiteFlag = useFeatureFlagWithLoading("outcomeMetrics");
+  const canWebsite = !websiteFlag.isLoading && websiteFlag.enabled;
+
   const [brandingName, setBrandingName] = useState("");
   const [brandingPrimary, setBrandingPrimary] = useState("");
   const [brandingSecondary, setBrandingSecondary] = useState("");
@@ -572,77 +612,6 @@ export default function Settings() {
       setAssignmentEmailEnabled(user.assignmentEmailEnabled ?? true);
     }
   }, [user]);
-
-  async function sendInviteRequest() {
-    const res = await fetch("/api/team/invites", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-    });
-    if (!res.ok) {
-      const data = await res.json();
-      const err: any = new Error(data.error || "Failed to send invite");
-      err.status = res.status;
-      throw err;
-    }
-    return res.json();
-  }
-
-  const sendInviteMutation = useMutation({
-    mutationFn: async () => {
-      try {
-        return await sendInviteRequest();
-      } catch (err: any) {
-        // If we hit the Stripe seat limit, ask the admin to buy an additional
-        // seat and re-try the invite automatically.
-        if (
-          typeof err?.message === "string" &&
-          err.message.toLowerCase().includes("seat limit reached")
-        ) {
-          if (
-            window.confirm(
-              `${err.message}\n\nWould you like to add 1 seat to your subscription now and re-send this invite?`,
-            )
-          ) {
-            const statusRes = await fetch("/api/billing/status", {
-              credentials: "include",
-            });
-            const status = statusRes.ok ? await statusRes.json() : null;
-            const newSeats = (status?.seatCount ?? 1) + 1;
-            const seatRes = await fetch("/api/billing/update-seats", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify({ seats: newSeats }),
-            });
-            if (!seatRes.ok) {
-              const seatErr = await seatRes.json();
-              throw new Error(
-                seatErr.error || "Failed to add seat to your subscription",
-              );
-            }
-            // Stripe webhook will refresh seat_count; small delay so the
-            // server-side check sees the new quantity.
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-            return await sendInviteRequest();
-          }
-        }
-        throw err;
-      }
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/team/invites"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/billing/status"] });
-      setInviteEmail("");
-      setInviteRole("Standard User");
-      setInviteOpen(false);
-      toast.success("Invite sent successfully");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-  });
 
   const revokeInviteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -902,7 +871,10 @@ export default function Settings() {
       });
     }
 
+    // The callback parameter is what opened the Team tab; name the tab before
+    // removing it so the admin stays on their sign-in settings.
     const url = new URL(window.location.href);
+    if (!url.searchParams.has("tab")) url.searchParams.set("tab", "team");
     url.searchParams.delete("entraConsent");
     window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
   }, [entraConsentNoticeHandled]);
@@ -916,1003 +888,948 @@ export default function Settings() {
         <p className="text-muted-foreground">Manage your workspace, team, and branding.</p>
       </div>
 
-      <div className="space-y-8">
-        <WritingPerspectiveSettingsCard />
+      {/* Tabs instead of one long page; each tab groups one kind of setting.
+          ?tab= picks the tab (OAuth, billing and Entra returns land on theirs). */}
+      <Tabs value={activeSettingsTab} onValueChange={setActiveSettingsTab}>
+        <TabsList className="flex flex-wrap h-auto gap-1" data-testid="settings-tabs">
+          {visibleSettingsTabs.map((t) => (
+            <TabsTrigger key={t.id} value={t.id} className="flex items-center gap-1.5" data-testid={`settings-tab-${t.id}`}>
+              <t.icon className="h-4 w-4" />
+              {t.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-        {isAdmin && (
-          <Card data-testid="card-connections">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Plug className="h-5 w-5" />
-                Connections & Integrations
-              </CardTitle>
-              <CardDescription>
-                Connect outside services to enrich Orbit insights. Manage GA4 below or visit the
-                {" "}
-                <a href="/app/settings/integrations" className="text-primary hover:underline" data-testid="link-integrations-page">full integrations page</a>.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Ga4IntegrationCard embedded showJustConnectedBanner={false} />
-            </CardContent>
-          </Card>
-        )}
+        <TabsContent value="workspace" className="mt-6 space-y-8" data-testid="settings-panel-workspace">
+            <WritingPerspectiveSettingsCard />
 
-        {isAdmin && (
-          <Card data-testid="card-team-management">
-            <CardHeader>
-              <div className="flex justify-between items-start">
-                <div>
+            {isAdmin && (
+              <Card data-testid="card-branding">
+                <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <Users className="h-5 w-5" />
-                    Team Management
+                    <Palette className="h-5 w-5" />
+                    Branding & Preferences
                   </CardTitle>
-                  <CardDescription>Manage team members and invitations.</CardDescription>
-                </div>
-                <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-                  <DialogTrigger asChild>
-                    <Button size="sm" data-testid="button-invite-member">
-                      <UserPlus className="h-4 w-4 mr-2" />
-                      Invite Member
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>Invite Team Member</DialogTitle>
-                      <DialogDescription>
-                        Send an invitation to join your organization.
-                      </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                      <div className="space-y-2">
-                        <Label>Email Address</Label>
+                  <CardDescription>Customize your workspace appearance and settings.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid gap-2">
+                    <Label>Organization Name</Label>
+                    <Input
+                      value={brandingName}
+                      onChange={(e) => setBrandingName(e.target.value)}
+                      data-testid="input-org-name"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>Mailing Address</Label>
+                    <Input
+                      value={mailingAddress}
+                      onChange={(e) => setMailingAddress(e.target.value)}
+                      placeholder="123 Main St, Suite 100, City, ST 00000"
+                      data-testid="input-mailing-address"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Shown with your company name in the footer of marketing emails (required for CAN-SPAM compliance).
+                    </p>
+                  </div>
+                  <EmailHeaderImageField />
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Primary Color</Label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={brandingPrimary}
+                          onChange={(e) => setBrandingPrimary(e.target.value)}
+                          className="w-10 h-10 rounded border cursor-pointer"
+                          data-testid="input-primary-color"
+                        />
                         <Input
-                          type="email"
-                          placeholder={`colleague@${tenant?.domain || "company.com"}`}
-                          value={inviteEmail}
-                          onChange={(e) => setInviteEmail(e.target.value)}
-                          data-testid="input-invite-email"
+                          value={brandingPrimary}
+                          onChange={(e) => setBrandingPrimary(e.target.value)}
+                          className="flex-1"
                         />
                       </div>
-                      <div className="space-y-2">
-                        <Label>Role</Label>
-                        <Select value={inviteRole} onValueChange={setInviteRole}>
-                          <SelectTrigger data-testid="select-invite-role">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="Standard User">Standard User</SelectItem>
-                            <SelectItem value="Analyst">Analyst</SelectItem>
-                            <SelectItem value="Domain Admin">Domain Admin</SelectItem>
-                          </SelectContent>
-                        </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Secondary Color</Label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={brandingSecondary}
+                          onChange={(e) => setBrandingSecondary(e.target.value)}
+                          className="w-10 h-10 rounded border cursor-pointer"
+                          data-testid="input-secondary-color"
+                        />
+                        <Input
+                          value={brandingSecondary}
+                          onChange={(e) => setBrandingSecondary(e.target.value)}
+                          className="flex-1"
+                        />
                       </div>
                     </div>
-                    <DialogFooter>
-                      <Button
-                        onClick={() => sendInviteMutation.mutate()}
-                        disabled={!inviteEmail || sendInviteMutation.isPending}
-                        data-testid="button-send-invite"
-                      >
-                        {sendInviteMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                        Send Invite
-                      </Button>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div>
-                <h4 className="text-sm font-medium mb-3">Team Members ({members.length})</h4>
-                {membersLoading ? (
-                  <div className="flex items-center justify-center py-8">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    <div className="space-y-2">
+                      <Label>Accent Color</Label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={brandingAccent}
+                          onChange={(e) => setBrandingAccent(e.target.value)}
+                          className="w-10 h-10 rounded border cursor-pointer"
+                          data-testid="input-accent-color"
+                        />
+                        <Input
+                          value={brandingAccent}
+                          onChange={(e) => setBrandingAccent(e.target.value)}
+                          className="flex-1"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Neutral Color</Label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={brandingNeutral}
+                          onChange={(e) => setBrandingNeutral(e.target.value)}
+                          className="w-10 h-10 rounded border cursor-pointer"
+                          data-testid="input-neutral-color"
+                        />
+                        <Input
+                          value={brandingNeutral}
+                          onChange={(e) => setBrandingNeutral(e.target.value)}
+                          className="flex-1"
+                        />
+                      </div>
+                    </div>
                   </div>
-                ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Email</TableHead>
-                        <TableHead>Role</TableHead>
-                        <TableHead className="text-right">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {members.map((member) => (
-                        <TableRow key={member.id} data-testid={`row-member-${member.id}`}>
-                          <TableCell className="font-medium">{member.name}</TableCell>
-                          <TableCell>{member.email}</TableCell>
-                          <TableCell>
-                            <Select
-                              value={member.role}
-                              onValueChange={(role) => updateRoleMutation.mutate({ userId: member.id, role })}
-                              disabled={member.id === user?.id || member.role === "Global Admin"}
-                            >
-                              <SelectTrigger className="w-[140px]" data-testid={`select-role-${member.id}`}>
-                                <SelectValue />
-                              </SelectTrigger>
+                  <div className="space-y-2">
+                    <Label>Monitoring Frequency</Label>
+                    <Select value={monitoringFreq} onValueChange={setMonitoringFreq}>
+                      <SelectTrigger data-testid="select-monitoring-freq">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="daily">Daily</SelectItem>
+                        <SelectItem value="weekly">Weekly</SelectItem>
+                        <SelectItem value="disabled">Disabled</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      How often Orbit checks your competitors for updates.
+                    </p>
+                  </div>
+                </CardContent>
+                <CardFooter className="border-t border-border px-6 py-4">
+                  <Button
+                    onClick={() => updateSettingsMutation.mutate()}
+                    disabled={updateSettingsMutation.isPending}
+                    data-testid="button-save-branding"
+                  >
+                    {updateSettingsMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                    Save Changes
+                  </Button>
+                </CardFooter>
+              </Card>
+            )}
+
+            {isAdmin && (
+              <Card data-testid="card-typography">
+                <CardHeader>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <CardTitle className="flex items-center gap-2">
+                        <Type className="h-5 w-5" />
+                        Typography
+                      </CardTitle>
+                      <CardDescription>Upload and manage custom typefaces for your brand reports and content.</CardDescription>
+                    </div>
+                    <Dialog open={fontAddOpen} onOpenChange={v => { setFontAddOpen(v); if (!v) { setFontAddName(""); setFontAddFamily(""); setFontAddWeight("400"); setFontAddStyle("normal"); setFontAddUsage("heading"); setFontFileUrl(""); setFontFileType(""); } }}>
+                      <DialogTrigger asChild>
+                        <Button size="sm" data-testid="button-add-tenant-font">
+                          <Plus className="h-4 w-4 mr-1" /> Add Font
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent className="max-w-md">
+                        <DialogHeader>
+                          <DialogTitle>Add Tenant Font</DialogTitle>
+                          <DialogDescription>Upload a custom typeface (.ttf, .otf, .woff, .woff2) and assign it a usage slot.</DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-4">
+                          <div>
+                            <Label>Font File *</Label>
+                            <div className="flex gap-2 items-center mt-1">
+                              <input
+                                ref={fontFileInputRef}
+                                type="file"
+                                accept=".ttf,.otf,.woff,.woff2"
+                                className="hidden"
+                                onChange={e => { if (e.target.files?.[0]) handleFontFileUpload(e.target.files[0]); }}
+                                data-testid="input-font-file"
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="gap-1.5"
+                                disabled={fontUploading}
+                                onClick={() => fontFileInputRef.current?.click()}
+                                data-testid="button-upload-font-file"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                                {fontUploading ? "Uploading…" : fontFileUrl ? "Replace File" : "Choose File"}
+                              </Button>
+                              {fontFileUrl && (
+                                <>
+                                  <style>{`@font-face { font-family: "dial-prev"; src: url("${fontFileUrl}"); font-weight: ${fontAddWeight}; font-style: ${fontAddStyle}; }`}</style>
+                                  <span
+                                    className="text-3xl select-none leading-none ml-1"
+                                    style={{ fontFamily: `"dial-prev", serif`, fontWeight: fontAddWeight, fontStyle: fontAddStyle as any }}
+                                    title="Live font preview"
+                                  >Aa</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <Label>Display Name *</Label>
+                            <Input
+                              value={fontAddName}
+                              onChange={e => setFontAddName(e.target.value)}
+                              placeholder="e.g. Inter Regular"
+                              data-testid="input-font-name"
+                            />
+                          </div>
+                          <div>
+                            <Label>Font Family</Label>
+                            <Input
+                              value={fontAddFamily}
+                              onChange={e => setFontAddFamily(e.target.value)}
+                              placeholder="e.g. Inter"
+                              data-testid="input-font-family"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <Label>Weight</Label>
+                              <Select value={fontAddWeight} onValueChange={setFontAddWeight}>
+                                <SelectTrigger data-testid="select-font-weight"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  {FONT_WEIGHT_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div>
+                              <Label>Style</Label>
+                              <Select value={fontAddStyle} onValueChange={setFontAddStyle}>
+                                <SelectTrigger data-testid="select-font-style"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="normal">Normal</SelectItem>
+                                  <SelectItem value="italic">Italic</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div>
+                            <Label>Usage Slot *</Label>
+                            <Select value={fontAddUsage} onValueChange={setFontAddUsage}>
+                              <SelectTrigger data-testid="select-font-usage"><SelectValue /></SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="Standard User">Standard User</SelectItem>
-                                <SelectItem value="Analyst">Analyst</SelectItem>
-                                <SelectItem value="Domain Admin">Domain Admin</SelectItem>
-                                {member.role === "Global Admin" && (
-                                  <SelectItem value="Global Admin">Global Admin</SelectItem>
-                                )}
+                                {Object.entries(FONT_USAGE_LABELS).map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
                               </SelectContent>
                             </Select>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {member.id !== user?.id && member.role !== "Global Admin" && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => removeMemberMutation.mutate(member.id)}
-                                data-testid={`button-remove-${member.id}`}
-                              >
-                                <Trash2 className="h-4 w-4 text-destructive" />
-                              </Button>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                )}
-              </div>
-
-              {pendingInvites.length > 0 && (
-                <>
-                  <Separator />
-                  <div>
-                    <h4 className="text-sm font-medium mb-3">Pending Invitations ({pendingInvites.length})</h4>
-                    <div className="space-y-2">
-                      {pendingInvites.map((invite) => (
-                        <div
-                          key={invite.id}
-                          className="flex items-center justify-between p-3 border rounded-lg"
-                          data-testid={`row-invite-${invite.id}`}
-                        >
-                          <div>
-                            <p className="font-medium">{invite.email}</p>
-                            <p className="text-sm text-muted-foreground">
-                              Role: {invite.invitedRole} · Expires: {new Date(invite.expiresAt).toLocaleDateString()}
-                            </p>
+                            <p className="text-xs text-muted-foreground mt-1">Determines where this font is applied in generated documents.</p>
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => revokeInviteMutation.mutate(invite.id)}
-                            data-testid={`button-revoke-${invite.id}`}
-                          >
-                            Revoke
-                          </Button>
                         </div>
-                      ))}
-                    </div>
+                        <DialogFooter className="mt-4">
+                          <Button
+                            disabled={!fontAddName.trim() || !fontFileUrl || addFontMutation.isPending}
+                            onClick={() => addFontMutation.mutate({ name: fontAddName, fontFamily: fontAddFamily, fontWeight: fontAddWeight, fontStyle: fontAddStyle, fontUsage: fontAddUsage, fileUrl: fontFileUrl, fileType: fontFileType })}
+                            data-testid="button-save-font"
+                          >
+                            {addFontMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+                            Add Font
+                          </Button>
+                        </DialogFooter>
+                      </DialogContent>
+                    </Dialog>
                   </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-        )}
+                </CardHeader>
+                <CardContent>
+                  {tenantFonts.length === 0 ? (
+                    <div className="text-sm text-muted-foreground text-center py-6 border border-dashed rounded-lg" data-testid="text-no-fonts">
+                      No custom fonts yet. Add a font to override the default typeface in reports.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {Object.entries(FONT_USAGE_LABELS).map(([slot, slotLabel]) => {
+                        const slotFonts = tenantFonts.filter(f => f.fontUsage === slot);
+                        if (slotFonts.length === 0) return null;
+                        return (
+                          <div key={slot}>
+                            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{slotLabel}</p>
+                            <div className="space-y-1">
+                              {slotFonts.map(font => {
+                                const fontId = `settings-font-${font.id}`;
+                                return (
+                                  <div key={font.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg border border-border/60 bg-muted/20" data-testid={`row-font-${font.id}`}>
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <style>{`@font-face { font-family: "${fontId}"; src: url("${font.fileUrl}"); font-weight: ${font.fontWeight || "400"}; font-style: ${font.fontStyle || "normal"}; }`}</style>
+                                      <span
+                                        className="text-2xl leading-none select-none w-10 text-center shrink-0"
+                                        style={{ fontFamily: `"${fontId}", serif`, fontWeight: font.fontWeight || "400", fontStyle: font.fontStyle || "normal" }}
+                                      >
+                                        Aa
+                                      </span>
+                                      <div className="min-w-0">
+                                        <p className="text-sm font-medium truncate">{font.name}</p>
+                                        <p className="text-xs text-muted-foreground truncate">
+                                          {[font.fontFamily, font.fontWeight && `w${font.fontWeight}`, font.fontStyle !== "normal" && font.fontStyle].filter(Boolean).join(" · ")}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                                      onClick={() => { if (window.confirm(`Remove "${font.name}"?`)) deleteFontMutation.mutate(font.id); }}
+                                      data-testid={`button-delete-font-${font.id}`}
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+        </TabsContent>
 
         {isAdmin && (
-          <Card data-testid="card-branding">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Palette className="h-5 w-5" />
-                Branding & Preferences
-              </CardTitle>
-              <CardDescription>Customize your workspace appearance and settings.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-2">
-                <Label>Organization Name</Label>
-                <Input
-                  value={brandingName}
-                  onChange={(e) => setBrandingName(e.target.value)}
-                  data-testid="input-org-name"
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label>Mailing Address</Label>
-                <Input
-                  value={mailingAddress}
-                  onChange={(e) => setMailingAddress(e.target.value)}
-                  placeholder="123 Main St, Suite 100, City, ST 00000"
-                  data-testid="input-mailing-address"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Shown with your company name in the footer of marketing emails (required for CAN-SPAM compliance).
-                </p>
-              </div>
-              <EmailHeaderImageField />
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Primary Color</Label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={brandingPrimary}
-                      onChange={(e) => setBrandingPrimary(e.target.value)}
-                      className="w-10 h-10 rounded border cursor-pointer"
-                      data-testid="input-primary-color"
-                    />
-                    <Input
-                      value={brandingPrimary}
-                      onChange={(e) => setBrandingPrimary(e.target.value)}
-                      className="flex-1"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label>Secondary Color</Label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={brandingSecondary}
-                      onChange={(e) => setBrandingSecondary(e.target.value)}
-                      className="w-10 h-10 rounded border cursor-pointer"
-                      data-testid="input-secondary-color"
-                    />
-                    <Input
-                      value={brandingSecondary}
-                      onChange={(e) => setBrandingSecondary(e.target.value)}
-                      className="flex-1"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label>Accent Color</Label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={brandingAccent}
-                      onChange={(e) => setBrandingAccent(e.target.value)}
-                      className="w-10 h-10 rounded border cursor-pointer"
-                      data-testid="input-accent-color"
-                    />
-                    <Input
-                      value={brandingAccent}
-                      onChange={(e) => setBrandingAccent(e.target.value)}
-                      className="flex-1"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label>Neutral Color</Label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={brandingNeutral}
-                      onChange={(e) => setBrandingNeutral(e.target.value)}
-                      className="w-10 h-10 rounded border cursor-pointer"
-                      data-testid="input-neutral-color"
-                    />
-                    <Input
-                      value={brandingNeutral}
-                      onChange={(e) => setBrandingNeutral(e.target.value)}
-                      className="flex-1"
-                    />
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Monitoring Frequency</Label>
-                <Select value={monitoringFreq} onValueChange={setMonitoringFreq}>
-                  <SelectTrigger data-testid="select-monitoring-freq">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="daily">Daily</SelectItem>
-                    <SelectItem value="weekly">Weekly</SelectItem>
-                    <SelectItem value="disabled">Disabled</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  How often Orbit checks your competitors for updates.
-                </p>
-              </div>
-            </CardContent>
-            <CardFooter className="border-t border-border px-6 py-4">
-              <Button
-                onClick={() => updateSettingsMutation.mutate()}
-                disabled={updateSettingsMutation.isPending}
-                data-testid="button-save-branding"
-              >
-                {updateSettingsMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Save Changes
-              </Button>
-            </CardFooter>
-          </Card>
-        )}
+            <TabsContent value="team" className="mt-6 space-y-8" data-testid="settings-panel-team">
+                {/* User Management has its own AppLayout; nest it so it renders
+                inside this tab instead of drawing a second app shell. */}
+            <NestedLayoutProvider>
+              <UsersPage />
+            </NestedLayoutProvider>
 
-        {isAdmin && (
-          <Card data-testid="card-typography">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <Type className="h-5 w-5" />
-                    Typography
-                  </CardTitle>
-                  <CardDescription>Upload and manage custom typefaces for your brand reports and content.</CardDescription>
-                </div>
-                <Dialog open={fontAddOpen} onOpenChange={v => { setFontAddOpen(v); if (!v) { setFontAddName(""); setFontAddFamily(""); setFontAddWeight("400"); setFontAddStyle("normal"); setFontAddUsage("heading"); setFontFileUrl(""); setFontFileType(""); } }}>
-                  <DialogTrigger asChild>
-                    <Button size="sm" data-testid="button-add-tenant-font">
-                      <Plus className="h-4 w-4 mr-1" /> Add Font
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent className="max-w-md">
-                    <DialogHeader>
-                      <DialogTitle>Add Tenant Font</DialogTitle>
-                      <DialogDescription>Upload a custom typeface (.ttf, .otf, .woff, .woff2) and assign it a usage slot.</DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4">
-                      <div>
-                        <Label>Font File *</Label>
-                        <div className="flex gap-2 items-center mt-1">
-                          <input
-                            ref={fontFileInputRef}
-                            type="file"
-                            accept=".ttf,.otf,.woff,.woff2"
-                            className="hidden"
-                            onChange={e => { if (e.target.files?.[0]) handleFontFileUpload(e.target.files[0]); }}
-                            data-testid="input-font-file"
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="gap-1.5"
-                            disabled={fontUploading}
-                            onClick={() => fontFileInputRef.current?.click()}
-                            data-testid="button-upload-font-file"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            {fontUploading ? "Uploading…" : fontFileUrl ? "Replace File" : "Choose File"}
-                          </Button>
-                          {fontFileUrl && (
-                            <>
-                              <style>{`@font-face { font-family: "dial-prev"; src: url("${fontFileUrl}"); font-weight: ${fontAddWeight}; font-style: ${fontAddStyle}; }`}</style>
-                              <span
-                                className="text-3xl select-none leading-none ml-1"
-                                style={{ fontFamily: `"dial-prev", serif`, fontWeight: fontAddWeight, fontStyle: fontAddStyle as any }}
-                                title="Live font preview"
-                              >Aa</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <Label>Display Name *</Label>
-                        <Input
-                          value={fontAddName}
-                          onChange={e => setFontAddName(e.target.value)}
-                          placeholder="e.g. Inter Regular"
-                          data-testid="input-font-name"
-                        />
-                      </div>
-                      <div>
-                        <Label>Font Family</Label>
-                        <Input
-                          value={fontAddFamily}
-                          onChange={e => setFontAddFamily(e.target.value)}
-                          placeholder="e.g. Inter"
-                          data-testid="input-font-family"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <Label>Weight</Label>
-                          <Select value={fontAddWeight} onValueChange={setFontAddWeight}>
-                            <SelectTrigger data-testid="select-font-weight"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              {FONT_WEIGHT_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div>
-                          <Label>Style</Label>
-                          <Select value={fontAddStyle} onValueChange={setFontAddStyle}>
-                            <SelectTrigger data-testid="select-font-style"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="normal">Normal</SelectItem>
-                              <SelectItem value="italic">Italic</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                      <div>
-                        <Label>Usage Slot *</Label>
-                        <Select value={fontAddUsage} onValueChange={setFontAddUsage}>
-                          <SelectTrigger data-testid="select-font-usage"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {Object.entries(FONT_USAGE_LABELS).map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-muted-foreground mt-1">Determines where this font is applied in generated documents.</p>
-                      </div>
-                    </div>
-                    <DialogFooter className="mt-4">
-                      <Button
-                        disabled={!fontAddName.trim() || !fontFileUrl || addFontMutation.isPending}
-                        onClick={() => addFontMutation.mutate({ name: fontAddName, fontFamily: fontAddFamily, fontWeight: fontAddWeight, fontStyle: fontAddStyle, fontUsage: fontAddUsage, fileUrl: fontFileUrl, fileType: fontFileType })}
-                        data-testid="button-save-font"
-                      >
-                        {addFontMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-                        Add Font
-                      </Button>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {tenantFonts.length === 0 ? (
-                <div className="text-sm text-muted-foreground text-center py-6 border border-dashed rounded-lg" data-testid="text-no-fonts">
-                  No custom fonts yet. Add a font to override the default typeface in reports.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {Object.entries(FONT_USAGE_LABELS).map(([slot, slotLabel]) => {
-                    const slotFonts = tenantFonts.filter(f => f.fontUsage === slot);
-                    if (slotFonts.length === 0) return null;
-                    return (
-                      <div key={slot}>
-                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{slotLabel}</p>
-                        <div className="space-y-1">
-                          {slotFonts.map(font => {
-                            const fontId = `settings-font-${font.id}`;
-                            return (
-                              <div key={font.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg border border-border/60 bg-muted/20" data-testid={`row-font-${font.id}`}>
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <style>{`@font-face { font-family: "${fontId}"; src: url("${font.fileUrl}"); font-weight: ${font.fontWeight || "400"}; font-style: ${font.fontStyle || "normal"}; }`}</style>
-                                  <span
-                                    className="text-2xl leading-none select-none w-10 text-center shrink-0"
-                                    style={{ fontFamily: `"${fontId}", serif`, fontWeight: font.fontWeight || "400", fontStyle: font.fontStyle || "normal" }}
-                                  >
-                                    Aa
-                                  </span>
-                                  <div className="min-w-0">
-                                    <p className="text-sm font-medium truncate">{font.name}</p>
-                                    <p className="text-xs text-muted-foreground truncate">
-                                      {[font.fontFamily, font.fontWeight && `w${font.fontWeight}`, font.fontStyle !== "normal" && font.fontStyle].filter(Boolean).join(" · ")}
+                {isAdmin && pendingInvites.length > 0 && (
+                  <Card data-testid="card-pending-invites">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Users className="h-5 w-5" />
+                        Pending invitations ({pendingInvites.length})
+                      </CardTitle>
+                      <CardDescription>Invitations that haven't been accepted yet. Invite people from Team members above.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="space-y-2">
+                        {pendingInvites.map((invite) => (
+                                <div
+                                  key={invite.id}
+                                  className="flex items-center justify-between p-3 border rounded-lg"
+                                  data-testid={`row-invite-${invite.id}`}
+                                >
+                                  <div>
+                                    <p className="font-medium">{invite.email}</p>
+                                    <p className="text-sm text-muted-foreground">
+                                      Role: {invite.invitedRole} · Expires: {new Date(invite.expiresAt).toLocaleDateString()}
                                     </p>
                                   </div>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => revokeInviteMutation.mutate(invite.id)}
+                                    data-testid={`button-revoke-${invite.id}`}
+                                  >
+                                    Revoke
+                                  </Button>
                                 </div>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
-                                  onClick={() => { if (window.confirm(`Remove "${font.name}"?`)) deleteFontMutation.mutate(font.id); }}
-                                  data-testid={`button-delete-font-${font.id}`}
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </Button>
-                              </div>
-                            );
-                          })}
-                        </div>
+                              ))}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        )}
+                    </CardContent>
+                  </Card>
+                )}
 
-        {user?.authProvider !== "entra" && (
-          <Card data-testid="card-password">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Lock className="h-5 w-5" />
-                Change Password
-              </CardTitle>
-              <CardDescription>Update your account password.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="current-password">Current Password</Label>
-                <Input
-                  id="current-password"
-                  type="password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  data-testid="input-current-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="new-password">New Password</Label>
-                <Input
-                  id="new-password"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  data-testid="input-new-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="confirm-password">Confirm New Password</Label>
-                <Input
-                  id="confirm-password"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  data-testid="input-confirm-password"
-                />
-              </div>
-            </CardContent>
-            <CardFooter className="border-t border-border px-6 py-4">
-              <Button
-                onClick={() => changePasswordMutation.mutate()}
-                disabled={!currentPassword || !newPassword || !confirmPassword || changePasswordMutation.isPending}
-                data-testid="button-change-password"
-              >
-                {changePasswordMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Change Password
-              </Button>
-            </CardFooter>
-          </Card>
-        )}
+                {isAdmin && (
+                  <Card data-testid="card-allowed-providers">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Shield className="h-5 w-5" />
+                        Allowed Sign-in Methods
+                      </CardTitle>
+                      <CardDescription>
+                        Choose which authentication providers your team can use to sign in.
+                        At least one must remain enabled.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <Label htmlFor="allow-entra">Microsoft Entra (SSO)</Label>
+                          <p className="text-xs text-muted-foreground">Sign in with Microsoft work accounts</p>
+                        </div>
+                        <Switch
+                          id="allow-entra"
+                          checked={allowEntra}
+                          onCheckedChange={setAllowEntra}
+                          data-testid="switch-allow-entra"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <Label htmlFor="allow-google">Google (SSO)</Label>
+                          <p className="text-xs text-muted-foreground">Sign in with Google Workspace or personal accounts</p>
+                        </div>
+                        <Switch
+                          id="allow-google"
+                          checked={allowGoogle}
+                          onCheckedChange={setAllowGoogle}
+                          data-testid="switch-allow-google"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <Label htmlFor="allow-password">Email + Password</Label>
+                          <p className="text-xs text-muted-foreground">Allow local sign-up and password sign-in</p>
+                        </div>
+                        <Switch
+                          id="allow-password"
+                          checked={allowPassword}
+                          onCheckedChange={setAllowPassword}
+                          data-testid="switch-allow-password"
+                        />
+                      </div>
+                      {!allowEntra && !allowGoogle && !allowPassword && (
+                        <p className="text-sm text-destructive">At least one sign-in method must be enabled.</p>
+                      )}
+                    </CardContent>
+                    <CardFooter className="border-t border-border px-6 py-4">
+                      <Button
+                        onClick={() => updateEntraMutation.mutate()}
+                        disabled={updateEntraMutation.isPending || (!allowEntra && !allowGoogle && !allowPassword)}
+                        data-testid="button-save-allowed-providers"
+                      >
+                        {updateEntraMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                        Save Sign-in Methods
+                      </Button>
+                    </CardFooter>
+                  </Card>
+                )}
 
-        {/* Notification Preferences */}
-        <Card data-testid="card-notifications">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Bell className="h-5 w-5" />
-              Notification Preferences
-            </CardTitle>
-            <CardDescription>Manage your email notification settings.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {/* The weekly digest moved to Briefings → Schedule & delivery, next to
-                every other recurring briefing, so it's managed in one place. */}
-            <div className="flex items-center justify-between gap-4" data-testid="row-weekly-digest-moved">
-              <div className="space-y-0.5">
-                <Label>Weekly digest &amp; briefing emails</Label>
-                <p className="text-sm text-muted-foreground">
-                  The weekly competitor digest and scheduled briefings are managed together.
-                </p>
-              </div>
-              <Button variant="outline" size="sm" asChild>
-                <Link href="/app/briefings?view=schedule" data-testid="link-briefing-schedule">Manage</Link>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+                {isAdmin && (
+                  <Card data-testid="card-entra-config">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Shield className="h-5 w-5" />
+                        Microsoft Entra ID (SSO)
+                      </CardTitle>
+                      <CardDescription>Configure enterprise Single Sign-On for your organization.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-6">
+                      <div className="p-4 bg-muted/50 rounded-lg border border-border">
+                        <Label className="text-sm font-medium">Redirect URI (copy to Azure Portal)</Label>
+                        <div className="flex items-center gap-2 mt-2">
+                          <code className="flex-1 p-2 bg-background rounded text-sm font-mono break-all">
+                            {window.location.origin}/api/auth/entra/callback
+                          </code>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              navigator.clipboard.writeText(`${window.location.origin}/api/auth/entra/callback`);
+                              toast.success("Redirect URI copied to clipboard");
+                            }}
+                            data-testid="button-copy-redirect-uri"
+                          >
+                            Copy
+                          </Button>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-2">
+                          Add this as a "Web" platform redirect URI in your Azure App Registration. No trailing slash.
+                        </p>
+                      </div>
+              
+                      <div className="grid gap-4">
+                        <div className="flex items-center justify-between">
+                          <div className="space-y-0.5">
+                            <Label htmlFor="entra-enabled">Enable Microsoft SSO</Label>
+                            <p className="text-xs text-muted-foreground">Allow users to sign in with their Microsoft work accounts</p>
+                          </div>
+                          <Switch
+                            id="entra-enabled"
+                            checked={entraEnabled}
+                            onCheckedChange={setEntraEnabled}
+                            data-testid="switch-entra-enabled"
+                          />
+                        </div>
+                
+                        {tenant?.entraTenantId && (
+                          <div className="space-y-2">
+                            <Label>Azure Tenant ID</Label>
+                            <div className="flex items-center gap-2">
+                              <code className="flex-1 p-2 bg-background rounded text-sm font-mono text-muted-foreground">
+                                {tenant.entraTenantId}
+                              </code>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              Auto-detected from your first Microsoft sign-in
+                            </p>
+                          </div>
+                        )}
 
-        <Card data-testid="card-competitor-alerts">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Zap className="h-5 w-5" />
-              Competitor Alerts
-            </CardTitle>
-            <CardDescription>Get notified in real-time when competitors make significant changes.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {!isAlertsPlanEligible ? (
-              <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 text-center space-y-2">
-                <Lock className="h-8 w-8 mx-auto text-primary/60" />
-                <p className="text-sm font-medium">Upgrade to Pro or higher</p>
-                <p className="text-xs text-muted-foreground">
-                  Real-time competitor change alerts are available on Pro, Enterprise, and Unlimited plans.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="alerts-enabled" data-testid="label-alerts-enabled">In-App Alerts</Label>
-                    <p className="text-sm text-muted-foreground">
-                      Show a notification badge when a competitor website change is detected.
-                    </p>
-                  </div>
-                  <Switch
-                    id="alerts-enabled"
-                    checked={alertsEnabled}
-                    onCheckedChange={handleAlertToggle}
-                    disabled={updateNotificationsMutation.isPending}
-                    data-testid="switch-alerts-enabled"
-                  />
-                </div>
-                <Separator />
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="alert-threshold" data-testid="label-alert-threshold">Significance Threshold</Label>
-                    <p className="text-sm text-muted-foreground">
-                      Minimum change significance to trigger an alert.
-                    </p>
-                  </div>
-                  <Select
-                    value={alertThreshold}
-                    onValueChange={handleAlertThresholdChange}
-                    disabled={!alertsEnabled || updateNotificationsMutation.isPending}
-                  >
-                    <SelectTrigger className="w-[180px]" data-testid="select-alert-threshold">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="high">High only</SelectItem>
-                      <SelectItem value="medium">Medium & High</SelectItem>
-                      <SelectItem value="all">All changes</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Separator />
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <Label htmlFor="alert-email" data-testid="label-alert-email">Email Alerts</Label>
-                    <p className="text-sm text-muted-foreground">
-                      Also receive an email when a change meets your threshold.
-                    </p>
-                  </div>
-                  <Switch
-                    id="alert-email"
-                    checked={alertEmailEnabled}
-                    onCheckedChange={handleAlertEmailToggle}
-                    disabled={!alertsEnabled || updateNotificationsMutation.isPending}
-                    data-testid="switch-alert-email"
-                  />
-                </div>
-              </>
-            )}
-            <Separator />
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="mention-email" data-testid="label-mention-email">@Mention emails</Label>
-                <p className="text-sm text-muted-foreground">
-                  Email me when a teammate @mentions me in a comment.
-                </p>
-              </div>
-              <Switch
-                id="mention-email"
-                checked={mentionEmailEnabled}
-                onCheckedChange={handleMentionEmailToggle}
-                disabled={updateNotificationsMutation.isPending}
-                data-testid="switch-mention-email"
-              />
-            </div>
-            <Separator />
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="assignment-email" data-testid="label-assignment-email">Action item assignment emails</Label>
-                <p className="text-sm text-muted-foreground">
-                  Email me when a teammate assigns me an action item.
-                </p>
-              </div>
-              <Switch
-                id="assignment-email"
-                checked={assignmentEmailEnabled}
-                onCheckedChange={handleAssignmentEmailToggle}
-                disabled={updateNotificationsMutation.isPending}
-                data-testid="switch-assignment-email"
-              />
-            </div>
-          </CardContent>
-        </Card>
+                        {isAdmin && entraConsentStatus?.available && (
+                          <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+                            <div className="space-y-1">
+                              <Label>Organization-wide Microsoft permissions{entraConsentStatus.tenantDomain ? ` — ${entraConsentStatus.tenantDomain}` : ""}</Label>
+                              <p className="text-sm text-muted-foreground">
+                                Reopen Microsoft Entra&apos;s consent page to approve permissions that Orbit has added since your organization first connected.
+                                This updates the existing Orbit Enterprise Application; it does not create another application.
+                              </p>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              A Microsoft Entra Global Administrator may need to sign in. Review the requested permissions before approving them; existing
+                              permissions remain in place unless Microsoft shows a change.
+                            </p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => startEntraConsentMutation.mutate()}
+                              disabled={startEntraConsentMutation.isPending}
+                              data-testid="button-update-entra-permissions"
+                            >
+                              {startEntraConsentMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                              <Shield className="h-4 w-4 mr-2" />
+                              Update Microsoft permissions
+                            </Button>
+                          </div>
+                        )}
+                
+                        {!tenant?.entraTenantId && entraEnabled && (
+                          <div className="rounded-lg border border-yellow-500/50 bg-yellow-500/10 p-3">
+                            <p className="text-sm text-yellow-500">
+                              Tenant ID will be auto-detected when a user signs in with Microsoft for the first time.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </CardContent>
+                    <CardFooter className="border-t border-border px-6 py-4">
+                      <Button
+                        onClick={() => updateEntraMutation.mutate()}
+                        disabled={updateEntraMutation.isPending}
+                        data-testid="button-save-entra"
+                      >
+                        {updateEntraMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                        Save SSO Settings
+                      </Button>
+                    </CardFooter>
+                  </Card>
+                )}
 
-        <ManualActionUsageCard />
-
-        <Card id="plan-usage" data-testid="card-plan">
-          <CardHeader>
-            <div className="flex justify-between items-start">
-              <div>
-                <CardTitle>Plan & Usage</CardTitle>
-                <CardDescription>Your current subscription and usage limits.</CardDescription>
-              </div>
-              <Badge variant="secondary" className="text-primary bg-primary/10 border-primary/20">
-                {tenant?.plan ? tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1) : "Free"} Plan
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="grid grid-cols-3 gap-4">
-              <div className="p-4 border border-border rounded-lg">
-                <div className="text-sm text-muted-foreground mb-1">Team Members</div>
-                <div className="text-2xl font-bold">{tenant?.userCount || 0}</div>
-              </div>
-              <div className="p-4 border border-border rounded-lg">
-                <div className="text-sm text-muted-foreground mb-1">Competitor Limit</div>
-                <div className="text-2xl font-bold">{tenant?.competitorLimit || 3}</div>
-              </div>
-              <div className="p-4 border border-border rounded-lg">
-                <div className="text-sm text-muted-foreground mb-1">Analysis Limit</div>
-                <div className="text-2xl font-bold">{tenant?.analysisLimit || 5}</div>
-              </div>
-            </div>
-          </CardContent>
-          {isAdmin && (
-            <CardFooter className="border-t border-border px-6 py-4 bg-muted/20">
-              <BillingActions />
-            </CardFooter>
-          )}
-        </Card>
-
-        {isAdmin && (
-          <Card data-testid="card-allowed-providers">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Shield className="h-5 w-5" />
-                Allowed Sign-in Methods
-              </CardTitle>
-              <CardDescription>
-                Choose which authentication providers your team can use to sign in.
-                At least one must remain enabled.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label htmlFor="allow-entra">Microsoft Entra (SSO)</Label>
-                  <p className="text-xs text-muted-foreground">Sign in with Microsoft work accounts</p>
-                </div>
-                <Switch
-                  id="allow-entra"
-                  checked={allowEntra}
-                  onCheckedChange={setAllowEntra}
-                  data-testid="switch-allow-entra"
-                />
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label htmlFor="allow-google">Google (SSO)</Label>
-                  <p className="text-xs text-muted-foreground">Sign in with Google Workspace or personal accounts</p>
-                </div>
-                <Switch
-                  id="allow-google"
-                  checked={allowGoogle}
-                  onCheckedChange={setAllowGoogle}
-                  data-testid="switch-allow-google"
-                />
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label htmlFor="allow-password">Email + Password</Label>
-                  <p className="text-xs text-muted-foreground">Allow local sign-up and password sign-in</p>
-                </div>
-                <Switch
-                  id="allow-password"
-                  checked={allowPassword}
-                  onCheckedChange={setAllowPassword}
-                  data-testid="switch-allow-password"
-                />
-              </div>
-              {!allowEntra && !allowGoogle && !allowPassword && (
-                <p className="text-sm text-destructive">At least one sign-in method must be enabled.</p>
-              )}
-            </CardContent>
-            <CardFooter className="border-t border-border px-6 py-4">
-              <Button
-                onClick={() => updateEntraMutation.mutate()}
-                disabled={updateEntraMutation.isPending || (!allowEntra && !allowGoogle && !allowPassword)}
-                data-testid="button-save-allowed-providers"
-              >
-                {updateEntraMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Save Sign-in Methods
-              </Button>
-            </CardFooter>
-          </Card>
+                {isAdmin && (
+                  <Card data-testid="card-consultant-access">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <UserCog className="h-5 w-5" />
+                        Consultant Access
+                      </CardTitle>
+                      <CardDescription>Manage which Orbit consultants can access your organization's data.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      {grantsLoading ? (
+                        <div className="flex items-center justify-center py-8">
+                          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                        </div>
+                      ) : consultantGrants.length === 0 ? (
+                        <div className="text-center py-8 text-muted-foreground">
+                          <UserCog className="h-12 w-12 mx-auto mb-3 opacity-50" />
+                          <p>No consultants have access to your organization.</p>
+                          <p className="text-sm mt-1">Consultant access can be granted by Synozur platform administrators.</p>
+                        </div>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Consultant</TableHead>
+                              <TableHead>Status</TableHead>
+                              <TableHead>Granted By</TableHead>
+                              <TableHead>Granted At</TableHead>
+                              <TableHead className="text-right">Actions</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {consultantGrants.map((grant) => (
+                              <TableRow key={grant.id}>
+                                <TableCell>
+                                  <div>
+                                    <div className="font-medium">{grant.consultantName || "Unknown"}</div>
+                                    <div className="text-xs text-muted-foreground">{grant.consultantEmail}</div>
+                                  </div>
+                                </TableCell>
+                                <TableCell>
+                                  <Badge 
+                                    variant={grant.status === "active" ? "default" : "secondary"}
+                                    className={grant.status === "active" ? "bg-green-500/20 text-green-500" : ""}
+                                  >
+                                    {grant.status}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell>{grant.grantedByName || "-"}</TableCell>
+                                <TableCell>{new Date(grant.grantedAt).toLocaleDateString()}</TableCell>
+                                <TableCell className="text-right">
+                                  {grant.status === "active" && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="text-destructive hover:text-destructive"
+                                      onClick={() => revokeConsultantAccessMutation.mutate(grant.id)}
+                                      disabled={revokeConsultantAccessMutation.isPending}
+                                      data-testid={`button-revoke-consultant-${grant.id}`}
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+            </TabsContent>
         )}
 
         {isAdmin && (
-          <Card data-testid="card-entra-config">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Shield className="h-5 w-5" />
-                Microsoft Entra ID (SSO)
-              </CardTitle>
-              <CardDescription>Configure enterprise Single Sign-On for your organization.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="p-4 bg-muted/50 rounded-lg border border-border">
-                <Label className="text-sm font-medium">Redirect URI (copy to Azure Portal)</Label>
-                <div className="flex items-center gap-2 mt-2">
-                  <code className="flex-1 p-2 bg-background rounded text-sm font-mono break-all">
-                    {window.location.origin}/api/auth/entra/callback
-                  </code>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      navigator.clipboard.writeText(`${window.location.origin}/api/auth/entra/callback`);
-                      toast.success("Redirect URI copied to clipboard");
-                    }}
-                    data-testid="button-copy-redirect-uri"
-                  >
-                    Copy
+            <TabsContent value="connections" className="mt-6 space-y-8" data-testid="settings-panel-connections">
+                {isAdmin && (
+                  <Card data-testid="card-connections">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Plug className="h-5 w-5" />
+                        Google Analytics
+                      </CardTitle>
+                      <CardDescription>Connect Google Analytics to enrich outcome metrics and the Orbit Score.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <Ga4IntegrationCard embedded />
+                    </CardContent>
+                  </Card>
+                )}
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Integrations</CardTitle>
+                    <CardDescription>Connect Orbit to your existing stack.</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-6">
+                    {isAdmin && <HubspotIntegrationSection tenantPlan={tenant?.plan} />}
+                    <Separator />
+                    <div className="flex items-center justify-between" data-testid="row-developer-portal">
+                      <div className="space-y-0.5">
+                        <Label className="text-base">Developer / Partner API</Label>
+                        <p className="text-sm text-muted-foreground">
+                          Build third-party integrations using our OAuth 2.0 + PKCE Partner API. Available on Enterprise and Unlimited plans.
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <a href="/app/developer">
+                          <Button variant="outline" size="sm" data-testid="link-developer-portal">Developer portal</Button>
+                        </a>
+                        {user?.role === "Global Admin" && (
+                          <a href="/app/admin/oauth-clients">
+                            <Button size="sm" data-testid="link-oauth-clients-admin">Manage OAuth apps</Button>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {isAdmin && <WebhookIntegrationsCard tenantPlan={tenant?.plan} />}
+
+                {canWebsite && <WebsiteIntegrationCard />}
+
+                <Card data-testid="card-more-connections">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <Plug className="h-5 w-5" />
+                      More connections
+                    </CardTitle>
+                    <CardDescription>Connections set up on their own pages: per-account or per-seller, so they live where you use them.</CardDescription>
+                  </CardHeader>
+                  <CardContent className="divide-y divide-border">
+                    {[
+                      { label: "Social accounts", detail: "LinkedIn, X, Instagram and other accounts Orbit posts to, with each account's voice.", href: "/app/marketing/social-accounts", testId: "link-social-accounts" },
+                      { label: "Your Outlook mailbox", detail: "Lets Sales outreach create approved drafts in your mailbox. Each seller connects their own.", href: "/app/sales/outreach/settings", testId: "link-outreach-mailbox" },
+                      { label: "Browser extension", detail: "Capture pages and posts into Orbit while you browse.", href: "/app/marketing/browser-extension", testId: "link-browser-extension" },
+                    ].map((row) => (
+                      <div key={row.href} className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                        <div className="space-y-0.5">
+                          <Label className="text-base">{row.label}</Label>
+                          <p className="text-sm text-muted-foreground">{row.detail}</p>
+                        </div>
+                        <Button variant="outline" size="sm" asChild>
+                          <Link href={row.href} data-testid={row.testId}>Open</Link>
+                        </Button>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+            </TabsContent>
+        )}
+
+        <TabsContent value="notifications" className="mt-6 space-y-8" data-testid="settings-panel-notifications">
+            {/* Notification Preferences */}
+            <Card data-testid="card-notifications">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Bell className="h-5 w-5" />
+                  Notification Preferences
+                </CardTitle>
+                <CardDescription>Manage your email notification settings.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {/* The weekly digest moved to Briefings → Schedule & delivery, next to
+                    every other recurring briefing, so it's managed in one place. */}
+                <div className="flex items-center justify-between gap-4" data-testid="row-weekly-digest-moved">
+                  <div className="space-y-0.5">
+                    <Label>Weekly digest &amp; briefing emails</Label>
+                    <p className="text-sm text-muted-foreground">
+                      The weekly competitor digest and scheduled briefings are managed together.
+                    </p>
+                  </div>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href="/app/briefings?view=schedule" data-testid="link-briefing-schedule">Manage</Link>
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground mt-2">
-                  Add this as a "Web" platform redirect URI in your Azure App Registration. No trailing slash.
-                </p>
-              </div>
-              
-              <div className="grid gap-4">
+              </CardContent>
+            </Card>
+
+            <Card data-testid="card-competitor-alerts">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Zap className="h-5 w-5" />
+                  Competitor Alerts
+                </CardTitle>
+                <CardDescription>Get notified in real-time when competitors make significant changes.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {!isAlertsPlanEligible ? (
+                  <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 text-center space-y-2">
+                    <Lock className="h-8 w-8 mx-auto text-primary/60" />
+                    <p className="text-sm font-medium">Upgrade to Pro or higher</p>
+                    <p className="text-xs text-muted-foreground">
+                      Real-time competitor change alerts are available on Pro, Enterprise, and Unlimited plans.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="alerts-enabled" data-testid="label-alerts-enabled">In-App Alerts</Label>
+                        <p className="text-sm text-muted-foreground">
+                          Show a notification badge when a competitor website change is detected.
+                        </p>
+                      </div>
+                      <Switch
+                        id="alerts-enabled"
+                        checked={alertsEnabled}
+                        onCheckedChange={handleAlertToggle}
+                        disabled={updateNotificationsMutation.isPending}
+                        data-testid="switch-alerts-enabled"
+                      />
+                    </div>
+                    <Separator />
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="alert-threshold" data-testid="label-alert-threshold">Significance Threshold</Label>
+                        <p className="text-sm text-muted-foreground">
+                          Minimum change significance to trigger an alert.
+                        </p>
+                      </div>
+                      <Select
+                        value={alertThreshold}
+                        onValueChange={handleAlertThresholdChange}
+                        disabled={!alertsEnabled || updateNotificationsMutation.isPending}
+                      >
+                        <SelectTrigger className="w-[180px]" data-testid="select-alert-threshold">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="high">High only</SelectItem>
+                          <SelectItem value="medium">Medium & High</SelectItem>
+                          <SelectItem value="all">All changes</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Separator />
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="alert-email" data-testid="label-alert-email">Email Alerts</Label>
+                        <p className="text-sm text-muted-foreground">
+                          Also receive an email when a change meets your threshold.
+                        </p>
+                      </div>
+                      <Switch
+                        id="alert-email"
+                        checked={alertEmailEnabled}
+                        onCheckedChange={handleAlertEmailToggle}
+                        disabled={!alertsEnabled || updateNotificationsMutation.isPending}
+                        data-testid="switch-alert-email"
+                      />
+                    </div>
+                  </>
+                )}
+                <Separator />
                 <div className="flex items-center justify-between">
                   <div className="space-y-0.5">
-                    <Label htmlFor="entra-enabled">Enable Microsoft SSO</Label>
-                    <p className="text-xs text-muted-foreground">Allow users to sign in with their Microsoft work accounts</p>
+                    <Label htmlFor="mention-email" data-testid="label-mention-email">@Mention emails</Label>
+                    <p className="text-sm text-muted-foreground">
+                      Email me when a teammate @mentions me in a comment.
+                    </p>
                   </div>
                   <Switch
-                    id="entra-enabled"
-                    checked={entraEnabled}
-                    onCheckedChange={setEntraEnabled}
-                    data-testid="switch-entra-enabled"
+                    id="mention-email"
+                    checked={mentionEmailEnabled}
+                    onCheckedChange={handleMentionEmailToggle}
+                    disabled={updateNotificationsMutation.isPending}
+                    data-testid="switch-mention-email"
                   />
                 </div>
-                
-                {tenant?.entraTenantId && (
+                <Separator />
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="assignment-email" data-testid="label-assignment-email">Action item assignment emails</Label>
+                    <p className="text-sm text-muted-foreground">
+                      Email me when a teammate assigns me an action item.
+                    </p>
+                  </div>
+                  <Switch
+                    id="assignment-email"
+                    checked={assignmentEmailEnabled}
+                    onCheckedChange={handleAssignmentEmailToggle}
+                    disabled={updateNotificationsMutation.isPending}
+                    data-testid="switch-assignment-email"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+        </TabsContent>
+
+        <TabsContent value="account" className="mt-6 space-y-8" data-testid="settings-panel-account">
+            {user?.authProvider !== "entra" && (
+              <Card data-testid="card-password">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Lock className="h-5 w-5" />
+                    Change Password
+                  </CardTitle>
+                  <CardDescription>Update your account password.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
                   <div className="space-y-2">
-                    <Label>Azure Tenant ID</Label>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 p-2 bg-background rounded text-sm font-mono text-muted-foreground">
-                        {tenant.entraTenantId}
-                      </code>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Auto-detected from your first Microsoft sign-in
-                    </p>
+                    <Label htmlFor="current-password">Current Password</Label>
+                    <Input
+                      id="current-password"
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      data-testid="input-current-password"
+                    />
                   </div>
-                )}
+                  <div className="space-y-2">
+                    <Label htmlFor="new-password">New Password</Label>
+                    <Input
+                      id="new-password"
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      data-testid="input-new-password"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="confirm-password">Confirm New Password</Label>
+                    <Input
+                      id="confirm-password"
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      data-testid="input-confirm-password"
+                    />
+                  </div>
+                </CardContent>
+                <CardFooter className="border-t border-border px-6 py-4">
+                  <Button
+                    onClick={() => changePasswordMutation.mutate()}
+                    disabled={!currentPassword || !newPassword || !confirmPassword || changePasswordMutation.isPending}
+                    data-testid="button-change-password"
+                  >
+                    {changePasswordMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                    Change Password
+                  </Button>
+                </CardFooter>
+              </Card>
+            )}
 
-                {isAdmin && entraConsentStatus?.available && (
-                  <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
-                    <div className="space-y-1">
-                      <Label>Organization-wide Microsoft permissions{entraConsentStatus.tenantDomain ? ` — ${entraConsentStatus.tenantDomain}` : ""}</Label>
-                      <p className="text-sm text-muted-foreground">
-                        Reopen Microsoft Entra&apos;s consent page to approve permissions that Orbit has added since your organization first connected.
-                        This updates the existing Orbit Enterprise Application; it does not create another application.
-                      </p>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      A Microsoft Entra Global Administrator may need to sign in. Review the requested permissions before approving them; existing
-                      permissions remain in place unless Microsoft shows a change.
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => startEntraConsentMutation.mutate()}
-                      disabled={startEntraConsentMutation.isPending}
-                      data-testid="button-update-entra-permissions"
-                    >
-                      {startEntraConsentMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                      <Shield className="h-4 w-4 mr-2" />
-                      Update Microsoft permissions
-                    </Button>
-                  </div>
-                )}
-                
-                {!tenant?.entraTenantId && entraEnabled && (
-                  <div className="rounded-lg border border-yellow-500/50 bg-yellow-500/10 p-3">
-                    <p className="text-sm text-yellow-500">
-                      Tenant ID will be auto-detected when a user signs in with Microsoft for the first time.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </CardContent>
-            <CardFooter className="border-t border-border px-6 py-4">
-              <Button
-                onClick={() => updateEntraMutation.mutate()}
-                disabled={updateEntraMutation.isPending}
-                data-testid="button-save-entra"
-              >
-                {updateEntraMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Save SSO Settings
-              </Button>
-            </CardFooter>
-          </Card>
-        )}
+            {user?.authProvider === "entra" && (
+              <Card data-testid="card-entra-account">
+                <CardHeader>
+                  <CardTitle>Sign-in</CardTitle>
+                  <CardDescription>You sign in with your Microsoft work account, so your password is managed by your organization.</CardDescription>
+                </CardHeader>
+              </Card>
+            )}
+        </TabsContent>
 
-        {isAdmin && (
-          <Card data-testid="card-consultant-access">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <UserCog className="h-5 w-5" />
-                Consultant Access
-              </CardTitle>
-              <CardDescription>Manage which Orbit consultants can access your organization's data.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {grantsLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <TabsContent value="billing" className="mt-6 space-y-8" data-testid="settings-panel-billing">
+            <Card id="plan-usage" data-testid="card-plan">
+              <CardHeader>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <CardTitle>Plan & Usage</CardTitle>
+                    <CardDescription>Your current subscription and usage limits.</CardDescription>
+                  </div>
+                  <Badge variant="secondary" className="text-primary bg-primary/10 border-primary/20">
+                    {tenant?.plan ? tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1) : "Free"} Plan
+                  </Badge>
                 </div>
-              ) : consultantGrants.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  <UserCog className="h-12 w-12 mx-auto mb-3 opacity-50" />
-                  <p>No consultants have access to your organization.</p>
-                  <p className="text-sm mt-1">Consultant access can be granted by Synozur platform administrators.</p>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="p-4 border border-border rounded-lg">
+                    <div className="text-sm text-muted-foreground mb-1">Team Members</div>
+                    <div className="text-2xl font-bold">{tenant?.userCount || 0}</div>
+                  </div>
+                  <div className="p-4 border border-border rounded-lg">
+                    <div className="text-sm text-muted-foreground mb-1">Competitor Limit</div>
+                    <div className="text-2xl font-bold">{tenant?.competitorLimit || 3}</div>
+                  </div>
+                  <div className="p-4 border border-border rounded-lg">
+                    <div className="text-sm text-muted-foreground mb-1">Analysis Limit</div>
+                    <div className="text-2xl font-bold">{tenant?.analysisLimit || 5}</div>
+                  </div>
                 </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Consultant</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Granted By</TableHead>
-                      <TableHead>Granted At</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {consultantGrants.map((grant) => (
-                      <TableRow key={grant.id}>
-                        <TableCell>
-                          <div>
-                            <div className="font-medium">{grant.consultantName || "Unknown"}</div>
-                            <div className="text-xs text-muted-foreground">{grant.consultantEmail}</div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge 
-                            variant={grant.status === "active" ? "default" : "secondary"}
-                            className={grant.status === "active" ? "bg-green-500/20 text-green-500" : ""}
-                          >
-                            {grant.status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>{grant.grantedByName || "-"}</TableCell>
-                        <TableCell>{new Date(grant.grantedAt).toLocaleDateString()}</TableCell>
-                        <TableCell className="text-right">
-                          {grant.status === "active" && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-destructive hover:text-destructive"
-                              onClick={() => revokeConsultantAccessMutation.mutate(grant.id)}
-                              disabled={revokeConsultantAccessMutation.isPending}
-                              data-testid={`button-revoke-consultant-${grant.id}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              </CardContent>
+              {isAdmin && (
+                <CardFooter className="border-t border-border px-6 py-4 bg-muted/20">
+                  <BillingActions />
+                </CardFooter>
               )}
-            </CardContent>
-          </Card>
-        )}
+            </Card>
 
-        {isAdmin && <WebhookIntegrationsCard tenantPlan={tenant?.plan} />}
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Integrations</CardTitle>
-            <CardDescription>Connect Orbit to your existing stack.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {isAdmin && <HubspotIntegrationSection tenantPlan={tenant?.plan} />}
-            <Separator />
-            <div className="flex items-center justify-between" data-testid="row-developer-portal">
-              <div className="space-y-0.5">
-                <Label className="text-base">Developer / Partner API</Label>
-                <p className="text-sm text-muted-foreground">
-                  Build third-party integrations using our OAuth 2.0 + PKCE Partner API. Available on Enterprise and Unlimited plans.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <a href="/app/developer">
-                  <Button variant="outline" size="sm" data-testid="link-developer-portal">Developer portal</Button>
-                </a>
-                {user?.role === "Global Admin" && (
-                  <a href="/app/admin/oauth-clients">
-                    <Button size="sm" data-testid="link-oauth-clients-admin">Manage OAuth apps</Button>
-                  </a>
-                )}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+            <ManualActionUsageCard />
+        </TabsContent>
+      </Tabs>
     </AppLayout>
   );
 }

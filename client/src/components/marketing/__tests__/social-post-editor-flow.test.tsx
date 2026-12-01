@@ -56,10 +56,7 @@ vi.mock("@/components/marketing/post-stage", () => ({
 vi.mock("@/components/layout/AppLayout", () => ({
   default: ({ children }: any) =>
     React.createElement("div", { "data-testid": "app-layout" }, children),
-}));
-
-vi.mock("@/components/marketing/CalendarViewSwitcher", () => ({
-  CalendarViewSwitcher: () => null,
+  useIsNestedLayout: () => false,
 }));
 
 vi.mock("@/components/EmptyPageState", () => ({

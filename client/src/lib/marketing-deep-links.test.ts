@@ -11,20 +11,20 @@ describe("itemDeepLinkHref", () => {
   describe("brief", () => {
     it("links to the editorial calendar with just the brief param", () => {
       expect(itemDeepLinkHref({ itemType: "brief", itemId: "b1" })).toBe(
-        "/app/marketing/editorial-calendar?brief=b1",
+        "/app/marketing/schedule?view=briefs&brief=b1",
       );
     });
 
     it("includes the campaignId when provided", () => {
       expect(
         itemDeepLinkHref({ itemType: "brief", itemId: "b1", campaignId: "c9" }),
-      ).toBe("/app/marketing/editorial-calendar?campaignId=c9&brief=b1");
+      ).toBe("/app/marketing/schedule?view=briefs&campaignId=c9&brief=b1");
     });
 
     it("includes the calendar id when provided", () => {
       expect(
         itemDeepLinkHref({ itemType: "brief", itemId: "b1", calendarId: "cal7" }),
-      ).toBe("/app/marketing/editorial-calendar?calendar=cal7&brief=b1");
+      ).toBe("/app/marketing/schedule?view=briefs&calendar=cal7&brief=b1");
     });
 
     it("includes both calendar and campaign ids when provided", () => {
@@ -36,7 +36,7 @@ describe("itemDeepLinkHref", () => {
           campaignId: "c9",
         }),
       ).toBe(
-        "/app/marketing/editorial-calendar?calendar=cal7&campaignId=c9&brief=b1",
+        "/app/marketing/schedule?view=briefs&calendar=cal7&campaignId=c9&brief=b1",
       );
     });
 
@@ -48,7 +48,7 @@ describe("itemDeepLinkHref", () => {
           calendarId: null,
           campaignId: null,
         }),
-      ).toBe("/app/marketing/editorial-calendar?brief=b1");
+      ).toBe("/app/marketing/schedule?view=briefs&brief=b1");
     });
   });
 
@@ -85,7 +85,7 @@ describe("itemDeepLinkHref", () => {
 
     it("falls back to the Master Social Calendar when no campaign is known", () => {
       expect(itemDeepLinkHref({ itemType: "social", itemId: "p5" })).toBe(
-        "/app/marketing/calendar?post=p5",
+        "/app/marketing/schedule?view=social&post=p5",
       );
     });
 
@@ -96,7 +96,7 @@ describe("itemDeepLinkHref", () => {
           itemId: "p5",
           date: "2026-07-03",
         }),
-      ).toBe("/app/marketing/calendar?post=p5&date=2026-07-03");
+      ).toBe("/app/marketing/schedule?view=social&post=p5&date=2026-07-03");
     });
 
     it("prefers the campaign link even when a date is present", () => {
@@ -142,8 +142,10 @@ describe("target pages still read their deep-link params", () => {
     // Renaming the string here OR in the hook's URLSearchParams call breaks the
     // render-level test in use-deep-link-focus.test.tsx.
     expect(src).toContain('paramName: "brief"');
-    // ?campaignId= is still read inline (separate campaign-filter state).
-    expect(src).toContain('.get("campaignId")');
+    // ?campaignId= is the Schedule's shared campaign filter: Briefs uses the
+    // shared hook, and the hook reads the param.
+    expect(src).toContain("useScheduleCampaignFilter()");
+    expect(readFileSync(path.resolve(import.meta.dirname, "schedule.ts"), "utf8")).toContain('.get("campaignId")');
   });
 
   it("email-newsletters passes paramName: \"emailId\" to useDeepLinkFocus", () => {

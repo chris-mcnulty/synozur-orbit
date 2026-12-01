@@ -209,3 +209,26 @@ describe("personal view interactions and restoration", () => {
     expect(localStorage.length).toBe(0);
   });
 });
+
+describe("ignoreUrlParams", () => {
+  function CalendarHarness() {
+    const model = usePersonalViews({ surface: "marketing-calendar", schema: calendarViewSchema(), defaults: calendarViewDefaults, ignoreUrlParams: ["campaignId"] });
+    const [filters] = model.field("filters");
+    return <output aria-label="filters">{JSON.stringify(filters)}</output>;
+  }
+  const filters = () => JSON.parse(screen.getByLabelText("filters").textContent!);
+
+  it("doesn't read an ignored parameter, or reset the fields beside it when it changes", () => {
+    localStorage.setItem(key("marketing-calendar"), JSON.stringify({ ...emptyViews(calendarViewDefaults), last: { ...calendarViewDefaults, filters: { ...calendarViewDefaults.filters, solutionAreaId: "theme-1" } } }));
+    env.search = "campaignId=camp-a";
+    const { rerender } = render(<CalendarHarness />);
+    expect(filters()).toMatchObject({ campaignId: "all", solutionAreaId: "theme-1" });
+    env.search = "campaignId=camp-b";
+    rerender(<CalendarHarness />);
+    expect(filters()).toMatchObject({ campaignId: "all", solutionAreaId: "theme-1" });
+    // Parameters that aren't ignored are still read.
+    env.search = "campaignId=camp-b&conferenceId=event-1";
+    rerender(<CalendarHarness />);
+    expect(filters()).toMatchObject({ campaignId: "all", conferenceId: "event-1" });
+  });
+});

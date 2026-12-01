@@ -781,7 +781,7 @@ export async function sendIntelligenceBriefingShareEmail(
   `;
 
   const actionItemsText = topActions.map(a => `- [${a.urgency}] ${a.title}: ${a.description}`).join('\n');
-  const text = copy.plainText(name, companyName, briefing.executiveSummary, actionItemsText, briefingLink, `${baseUrl}/app/settings`, briefing.periodLabel);
+  const text = copy.plainText(name, companyName, briefing.executiveSummary, actionItemsText, briefingLink, `${baseUrl}/app/briefings?view=schedule`, briefing.periodLabel);
 
   return sendEmail({
     to: email,
@@ -1216,7 +1216,7 @@ export async function sendSeoMovementAlertEmail(params: SeoMovementAlertEmailPar
   const { to, userName, companyName, marketLabel, topGainers, topLosers, baseUrl } = params;
   const copy = SEO_MOVEMENT_ALERT_EMAIL;
   const seoLink = `${baseUrl}/app/seo`;
-  const settingsLink = `${baseUrl}/app/settings`;
+  const settingsLink = `${baseUrl}/app/settings?tab=notifications`;
 
   const safeUserName = escapeEmailHtml(userName);
   const safeCompany = escapeEmailHtml(companyName);
@@ -1306,7 +1306,7 @@ export async function sendCompetitorToneShiftEmail(params: CompetitorToneShiftEm
   const { to, userName, competitorName, competitorId, reason, recentMean, priorMean, delta, dominantTone, sampleCount, baseUrl } = params;
   const copy = COMPETITOR_TONE_SHIFT_EMAIL;
   const competitorLink = `${baseUrl}/app/competitors/${competitorId}`;
-  const settingsLink = `${baseUrl}/app/settings`;
+  const settingsLink = `${baseUrl}/app/settings?tab=notifications`;
 
   const safeUserName = escapeEmailHtml(userName);
   const safeCompetitorName = escapeEmailHtml(competitorName);
@@ -1495,7 +1495,7 @@ export async function sendCompetitorAlertEmail(params: CompetitorAlertEmailParam
   const { to, userName, competitorName, competitorId, summary, significance, baseUrl } = params;
   const copy = COMPETITOR_ALERT_EMAIL;
   const competitorLink = `${baseUrl}/app/competitors/${competitorId}`;
-  const settingsLink = `${baseUrl}/app/settings`;
+  const settingsLink = `${baseUrl}/app/settings?tab=notifications`;
 
   const safeUserName = escapeEmailHtml(userName);
   const safeCompetitorName = escapeEmailHtml(competitorName);
