@@ -1,6 +1,6 @@
 import { Link, useLocation, useSearch } from "wouter";
 import React, { useState } from "react";
-import AppLayout from "@/components/layout/AppLayout";
+import AppLayout, { NestedLayoutProvider } from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -1286,7 +1286,11 @@ export default function Settings() {
 
         {isAdmin && (
             <TabsContent value="team" className="mt-6 space-y-8" data-testid="settings-panel-team">
-                <UsersPage />
+                {/* User Management has its own AppLayout; nest it so it renders
+                inside this tab instead of drawing a second app shell. */}
+            <NestedLayoutProvider>
+              <UsersPage />
+            </NestedLayoutProvider>
 
                 {isAdmin && pendingInvites.length > 0 && (
                   <Card data-testid="card-pending-invites">

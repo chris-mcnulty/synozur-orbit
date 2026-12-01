@@ -6,7 +6,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const state = vi.hoisted(() => ({ role: "Domain Admin" }));
 
-vi.mock("@/components/layout/AppLayout", () => ({ default: ({ children }: any) => <div>{children}</div> }));
+// Like the real AppLayout: draws the app shell unless nested in another page's layout.
+vi.mock("@/components/layout/AppLayout", async () => {
+  const React = await import("react");
+  const Nested = React.createContext(false);
+  return {
+    default: ({ children }: any) => (React.useContext(Nested) ? <>{children}</> : <div data-testid="app-shell">{children}</div>),
+    NestedLayoutProvider: ({ children }: any) => <Nested.Provider value={true}>{children}</Nested.Provider>,
+  };
+});
 vi.mock("@/lib/userContext", () => ({
   useUser: () => ({ user: { id: "u1", name: "Ada", email: "ada@example.test", role: state.role, authProvider: "password" }, refetch: vi.fn() }),
 }));
@@ -14,7 +22,11 @@ vi.mock("@/hooks/useFeatureFlag", () => ({
   useFeatureFlag: () => true,
   useFeatureFlagWithLoading: () => ({ enabled: true, isLoading: false }),
 }));
-vi.mock("@/pages/app/users", () => ({ default: () => <div data-testid="embedded-users-page" /> }));
+vi.mock("@/pages/app/users", async () => {
+  // The real page wraps itself in AppLayout, so the mock does too.
+  const { default: AppLayout } = await import("@/components/layout/AppLayout");
+  return { default: () => <AppLayout><div data-testid="embedded-users-page" /></AppLayout> };
+});
 vi.mock("@/components/Ga4IntegrationCard", () => ({ Ga4IntegrationCard: () => <div data-testid="ga4-card" /> }));
 vi.mock("@/components/WebsiteIntegrationCard", () => ({ WebsiteIntegrationCard: () => <div data-testid="website-card" /> }));
 vi.mock("@/components/marketing/writing-perspective", () => ({ WritingPerspectiveSettingsCard: () => <div data-testid="writing-perspective" /> }));
@@ -67,6 +79,8 @@ describe("Settings tabs", () => {
     mount();
     expect(screen.getByTestId("embedded-users-page")).toBeTruthy();
     expect(screen.queryByTestId("card-team-management")).toBeNull();
+    // One app shell: the embedded page must not draw its own header and sidebar.
+    expect(screen.getAllByTestId("app-shell")).toHaveLength(1);
   });
 
   it("switches tabs through ?tab=", () => {
