@@ -7,8 +7,20 @@ import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { changeViews, emptyViews, readViews, validateDocument, viewStorageKey, MAX_VIEW_BYTES, type ViewAction } from "@/lib/personal-views";
 import { urlViewState } from "@/lib/personal-view-schemas";
 
-export function usePersonalViews<T extends Record<string, unknown>>({ surface, campaignId, schema, defaults }: {
-  surface: string; campaignId?: string; schema: ZodType<T, any, any>; defaults: T;
+function withoutParams(search: string, names: readonly string[]): string {
+  const params = new URLSearchParams(search);
+  for (const name of names) params.delete(name);
+  return params.toString();
+}
+
+/**
+ * `ignoreUrlParams` lists URL parameters the page manages itself, such as a
+ * filter it shares with sibling views. They are never read into view state,
+ * and changing them does not re-read the URL, so they cannot override a saved
+ * view or reset the fields grouped with them.
+ */
+export function usePersonalViews<T extends Record<string, unknown>>({ surface, campaignId, schema, defaults, ignoreUrlParams }: {
+  surface: string; campaignId?: string; schema: ZodType<T, any, any>; defaults: T; ignoreUrlParams?: readonly string[];
 }) {
   const { user } = useUser();
   const { data: context } = useQuery<{ activeTenantId: string | null; activeMarketId: string | null }>({
@@ -19,7 +31,8 @@ export function usePersonalViews<T extends Record<string, unknown>>({ surface, c
   const tenantId = tabTenantId ?? context?.activeTenantId;
   const marketId = tabMarketId ?? context?.activeMarketId ?? null;
   const key = user && tenantId ? viewStorageKey({ userId: user.id, tenantId, marketId, surface, campaignId }) : null;
-  const search = useSearch();
+  const rawSearch = useSearch();
+  const search = ignoreUrlParams?.length ? withoutParams(rawSearch, ignoreUrlParams) : rawSearch;
   function load() {
     let loaded;
     try { loaded = key ? readViews(window.localStorage, key, schema, defaults) : { doc: emptyViews(defaults), notice: "" }; }

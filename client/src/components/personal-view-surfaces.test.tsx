@@ -86,8 +86,10 @@ describe("saved views on the actual supported pages", () => {
     expect(requests.every(url => url.startsWith("GET "))).toBe(true);
     client.clear();
   });
-  it("restores the calendar backlog mode, prunes a deleted campaign and never schedules or exports", async () => {
-    seed("marketing-calendar", { ...calendarViewDefaults, view: "backlog", filters: { ...calendarViewDefaults.filters, campaignId: "deleted" }, backlogFilters: { ...calendarViewDefaults.backlogFilters, status: "approved" } });
+  // The calendar's campaign comes from Schedule's shared ?campaignId=, not storage,
+  // so pruning is checked on a deleted theme.
+  it("restores the calendar backlog mode, prunes a deleted theme and never schedules or exports", async () => {
+    seed("marketing-calendar", { ...calendarViewDefaults, view: "backlog", filters: { ...calendarViewDefaults.filters, solutionAreaId: "deleted" }, backlogFilters: { ...calendarViewDefaults.backlogFilters, status: "approved" } });
     const { client } = setup(<MarketingCalendar />);
     await waitFor(() => expect(screen.getByText("Unavailable or invalid saved filters were reset.")).toBeTruthy());
     expect(screen.getByTestId("select-backlog-status").textContent).toContain("Approved");
