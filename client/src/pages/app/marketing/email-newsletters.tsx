@@ -2782,6 +2782,7 @@ export default function EmailNewslettersPage() {
                 <EmailSectionsPanel
                   email={editingEmail}
                   mainBodyDraft={editMode === "visual" ? (liveVisualBody ?? editBody) : editBody}
+                  fontFamilyDraft={editFontFamily}
                   isContextCurrent={isActionContextCurrent}
                   onSaved={(updated) => {
                     setEditingEmail(updated);
@@ -3854,11 +3855,13 @@ export default function EmailNewslettersPage() {
  * updates. Selections are rendered server-side into deterministic responsive
  * HTML appended after the main message on send/export.
  */
-function EmailSectionsPanel({ email, mainBodyDraft, onSaved, isContextCurrent }: {
+function EmailSectionsPanel({ email, mainBodyDraft, fontFamilyDraft, onSaved, isContextCurrent }: {
   email: SavedEmail;
   /** Current (possibly unsaved) main-message HTML from the edit dialog. When
    *  omitted, the preview renders the main message as last saved. */
   mainBodyDraft?: string;
+  /** Unsaved editor font, applied only to the preview document. */
+  fontFamilyDraft?: string;
   onSaved: (updated: SavedEmail) => void;
   isContextCurrent: (context: string) => boolean;
 }) {
@@ -3993,6 +3996,7 @@ function EmailSectionsPanel({ email, mainBodyDraft, onSaved, isContextCurrent }:
   const previewPayload = useDebouncedValue(JSON.stringify({
     ...buildSectionsPayload(),
     ...(mainBodyDraft !== undefined ? { htmlBody: mainBodyDraft } : {}),
+    ...(fontFamilyDraft !== undefined ? { fontFamily: fontFamilyDraft } : {}),
   }), 600);
   const previewQuery = useQuery<{ html: string }>({
     queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), email.id, "sections-preview", previewPayload],

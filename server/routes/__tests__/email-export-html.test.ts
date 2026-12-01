@@ -13,7 +13,8 @@
 import { describe, it, beforeEach, vi, expect } from "vitest";
 import express from "express";
 import request from "supertest";
-import { prepareEmailImages } from "../../services/email-campaign-sender";
+import { CURATED_EMAIL_FONTS, prepareEmailImages } from "../../services/email-campaign-sender";
+import { db } from "../../db";
 
 // ── Hoisted mock state ────────────────────────────────────────────────────────
 
@@ -52,7 +53,7 @@ const { dbQ, makeMockDb } = vi.hoisted(() => {
     const db: any = {
       select: mkChain,
       insert: mkChain,
-      update: mkChain,
+      update: vi.fn(mkChain),
       delete: () => ({ where: () => Promise.resolve([]) }),
       transaction: async (fn: any) => fn(db),
     };
@@ -148,6 +149,7 @@ vi.mock("../../services/email-campaign-sender", async (importOriginal) => {
 
 vi.mock("../../services/email-sections-renderer", () => ({
   renderEmailSections: vi.fn().mockReturnValue(""),
+  renderSectionsPreviewHtml: vi.fn().mockResolvedValue("<p>Preview sections</p>"),
   appendSectionsToBody: vi.fn((body: string, _sections: any) => body),
   reRenderSectionsHtml: vi.fn().mockResolvedValue(null),
   stripDuplicateAboutSection: vi.fn((html: string) => html),
@@ -227,6 +229,80 @@ describe("GET /api/email/saved/:id/export-html — font injection", () => {
       createdAt: new Date().toISOString(),
     };
   }
+
+  describe("POST sections/preview — unsaved font choice", () => {
+    it.each(CURATED_EMAIL_FONTS)("accepts curated font $value without saving it", async ({ value: fontFamily, stack }) => {
+      const email = makeEmailRow("Arial");
+      const original = { ...email };
+      dbQ.push([email]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview")
+        .send({ fontFamily, htmlBody: '<p style="font-family:Arial,sans-serif">Unsaved message</p>' });
+      expect(res.status).toBe(200);
+      expect(res.body.html).toContain(`font-family:${stack.replace(/"/g, "&quot;")}`);
+      expect(res.body.html).toContain("Unsaved message");
+      expect(email).toEqual(original);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it("keeps the saved font when no override is supplied", async () => {
+      dbQ.push([makeEmailRow("MetroNova")]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview").send({});
+      expect(res.status).toBe(200);
+      expect(res.body.html).toContain("MetroNovaRegular.ttf");
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it("accepts the tenant's non-curated brand body font", async () => {
+      const email = makeEmailRow("Arial");
+      dbQ.push([email], [{ fontFamily: "Inter" }]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview")
+        .send({ fontFamily: "Inter" });
+      expect(res.status).toBe(200);
+      expect(res.body.html).toContain("font-family:&quot;Inter&quot;,Arial,Helvetica,sans-serif");
+      expect(email.fontFamily).toBe("Arial");
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it("accepts an unchanged saved custom font even if the brand font has changed", async () => {
+      const email = makeEmailRow("Legacy Brand Font");
+      dbQ.push([email]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview")
+        .send({ fontFamily: "Legacy Brand Font" });
+      expect(res.status).toBe(200);
+      expect(res.body.html).toContain("font-family:&quot;Legacy Brand Font&quot;");
+      expect(email.fontFamily).toBe("Legacy Brand Font");
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects a custom font that is not the tenant's configured body font", async () => {
+      dbQ.push([makeEmailRow("Arial")], [{ fontFamily: "Inter" }]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview")
+        .send({ fontFamily: "Other Tenant Font" });
+      expect(res.status).toBe(400);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it("uses the default font for an explicit null without changing the saved font", async () => {
+      const email = makeEmailRow("MetroNova");
+      dbQ.push([email]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview")
+        .send({ fontFamily: null });
+      expect(res.status).toBe(200);
+      expect(res.body.html).toContain("Arial");
+      expect(res.body.html).not.toContain("MetroNova");
+      expect(email.fontFamily).toBe("MetroNova");
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it.each(["UnknownFont", "", "Arial; color:red", 42, {}, ["Arial"]])("rejects invalid font %j", async (fontFamily) => {
+      dbQ.push([makeEmailRow("Arial")]);
+      const res = await request(app).post("/api/email/saved/email-uuid-1/sections/preview")
+        .send({ fontFamily });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain("fontFamily");
+      expect(db.update).not.toHaveBeenCalled();
+    });
+  });
 
   // ── MetroNova ──────────────────────────────────────────────────────────────
 
