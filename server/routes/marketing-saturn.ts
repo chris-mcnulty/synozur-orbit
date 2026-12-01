@@ -112,7 +112,7 @@ import { buildPostsCsv, isOrbitDirectPost } from "../services/posts-csv-export";
 import { storeArtifact } from "../services/artifact-storage-helper";
 import { buildSocialAccountSettingsPatch } from "../services/social-account-settings";
 import { enforceMinimumFontSize, normalizeFontFamily, wrapResponsiveDocument, prepareEmailImages, hardenCtaButtons, CURATED_EMAIL_FONTS, buildFontStack, buildFontHeadCss, getFontWarning } from "../services/email-campaign-sender";
-import { emailBlocksSchema, emailBlockTemplateInputSchema, emailBlockTemplateRenameSchema } from "@shared/email-blocks";
+import { emailBlocksSchema, emailBlockTemplateInputSchema, emailBlockTemplateRenameSchema, emailBlockTemplateBlocksSchema } from "@shared/email-blocks";
 import { renderEmailSections, renderSectionsPreviewHtml, appendSectionsToBody, reRenderSectionsHtml, resolveEmailBlocks, stripDuplicateAboutSection, type SectionEvent, type SectionPost } from "../services/email-sections-renderer";
 import * as websiteMcp from "../services/website-mcp-client";
 import {
@@ -5708,6 +5708,25 @@ Structure your response using these exact delimiters:
       if (err?.code === "23505") return res.status(409).json({ error: "A template with that name already exists" });
       throw err;
     }
+  });
+
+  // Replace a template's blocks with the editor's current blocks (name kept).
+  app.put("/api/email/block-templates/:id/blocks", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    if (denyReadOnly(ctx, res)) return;
+    const parsed = emailBlockTemplateBlocksSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map(i => i.message).join("; ") });
+    const [row] = await db.update(emailBlockTemplates)
+      .set({ blocks: parsed.data.blocks, updatedAt: new Date() })
+      .where(and(
+        eq(emailBlockTemplates.id, req.params.id),
+        eq(emailBlockTemplates.tenantDomain, ctx.tenantDomain),
+        eq(emailBlockTemplates.marketId, ctx.marketId),
+      ))
+      .returning();
+    if (!row) return res.status(404).json({ error: "Not found" });
+    res.json(row);
   });
 
   app.delete("/api/email/block-templates/:id", async (req, res) => {
