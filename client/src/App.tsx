@@ -104,10 +104,11 @@ function GlobalAdminOnly({ children }: { children: React.ReactNode }) {
 }
 
 /** Redirect that carries the current query string over, plus/overriding `set`. */
-function RedirectKeepingQuery({ to, set }: { to: string; set: Record<string, string> }) {
+function RedirectKeepingQuery({ to, set = {} }: { to: string; set?: Record<string, string> }) {
   const params = new URLSearchParams(useSearch());
   for (const [key, value] of Object.entries(set)) params.set(key, value);
-  return <Redirect to={`${to}?${params.toString()}`} />;
+  const qs = params.toString();
+  return <Redirect to={qs ? `${to}?${qs}` : to} />;
 }
 
 function ProductFeaturesRedirect() {
@@ -224,7 +225,9 @@ function Router() {
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
       <Route path="/app/marketing/subscription-types">{() => <PageFeatureGate featureKey="directEmailDelivery" label="Email Subscriptions" description="Manage subscription types and recipient preferences. Upgrade to unlock this feature."><SubscriptionTypesPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/editorial-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "briefs" }} />}</Route>
-      <Route path="/app/marketing/marketing-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "calendar" }} />}</Route>
+      {/* Calendar is Schedule's default view, and this page's own ?view=calendar|backlog
+          must survive the redirect, so no view is set here. */}
+      <Route path="/app/marketing/marketing-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" />}</Route>
       <Route path="/app/marketing/performance" component={MarketingPerformancePage} />
       <Route path="/app/marketing/content-library">{() => <PageFeatureGate featureKey="contentLibrary" label="Digital/Web Assets" description="Manage URLs, articles, and web-based content assets. Upgrade to unlock this feature."><ContentLibraryPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/brand-library">{() => <PageFeatureGate featureKey="brandLibrary" label="Visual/Brand Assets" description="Manage approved images, logos, and visual brand identity. Upgrade to unlock this feature."><BrandLibraryPage /></PageFeatureGate>}</Route>

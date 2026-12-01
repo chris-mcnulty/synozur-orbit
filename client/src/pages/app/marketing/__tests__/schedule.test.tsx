@@ -37,6 +37,13 @@ describe("Schedule page", () => {
     expect(screen.getByRole("tab", { name: /Calendar/ }).getAttribute("aria-selected")).toBe("true");
   });
 
+  it("opens Calendar for the old Content Calendar's own ?view=backlog, leaving it in place", () => {
+    window.history.replaceState(null, "", "/app/marketing/schedule?view=backlog");
+    render(<SchedulePage />);
+    expect(screen.getByTestId("view-calendar")).toBeTruthy();
+    expect(window.location.search).toBe("?view=backlog");
+  });
+
   it("opens the view named in ?view= (old URLs redirect here with it)", () => {
     window.history.replaceState(null, "", "/app/marketing/schedule?view=briefs&brief=b1");
     render(<SchedulePage />);
