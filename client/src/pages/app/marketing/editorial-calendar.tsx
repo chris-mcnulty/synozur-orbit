@@ -290,11 +290,11 @@ export default function EditorialCalendarPage() {
   // Honor a ?campaignId=<id> deep link (e.g. from the campaign interview /
   // marketing calendar) — scope the visible briefs to that campaign. Also drives
   // the campaign review surface (counts + bulk finalize). null = all campaigns.
-  // Shared with every Schedule view via ?campaignId= (null = all campaigns;
-  // the Queue's "standalone" choice has no brief equivalent, so it shows all).
+  // Shared with every Schedule view via ?campaignId=; Standalone means
+  // briefs that are not assigned to any campaign.
   const [scheduleCampaign, setScheduleCampaign] = useScheduleCampaignFilter();
   const campaignFilter: string | null =
-    scheduleCampaign === "all" || scheduleCampaign === "standalone" ? null : scheduleCampaign;
+    scheduleCampaign === "all" ? null : scheduleCampaign;
   const setCampaignFilter = (next: string | null) => setScheduleCampaign(next);
   // Honor a ?calendar=<id> deep link — scope the visible briefs to that
   // editorial calendar. null = all calendars.
@@ -449,7 +449,7 @@ export default function EditorialCalendarPage() {
   const visibleBriefs = briefs.filter((b) => {
     if (!showAll && !activeOnly(b)) return false;
     if (calendarFilter && b.calendarId !== calendarFilter) return false;
-    if (campaignFilter && b.campaignId !== campaignFilter) return false;
+    if (campaignFilter === "standalone" ? !!b.campaignId : campaignFilter && b.campaignId !== campaignFilter) return false;
     if (formatFilter && b.format !== formatFilter) return false;
     return true;
   });
@@ -1307,6 +1307,7 @@ export default function EditorialCalendarPage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__all__">All campaigns</SelectItem>
+                      <SelectItem value="standalone">Standalone</SelectItem>
                       {(() => {
                         const active = (campaignOptions ?? []).filter((c) => c.status === "active" || c.status === "draft");
                         const closed = (campaignOptions ?? []).filter((c) => c.status !== "active" && c.status !== "draft");
@@ -1330,7 +1331,7 @@ export default function EditorialCalendarPage() {
                   </Select>
                   {campaignFilter && (
                     <span className="text-sm text-muted-foreground" data-testid="text-campaign-scope-count">
-                      {visibleBriefs.length} piece{visibleBriefs.length === 1 ? "" : "s"} in this campaign
+                      {visibleBriefs.length} piece{visibleBriefs.length === 1 ? "" : "s"} {campaignFilter === "standalone" ? "with no campaign" : "in this campaign"}
                     </span>
                   )}
                 </div>
@@ -1381,7 +1382,7 @@ export default function EditorialCalendarPage() {
                   {visibleBriefs.length} brief{visibleBriefs.length === 1 ? "" : "s"}
                   {campaignFilter && (
                     <span className="text-muted-foreground">
-                      {" "}· {(campaignOptions ?? []).find((c) => c.id === campaignFilter)?.name ?? "campaign"}
+                      {" "}· {campaignFilter === "standalone" ? "Standalone" : (campaignOptions ?? []).find((c) => c.id === campaignFilter)?.name ?? "campaign"}
                     </span>
                   )}{" "}
                   · funnel mix

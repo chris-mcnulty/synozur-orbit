@@ -792,7 +792,8 @@ export default function MarketingCalendarPage() {
   const [pendingDrop, setPendingDrop] = useState<{ descriptors: { type: string; id: string }[]; dateKey: string } | null>(null);
 
   // ── Backlog state ──
-  const [backlogFilters, setBacklogFilters] = personalViews.field("backlogFilters");
+  const [savedBacklogFilters, setBacklogFilters] = personalViews.field("backlogFilters");
+  const backlogFilters = { ...savedBacklogFilters, campaignId: scheduleCampaign };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDate, setBulkDate] = useState("");
   const [assignKind, setAssignKind] = useState<AssignmentKind>("campaign");
@@ -832,7 +833,8 @@ export default function MarketingCalendarPage() {
   }, [range, filters, batchDrill]);
 
   // The backlog query returns ONLY unscheduled drafts, tenant-wide, with no
-  // calendar filters applied — the backlog has its own independent filters.
+  // date filters applied. Campaign scope is shared with all Schedule views;
+  // the backlog's other filters remain independent.
   const backlogUrl = "/api/marketing-calendar?unscheduledOnly=true";
 
   const { data: items = [], isLoading } = useQuery<CalendarItem[]>({
@@ -1014,7 +1016,7 @@ export default function MarketingCalendarPage() {
     });
   };
 
-  // Apply the backlog's own client-side filters (independent of the calendar).
+  // Campaign scope follows Schedule; other backlog filters stay independent.
   const filteredBacklog = useMemo(() => {
     return backlogItems.filter((it) => {
       if (!matchesTypeFilter(it, typeFilter)) return false;
@@ -1560,6 +1562,7 @@ export default function MarketingCalendarPage() {
             filterOpts={filterOpts}
             backlogFilters={backlogFilters}
             setBacklogFilters={setBacklogFilters}
+            setCampaignFilter={setScheduleCampaign}
             typeFilter={typeFilter}
             setTypeFilter={setTypeFilter}
             selected={selected}
@@ -2800,7 +2803,7 @@ interface BacklogFilterState {
 }
 
 function BacklogPanel({
-  items, totalCount, isLoading, filterOpts, backlogFilters, setBacklogFilters, typeFilter, setTypeFilter,
+  items, totalCount, isLoading, filterOpts, backlogFilters, setBacklogFilters, setCampaignFilter, typeFilter, setTypeFilter,
   selected, toggleSelected, clearSelection, setSelected, itemKey, onSelect,
   bulkDate, setBulkDate, assignKind, setAssignKind, assignValue, setAssignValue, runBulk, bulkBusy,
 }: {
@@ -2810,6 +2813,7 @@ function BacklogPanel({
   filterOpts?: FilterOptions;
   backlogFilters: BacklogFilterState;
   setBacklogFilters: Dispatch<SetStateAction<BacklogFilterState>>;
+  setCampaignFilter: (value: string) => void;
   typeFilter: string;
   setTypeFilter: (v: string) => void;
   selected: Set<string>;
@@ -2849,14 +2853,15 @@ function BacklogPanel({
         Unscheduled drafts across social, email, and content. Select items to schedule, approve, assign, or discard them in bulk.
       </p>
 
-      {/* Backlog filters — these filter only the unscheduled backlog list below, not the calendar grid above */}
+      {/* Campaign is shared across Schedule; other filters affect only this list. */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted-foreground font-medium">Backlog filters:</span>
         <TypeFilterSelect value={typeFilter} onChange={setTypeFilter} filterOpts={filterOpts} testid="select-backlog-type" />
-        <Select value={backlogFilters.campaignId} onValueChange={(v) => setBacklogFilters((f) => ({ ...f, campaignId: v }))}>
+        <Select value={backlogFilters.campaignId} onValueChange={setCampaignFilter}>
           <SelectTrigger className="h-8 w-[150px]" data-testid="select-backlog-campaign"><SelectValue placeholder="Campaign" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All campaigns</SelectItem>
+            <SelectItem value={STANDALONE_CAMPAIGN}>Standalone</SelectItem>
             {filterOpts?.campaigns.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
           </SelectContent>
         </Select>
@@ -2890,7 +2895,7 @@ function BacklogPanel({
               variant="ghost"
               size="sm"
               className="h-7 px-2"
-              onClick={() => { setTypeFilter("all"); setBacklogFilters({ campaignId: "all", solutionAreaId: "all", conferenceId: "all", status: "all" }); }}
+              onClick={() => { setTypeFilter("all"); setCampaignFilter("all"); setBacklogFilters({ campaignId: "all", solutionAreaId: "all", conferenceId: "all", status: "all" }); }}
               data-testid="button-backlog-clear-filters"
             >
               <X className="mr-1 h-3 w-3" /> Clear all

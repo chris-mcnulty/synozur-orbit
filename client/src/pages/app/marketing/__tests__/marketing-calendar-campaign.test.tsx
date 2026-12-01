@@ -16,6 +16,11 @@ import MarketingCalendarPage from "../marketing-calendar";
 
 const storageKey = viewStorageKey({ userId: "u", tenantId: "t", marketId: "m", surface: "marketing-calendar" });
 const requests: string[] = [];
+const backlogRows = [
+  { id: "alpha", type: "email", title: "Alpha draft", campaignId: "camp-a", date: null, lifecycle: "draft" },
+  { id: "bravo", type: "email", title: "Bravo draft", campaignId: "camp-b", date: null, lifecycle: "draft" },
+  { id: "solo", type: "email", title: "Standalone draft", campaignId: null, date: null, lifecycle: "draft" },
+];
 type Filters = typeof calendarViewDefaults.filters;
 const state = (filters: Partial<Filters>) => ({ ...calendarViewDefaults, filters: { ...calendarViewDefaults.filters, ...filters } });
 function seed(last: Partial<Filters>, views: Array<{ id: string; name: string; filters: Partial<Filters> }> = []) {
@@ -47,6 +52,7 @@ beforeEach(() => {
     const url = String(input);
     requests.push(url);
     let data: unknown = [];
+    if (url.includes("unscheduledOnly=true")) data = backlogRows;
     if (url === "/api/context") data = { activeTenantId: "t", activeMarketId: "m" };
     else if (url === "/api/marketing-calendar/filters") data = {
       campaigns: [{ id: "camp-a", name: "Alpha" }, { id: "camp-b", name: "Bravo" }],
@@ -58,6 +64,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Calendar campaign filter shared through ?campaignId=", () => {
+  it("scopes Backlog to the shared campaign and follows scope changes", async () => {
+    mount("/app/marketing/schedule?view=backlog&campaignId=camp-a");
+    await screen.findByTestId("backlog-row-alpha");
+    expect(screen.queryByTestId("backlog-row-bravo")).toBeNull();
+    expect(screen.queryByTestId("backlog-row-solo")).toBeNull();
+    expect(screen.getByTestId("select-backlog-campaign").textContent).toContain("Alpha");
+    act(() => { window.history.replaceState(null, "", "/app/marketing/schedule?view=backlog&campaignId=standalone"); });
+    await screen.findByTestId("backlog-row-solo");
+    expect(screen.queryByTestId("backlog-row-alpha")).toBeNull();
+    expect(screen.getByTestId("select-backlog-campaign").textContent).toContain("Standalone");
+    fireEvent.click(screen.getByTestId("button-backlog-clear-filters"));
+    await screen.findByTestId("backlog-row-bravo");
+    expect(campaignParam()).toBeNull();
+  });
   it("keeps Standalone (no campaign) instead of resetting it to All", async () => {
     mount("/app/marketing/schedule?campaignId=standalone");
     await optionsLoaded();
