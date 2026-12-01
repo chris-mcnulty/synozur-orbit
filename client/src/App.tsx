@@ -66,7 +66,8 @@ import PlanningHubPage from "@/pages/app/marketing/planning-hub";
 import SocialAccountsPage from "@/pages/app/marketing/social-accounts";
 import ComposerPage from "@/pages/app/marketing/composer";
 import SendsPage from "@/pages/app/marketing/sends";
-import SubscriptionTypesPage from "@/pages/app/marketing/subscription-types";
+import AudiencesPage from "@/pages/app/marketing/audiences";
+import { AUDIENCES_PATH } from "@/lib/audiences";
 import BrowserExtensionPage from "@/pages/app/marketing/browser-extension";
 import PersonasPage from "@/pages/app/marketing/personas";
 import MarketSegmentsPage from "@/pages/app/marketing/market-segments";
@@ -101,6 +102,20 @@ function GlobalAdminOnly({ children }: { children: React.ReactNode }) {
   if (loading) return null;
   if (!user || user.role !== "Global Admin") return <NotFound />;
   return <>{children}</>;
+}
+
+/**
+ * For a page whose ?tab= values moved elsewhere: redirect those tabs to their
+ * new page (keeping the rest of the query) and render the page otherwise.
+ */
+function MovedTabs({ moved, children }: { moved: Record<string, { to: string; tab?: string }>; children: React.ReactNode }) {
+  const params = new URLSearchParams(useSearch());
+  const target = moved[params.get("tab") ?? ""];
+  if (!target) return <>{children}</>;
+  if (target.tab) params.set("tab", target.tab);
+  else params.delete("tab");
+  const qs = params.toString();
+  return <Redirect to={qs ? `${target.to}?${qs}` : target.to} />;
 }
 
 /** Redirect that carries the current query string over, plus/overriding `set`. */
@@ -223,7 +238,10 @@ function Router() {
       <Route path="/app/marketing/messaging-framework"><Redirect to={companyWorkspaceHref("messaging")} /></Route>
       <Route path="/app/marketing/social-posts"><Redirect to="/app/marketing/campaigns" /></Route>
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
-      <Route path="/app/marketing/subscription-types">{() => <PageFeatureGate featureKey="directEmailDelivery" label="Email Subscriptions" description="Manage subscription types and recipient preferences. Upgrade to unlock this feature."><SubscriptionTypesPage /></PageFeatureGate>}</Route>
+      {/* Audiences & Consent: audiences, subscriptions and suppressions, which were
+          split across Contacts, Email Sends, Subscription Types and Settings. */}
+      <Route path="/app/marketing/audiences">{() => <PageFeatureGate featureKey="marketingContacts" label="Audiences & Consent" description="Audiences, subscription preferences and suppressions in one place. Upgrade to unlock this feature."><AudiencesPage /></PageFeatureGate>}</Route>
+      <Route path="/app/marketing/subscription-types">{() => <RedirectKeepingQuery to={AUDIENCES_PATH} set={{ tab: "subscriptions" }} />}</Route>
       <Route path="/app/marketing/editorial-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "briefs" }} />}</Route>
       {/* Calendar is Schedule's default view, and this page's own ?view=calendar|backlog
           must survive the redirect, so no view is set here. */}
@@ -241,16 +259,16 @@ function Router() {
       <Route path="/app/marketing/social-accounts" component={SocialAccountsPage} />
       <Route path="/app/marketing/composer" component={ComposerPage} />
       <Route path="/app/marketing/calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "social" }} />}</Route>
-      <Route path="/app/marketing/sends">{() => <SendsPage />}</Route>
+      <Route path="/app/marketing/sends">{() => <MovedTabs moved={{ lists: { to: AUDIENCES_PATH }, suppressions: { to: AUDIENCES_PATH, tab: "suppressions" } }}><SendsPage /></MovedTabs>}</Route>
       <Route path="/app/marketing/browser-extension" component={BrowserExtensionPage} />
       <Route path="/app/marketing/personas">{() => <PageFeatureGate featureKey="personaBuilder" label="Persona & ICP Builder" description="Define buyer personas and inject audience context. Upgrade to unlock this feature."><PersonasPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/market-segments">{() => <PageFeatureGate featureKey="marketSegments" label="Market Segments" description="Quantified market segments with AI-estimated TAM/SAM, priority ranking, and Needs Maps. Upgrade to unlock this feature."><MarketSegmentsPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/opportunity-matrix">{() => <PageFeatureGate featureKey="opportunityMatrix" label="GTM Opportunity Matrix" description="Rank where to focus GTM first: segments × needs × channels scored on ROI, with whitespace detection. Upgrade to unlock this feature."><OpportunityMatrixPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/market-studies/:id">{() => <PageFeatureGate featureKey="marketStudyWizard" label="Market Study Wizard" description="End-to-end market study from a brief or URL: segments, TAM/SAM, opportunity matrix, and executive summary. Upgrade to unlock this feature."><MarketStudyDetailPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/market-studies">{() => <PageFeatureGate featureKey="marketStudyWizard" label="Market Study Wizard" description="End-to-end market study from a brief or URL: segments, TAM/SAM, opportunity matrix, and executive summary. Upgrade to unlock this feature."><MarketStudiesPage /></PageFeatureGate>}</Route>
-      <Route path="/app/marketing/contacts">{() => <PageFeatureGate featureKey="marketingContacts" label="Marketing Contacts" description="First-party contact database with lifecycle stages and activity timeline. Upgrade to unlock this feature."><ContactsPage /></PageFeatureGate>}</Route>
+      <Route path="/app/marketing/contacts">{() => <MovedTabs moved={{ audiences: { to: AUDIENCES_PATH } }}><PageFeatureGate featureKey="marketingContacts" label="Marketing Contacts" description="First-party contact database with lifecycle stages and activity timeline. Upgrade to unlock this feature."><ContactsPage /></PageFeatureGate></MovedTabs>}</Route>
       <Route path="/app/marketing/lead-scoring">{() => <PageFeatureGate featureKey="marketingContacts" label="Lead Scoring" description="Rule-based lead scoring with lifecycle stage transitions. Upgrade to unlock this feature."><LeadScoringPage /></PageFeatureGate>}</Route>
-      <Route path="/app/marketing/segments">{() => <Redirect to="/app/marketing/contacts?tab=audiences" />}</Route>
+      <Route path="/app/marketing/segments">{() => <Redirect to={AUDIENCES_PATH} />}</Route>
       <Route path="/app/marketing/workflows">{() => <PageFeatureGate featureKey="marketingWorkflows" label="Marketing Workflows" description="Multi-step automation sequences with enrollment triggers, email sends, waits, and branches. Upgrade to unlock this feature."><WorkflowsPage /></PageFeatureGate>}</Route>
       {/* Marketing Projects (formerly "Marketing Planner" at /app/marketing-planner). */}
       <Route path="/app/marketing/projects" component={MarketingPlannerPage} />

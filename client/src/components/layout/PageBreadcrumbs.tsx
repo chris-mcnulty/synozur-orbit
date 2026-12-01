@@ -40,6 +40,7 @@ const STATIC_ROUTE_LABELS: Record<string, string> = {
   "/app/marketing/gtm-plan": "GTM Plan",
   "/app/marketing/personas": "Personas",
   "/app/marketing/contacts": "Contacts",
+  "/app/marketing/audiences": "Audiences & Consent",
   "/app/marketing/lead-scoring": "Lead Scoring",
   "/app/marketing/workflows": "Workflows",
   "/app/marketing/projects": "Marketing Projects",

@@ -12,6 +12,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
 import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
 import { Lock, Send, ListPlus, Users, Ban, Trash2, Plus, AlertTriangle, ChevronDown, ChevronRight, Download, Pencil, Check, X } from "lucide-react";
+import { Link } from "wouter";
+import { audiencesHref } from "@/lib/audiences";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -132,7 +134,13 @@ async function readSendListJson<T>(response: Response, expected: string): Promis
   return value as T;
 }
 
-export default function SendsPage({ embeddedListManager = false }: { embeddedListManager?: boolean }) {
+/**
+ * Email Sends: delivery history and sender identities. Recipient lists and
+ * suppressions belong to Audiences & Consent, which embeds this page with
+ * `embeddedTab` to show just one of them.
+ */
+export default function SendsPage({ embeddedTab }: { embeddedTab?: "lists" | "suppressions" }) {
+  const embeddedListManager = !!embeddedTab;
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -140,9 +148,9 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
   const PageShell = embeddedListManager ? Fragment : AppLayout;
 
   const [tab, setTab] = useState<SendsTab>(() => {
-    if (embeddedListManager) return "lists";
+    if (embeddedTab) return embeddedTab;
     const requested = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
-    if (requested === "lists" || requested === "senders" || requested === "suppressions") return requested;
+    if (requested === "senders") return requested;
     return "sends";
   });
   const [drilldownSendId, setDrilldownSendId] = useState<string | null>(null);
@@ -477,19 +485,22 @@ export default function SendsPage({ embeddedListManager = false }: { embeddedLis
 
   return (
     <PageShell>
-      <div className={embeddedListManager ? "p-4 space-y-4" : "p-6 max-w-7xl mx-auto space-y-6"}>
+      <div className={embeddedTab === "lists" ? "p-4 space-y-4" : embeddedTab ? "space-y-4" : "p-6 max-w-7xl mx-auto space-y-6"}>
         {!embeddedListManager && <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Send className="w-6 h-6" /> Email Sends
           </h1>
-          <p className="text-muted-foreground text-sm mt-1">Track campaign deliveries, manage recipient lists, and review suppressions.</p>
+          <p className="text-muted-foreground text-sm mt-1">
+            Track campaign deliveries and manage sender addresses. Recipient lists and suppressions are in{" "}
+            <Link href={audiencesHref()} className="text-primary hover:underline" data-testid="link-audiences-consent">Audiences &amp; Consent</Link>.
+          </p>
         </div>}
 
         <Tabs value={tab} onValueChange={(v) => setTab(v as SendsTab)}>
           <TabsList>
             {!embeddedListManager && <TabsTrigger value="sends" data-testid="tab-sends"><Send className="w-3.5 h-3.5 mr-1.5" />Sends ({sends.length})</TabsTrigger>}
-            <TabsTrigger value="lists" data-testid="tab-lists"><Users className="w-3.5 h-3.5 mr-1.5" />Recipient Lists ({lists.length})</TabsTrigger>
-            {!embeddedListManager && <TabsTrigger value="suppressions" data-testid="tab-suppressions"><Ban className="w-3.5 h-3.5 mr-1.5" />Suppressions ({suppressions.length})</TabsTrigger>}
+            {embeddedTab === "lists" && <TabsTrigger value="lists" data-testid="tab-lists"><Users className="w-3.5 h-3.5 mr-1.5" />Recipient Lists ({lists.length})</TabsTrigger>}
+            {embeddedTab === "suppressions" && <TabsTrigger value="suppressions" data-testid="tab-suppressions"><Ban className="w-3.5 h-3.5 mr-1.5" />Suppressions ({suppressions.length})</TabsTrigger>}
             {!embeddedListManager && <TabsTrigger value="senders" data-testid="tab-senders"><Send className="w-3.5 h-3.5 mr-1.5" />Senders ({senderIdentities.length})</TabsTrigger>}
           </TabsList>
 

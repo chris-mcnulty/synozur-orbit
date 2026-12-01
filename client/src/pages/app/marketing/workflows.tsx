@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import AppLayout from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { apiRequest } from "@/lib/queryClient";
+import { AudienceSelect, useAudiences } from "@/components/marketing/AudienceSelect";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus,
@@ -106,9 +107,15 @@ const STEP_LABELS: Record<string, string> = {
   notify: "Send Notification",
 };
 
-function triggerLabel(trigger: any): string {
+/** Audience id → name, so triggers show the audience rather than its id. */
+function useAudienceNames(): Map<string, string> {
+  const { data = [] } = useAudiences();
+  return useMemo(() => new Map(data.map((a) => [a.id, a.name])), [data]);
+}
+
+function triggerLabel(trigger: any, audienceNames?: Map<string, string>): string {
   if (!trigger) return "Manual";
-  if (trigger.type === "segment_membership") return `Segment: ${trigger.segmentId ?? "—"}`;
+  if (trigger.type === "segment_membership") return `Audience: ${(trigger.segmentId && audienceNames?.get(trigger.segmentId)) ?? trigger.segmentId ?? "—"}`;
   if (trigger.type === "contact_event") return `Event: ${trigger.eventType ?? "any"}`;
   if (trigger.type === "lead_score_threshold") return `Lead Score ${trigger.direction} ${trigger.threshold}`;
   return "Manual";
@@ -384,6 +391,7 @@ function WorkflowDetail({
   workflowId: string;
   onBack: () => void;
 }) {
+  const audienceNames = useAudienceNames();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [addStepOpen, setAddStepOpen] = useState(false);
@@ -582,7 +590,7 @@ function WorkflowDetail({
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Trigger</p>
-                <p className="text-sm font-medium">{triggerLabel(wf.triggerJson)}</p>
+                <p className="text-sm font-medium">{triggerLabel(wf.triggerJson, audienceNames)}</p>
               </div>
             </CardContent>
           </Card>
@@ -708,7 +716,7 @@ function WorkflowDetail({
             <CardContent className="pt-4 space-y-3">
               <div>
                 <p className="text-xs text-muted-foreground">Trigger</p>
-                <p className="text-sm">{triggerLabel(wf.triggerJson)}</p>
+                <p className="text-sm">{triggerLabel(wf.triggerJson, audienceNames)}</p>
               </div>
               <Separator />
               <div>
@@ -900,6 +908,7 @@ function NurtureWizardDialog({
   onOpenChange: (v: boolean) => void;
   onCreated: (workflowId: string) => void;
 }) {
+  const audienceNames = useAudienceNames();
   const { toast } = useToast();
   const [wizardStep, setWizardStep] = useState(0);
   // Step 0: pick template
@@ -1147,21 +1156,13 @@ function NurtureWizardDialog({
                   <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="manual">Manual (enroll contacts by hand)</SelectItem>
-                    <SelectItem value="segment_membership">Segment membership</SelectItem>
+                    <SelectItem value="segment_membership">Joins an audience</SelectItem>
                     <SelectItem value="contact_event">Contact event</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               {triggerType === "segment_membership" && (
-                <div>
-                  <Label>Segment ID</Label>
-                  <Input
-                    className="mt-1"
-                    placeholder="Paste segment ID…"
-                    value={segmentId}
-                    onChange={(e) => setSegmentId(e.target.value)}
-                  />
-                </div>
+                <AudienceSelect id="wizard-audience" value={segmentId} onChange={setSegmentId} testId="select-wizard-audience" />
               )}
               <Separator />
               <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">AI email context (optional)</p>
@@ -1261,7 +1262,7 @@ function NurtureWizardDialog({
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-muted-foreground w-24">Trigger</span>
                     <span className="text-sm">
-                      {triggerType === "segment_membership" ? `Segment ${segmentId || "(unset)"}` : triggerType === "contact_event" ? "Contact event" : "Manual"}
+                      {triggerType === "segment_membership" ? triggerLabel({ type: "segment_membership", segmentId: segmentId || "(unset)" }, audienceNames) : triggerType === "contact_event" ? "Contact event" : "Manual"}
                     </span>
                   </div>
                 </CardContent>
@@ -1347,6 +1348,7 @@ function WorkflowCard({
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
+  const audienceNames = useAudienceNames();
   return (
     <Card
       className="cursor-pointer hover:border-primary/50 transition-colors"
@@ -1366,7 +1368,7 @@ function WorkflowCard({
           )}
           <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
             <span className="flex items-center gap-1">
-              <Zap className="w-3 h-3" />{triggerLabel(wf.triggerJson)}
+              <Zap className="w-3 h-3" />{triggerLabel(wf.triggerJson, audienceNames)}
             </span>
             <span className="flex items-center gap-1">
               <ListTree className="w-3 h-3" />{wf.stepCount} step{wf.stepCount !== 1 ? "s" : ""}
@@ -1695,7 +1697,7 @@ export default function WorkflowsPage() {
                 <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="manual">Manual (enroll contacts by hand)</SelectItem>
-                  <SelectItem value="segment_membership">Segment membership</SelectItem>
+                  <SelectItem value="segment_membership">Joins an audience</SelectItem>
                   <SelectItem value="contact_event">Contact event</SelectItem>
                   <SelectItem value="lead_score_threshold">Lead score threshold</SelectItem>
                 </SelectContent>
@@ -1703,14 +1705,7 @@ export default function WorkflowsPage() {
             </div>
 
             {formTriggerType === "segment_membership" && (
-              <div>
-                <Label>Segment ID</Label>
-                <Input
-                  placeholder="Paste segment ID…"
-                  value={formSegmentId}
-                  onChange={(e) => setFormSegmentId(e.target.value)}
-                />
-              </div>
+              <AudienceSelect id="workflow-audience" value={formSegmentId} onChange={setFormSegmentId} testId="select-workflow-audience" />
             )}
             {formTriggerType === "contact_event" && (
               <div>

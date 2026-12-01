@@ -291,7 +291,7 @@ export default function AudienceMembersPanel({ legacyGroupsManager }: { legacyGr
         </DialogContent>
       </Dialog>
     </div>
-    <section id="legacy-recipient-lists" className="mt-6 rounded-lg border bg-background"><SendsPage embeddedListManager /></section>
+    <section id="legacy-recipient-lists" className="mt-6 rounded-lg border bg-background"><SendsPage embeddedTab="lists" /></section>
     {legacyGroupsQuery.data && legacyGroupsQuery.data.length > 0 && <details open={new URLSearchParams(window.location.search).has("legacyAudience") || undefined} className="mt-4 rounded-lg border bg-background p-4">
       <summary className="cursor-pointer select-none text-sm font-medium">Earlier saved contact groups <span className="ml-1 text-xs font-normal text-muted-foreground">({legacyGroupsQuery.data.length})</span></summary>
       <div className="mt-4">{legacyGroupsManager}</div>
