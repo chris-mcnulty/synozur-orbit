@@ -47,6 +47,17 @@ describe("BrandColorsCard", () => {
     expect((screen.getByTestId("button-save-brand-colors") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("doesn't offer to save over colors that failed to load", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET" });
+      return { ok: false, json: async () => ({}) };
+    }));
+    mount();
+    expect(await screen.findByTestId("brand-colors-load-error")).toBeTruthy();
+    expect((screen.getByTestId("button-save-brand-colors") as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
   it("is read-only for people who aren't admins", async () => {
     state.role = "Standard User";
     mount();
