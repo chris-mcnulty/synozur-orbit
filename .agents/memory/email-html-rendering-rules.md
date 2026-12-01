@@ -29,3 +29,10 @@ Generated bodies must use `width:100%;max-width:560px` wrappers; the repair pipe
 ## Click tracking
 Orbit's HTTPS `/r/` links carry `?e=<recipient unsubscribe token>` per recipient; SendGrid click tracking is off when Orbit wrapping succeeded (its branded link was HTTP-only). Attribution requires the recipient's tenant to match the link's tenant and shares first-click logic with the SendGrid webhook so clicks are never double-counted.
 SendGrid branded link fix (Nov 2026, user decision): use SendGrid Auto SSL for Link Branding (DNS `_acme-challenge` CNAME + `_cf-custom-hostname` TXT), not a self-built Cloudflare proxy. Once it is HTTPS, keep account click tracking on as the fallback for sends where Orbit wrapping fails.
+
+## Selected email font wins over pasted formatting
+Treat the email's selected Body Font as authoritative across pasted and manually edited paragraphs, while preserving their wording, color, size and layout.
+
+**Why:** The user explicitly requested font consistency after editing made the body alternate between Avenir and Arial. Preserving clipboard typography must not override their chosen brand font.
+
+**How to apply:** Use the same normalization in editing and outbound rendering. Font changes must retain unsaved visual edits. Distinguish actual client web-font limitations from inconsistent overrides within one message.

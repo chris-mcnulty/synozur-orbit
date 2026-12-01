@@ -231,3 +231,17 @@ mtime_ms = 1795730291935
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:4bc92ae4-16a8-4580-8f70-f19fac0c101f/6ec2f58d-0cc8-4d09-aefb-f547a14410c0/6dc0d7aa-4be6-4ad7-ba9f-4ad19262f8e9"
 storage_version_token = "1795730317339027"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "N_LvThA6fat0ptTzUrH02"
+uri = "file://generated-artifacts/email-font-verification/roundtable-email-paste.txt"
+type = "text"
+title = "Corrected email HTML — ready to paste"
+description = "Complete HTML for your existing message. Avenir Next LT Pro is applied consistently; wording, image paths and layout are preserved. The malformed Save your seat link syntax is corrected without changing its destination."
+logical_id = "f4fbc266-2f6e-4a30-9aef-7c3f2b70dc55"
+content_hash = "sha256:e4f6f8bddf2225dc8687143e15eddaae3d831cc319df7f4b155d7ca943096f98"
+size = 12150
+mtime_ms = 1796086213353
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:4bc92ae4-16a8-4580-8f70-f19fac0c101f/f4fbc266-2f6e-4a30-9aef-7c3f2b70dc55/fc0d81b6-dc48-492a-9d20-b54806d43ec2"
+storage_version_token = "1796086327675638"
+content_type = "text/plain"
