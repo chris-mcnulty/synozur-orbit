@@ -135,8 +135,8 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
         { label: "Positioning Map", icon: Map, href: "/app/positioning-map", section: "Insights" },
         { label: "Visualizations", icon: BarChart2, href: "/app/insights/visualizations", section: "Insights" },
         { label: "Outcomes & Orbit Score", icon: Gauge, href: "/app/insights/outcomes", section: "Insights", description: "ROI dashboard: Orbit Score, GA4 analytics, and outcome trends." },
-        { label: "Data Sources", icon: Database, href: "/app/data-sources", section: "Sources" },
-        { label: "Intelligence Health", icon: RefreshCw, href: "/app/refresh-center", section: "Sources" },
+        // Data Sources and Intelligence Health are one page now (old URLs redirect).
+        { label: "Sources & Freshness", icon: Database, href: "/app/sources", section: "Sources", description: "What feeds your intelligence and how fresh it is; refresh sources and follow jobs." },
         { label: "Documents", icon: BookOpen, href: "/app/documents", section: "Sources" },
       ],
     },
@@ -285,6 +285,7 @@ const RESEARCH_PREFIXES = [
   "/app/activity",
   "/app/intelligence",
   "/app/positioning-map",
+  "/app/sources",
   "/app/data-sources",
   "/app/refresh-center",
   "/app/insights",

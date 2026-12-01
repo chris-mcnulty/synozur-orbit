@@ -48,7 +48,7 @@ import AppAbout from "@/pages/app/about";
 import SupportPage from "@/pages/app/support";
 import AppChangelogPage from "@/pages/app/changelog";
 import AppRoadmapPage from "@/pages/app/roadmap";
-import DataSourcesPage from "@/pages/app/data-sources";
+import SourcesPage from "@/pages/app/sources";
 import MarketingPlannerPage from "@/pages/app/marketing-planner";
 import MarketingPlanDetail from "@/pages/app/marketing-plan-detail";
 import EmailNewslettersPage from "@/pages/app/marketing/email-newsletters";
@@ -75,7 +75,6 @@ import OpportunityMatrixPage from "@/pages/app/marketing/opportunity-matrix";
 import MarketStudiesPage from "@/pages/app/marketing/market-studies";
 import MarketStudyDetailPage from "@/pages/app/marketing/market-study-detail";
 import ContactsPage from "@/pages/app/marketing/contacts";
-import RefreshCenter from "@/pages/app/refresh-center";
 import ActionItems from "@/pages/app/action-items";
 import GettingStartedPage from "@/pages/app/getting-started";
 import BriefingsPage from "@/pages/app/briefings";
@@ -200,7 +199,10 @@ function Router() {
       <Route path="/app/changelog" component={AppChangelogPage} />
       <Route path="/app/roadmap" component={AppRoadmapPage} />
       <Route path="/app/about" component={AppAbout} />
-      <Route path="/app/data-sources" component={DataSourcesPage} />
+      {/* Sources & Freshness: Data Sources + Intelligence Health as tabs.
+          The old URLs redirect (keeping their query). */}
+      <Route path="/app/sources" component={SourcesPage} />
+      <Route path="/app/data-sources">{() => <RedirectKeepingQuery to="/app/sources" set={{ tab: "sources" }} />}</Route>
       <Route path="/app/sales" component={SalesHubPage} />
       <Route path="/app/sales/win-loss">{() => <PageFeatureGate featureKey="battlecards" label="Win / Loss Analysis" description="Connect reviewed deal outcomes to your competitive intelligence."><WinLossPage /></PageFeatureGate>}</Route>
       <Route path="/app/sales/outreach">{() => <PageFeatureGate featureKey="salesOutreachCampaigns" label="Sales Outreach" description="Goal-driven outbound: prospect, score, draft in your voice, and sequence follow-ups — you approve every send. Upgrade to unlock this feature."><OutreachCampaignsPage /></PageFeatureGate>}</Route>
@@ -252,7 +254,7 @@ function Router() {
       <Route path="/app/marketing/projects/:id" component={MarketingPlanDetail} />
       <Route path="/app/marketing-planner"><Redirect to="/app/marketing/projects" /></Route>
       <Route path="/app/marketing-planner/:id" component={MarketingProjectsDetailRedirect} />
-      <Route path="/app/refresh-center" component={RefreshCenter} />
+      <Route path="/app/refresh-center">{() => <RedirectKeepingQuery to="/app/sources" set={{ tab: "refresh" }} />}</Route>
       {/* Render function (not component=) because ActionItems takes optional props. */}
       <Route path="/app/action-items">{() => <ActionItems />}</Route>
       {/* Briefings: Executive + Market intelligence + one Schedule & delivery

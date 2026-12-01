@@ -61,6 +61,7 @@ import { useLocation } from "wouter";
 import { getFullStalenessInfo } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { sourcesHref } from "@/lib/sources";
 
 interface CommandAction {
   id: string;
@@ -208,9 +209,9 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     { id: "nav-analysis", label: "Analysis", description: "Competitive analysis", icon: <BarChart2 className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("analysis"), "nav-analysis"), keywords: ["themes", "gaps"] },
     { id: "nav-action-items", label: "Action Items", description: "Recommendations & tasks", icon: <Lightbulb className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/action-items", "nav-action-items"), keywords: ["recommendations", "tasks"] },
     { id: "nav-battlecards", label: "Battle Cards", description: "Sales battlecards", icon: <Swords className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/battlecards", "nav-battlecards"), keywords: ["sales"] },
-    { id: "nav-data-sources", label: "Data Sources", description: "Manage data sources and freshness", icon: <Database className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/data-sources", "nav-data-sources"), keywords: ["freshness", "crawl"] },
+    { id: "nav-data-sources", label: "Sources & Freshness", description: "Data sources, freshness and refresh jobs", icon: <Database className="w-4 h-4" />, category: "Navigation", action: () => nav(sourcesHref("sources"), "nav-data-sources"), keywords: ["freshness", "crawl", "data sources"] },
     { id: "nav-activity", label: "Activity", description: "Recent competitor activity", icon: <Activity className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/activity", "nav-activity") },
-    { id: "nav-refresh-center", label: "Intelligence Health", description: "Refresh center", icon: <RefreshCw className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/refresh-center", "nav-refresh-center"), keywords: ["refresh", "health"] },
+    { id: "nav-refresh-center", label: "Refresh & jobs", description: "Refresh everything and follow jobs", icon: <RefreshCw className="w-4 h-4" />, category: "Navigation", action: () => nav(sourcesHref("refresh"), "nav-refresh-center"), keywords: ["refresh", "health", "intelligence health", "jobs"] },
     { id: "nav-intelligence", label: "Briefings", description: "Executive and market intelligence briefings", icon: <Brain className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/briefings", "nav-intelligence"), keywords: ["briefing", "intelligence", "executive", "digest", "schedule"] },
     { id: "nav-marketing", label: "Marketing Home", description: "Marketing overview", icon: <Megaphone className="w-4 h-4" />, category: "Navigation", action: () => nav("/app/marketing", "nav-marketing") },
     { id: "nav-messaging", label: "Messaging Framework", description: "Brand messaging strategy", icon: <MessageCircle className="w-4 h-4" />, category: "Navigation", action: () => nav(companyWorkspaceHref("messaging"), "nav-messaging") },

@@ -8,6 +8,7 @@ import { getTabMarketId } from "@/lib/tabContext";
 import { useUser } from "@/lib/userContext";
 import { useStaleIntelligence, type StaleItem } from "@/hooks/use-stale-intelligence";
 import { useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
+import { sourcesHref } from "@/lib/sources";
 
 /**
  * The one attention queue: approvals, failures, stale data, high-impact
@@ -187,12 +188,12 @@ export function useAttentionQueue() {
       },
       {
         key: "stale-sources", group: "stale", label: "Stale sources", icon: Database,
-        area: "Research", areaIcon: Telescope, tone: "amber", viewAllHref: "/app/refresh-center",
+        area: "Research", areaIcon: Telescope, tone: "amber", viewAllHref: sourcesHref("refresh"),
         items: stale.sources.map(staleRow),
       },
       {
         key: "stale-artifacts", group: "stale", label: "Outdated generated artifacts", icon: Sparkles,
-        area: "Research", areaIcon: Telescope, tone: "amber", viewAllHref: "/app/refresh-center",
+        area: "Research", areaIcon: Telescope, tone: "amber", viewAllHref: sourcesHref("refresh"),
         items: stale.artifacts.map(staleRow),
       },
       {

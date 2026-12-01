@@ -28,6 +28,7 @@ const STATIC_ROUTE_LABELS: Record<string, string> = {
   "/app/analysis": "Analysis",
   "/app/action-items": "Action Items",
   "/app/battlecards": "Battle Cards",
+  "/app/sources": "Sources & Freshness",
   "/app/data-sources": "Data Sources",
   "/app/activity": "Activity",
   "/app/refresh-center": "Intelligence Health",

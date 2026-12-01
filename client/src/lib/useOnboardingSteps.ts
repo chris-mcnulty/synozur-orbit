@@ -4,6 +4,7 @@ import { Building2, Users, Sparkles, Swords, FileText, RefreshCw } from "lucide-
 import { calculateStaleness } from "@/lib/staleness";
 import { getTabMarketId } from "@/lib/tabContext";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { sourcesHref } from "@/lib/sources";
 
 /**
  * Single source of truth for the onboarding checklist.
@@ -154,9 +155,9 @@ export function useOnboardingSteps(): OnboardingState {
       step: 6,
       label: "Keep your data fresh",
       description: "Refresh stale sources anytime",
-      detail: "Orbit works best when data is refreshed regularly. Check Data Sources to see freshness and refresh stale data anytime. Pro and Enterprise plans include automatic scheduled refreshes.",
+      detail: "Orbit works best when data is refreshed regularly. Check Sources & Freshness to see how fresh each source is and refresh stale data anytime. Pro and Enterprise plans include automatic scheduled refreshes.",
       complete: allDataFresh,
-      href: "/app/data-sources",
+      href: sourcesHref("sources"),
       icon: RefreshCw,
       cta: "Check Freshness",
       maintenance: true,
