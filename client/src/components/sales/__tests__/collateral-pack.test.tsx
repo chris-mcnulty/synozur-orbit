@@ -102,6 +102,30 @@ describe("engagement", () => {
 });
 
 describe("SellerNoteField", () => {
+  it("keeps the seller's text and Save button when a save fails", () => {
+    const onSave = vi.fn();
+    const { rerender } = render(<SellerNoteField value="Met at Money20/20" onSave={onSave} />);
+    fireEvent.change(screen.getByTestId("textarea-seller-note"), { target: { value: "Worried about GPU spend" } });
+    fireEvent.click(screen.getByTestId("button-save-seller-note"));
+    // The save failed: the saved value is unchanged.
+    rerender(<SellerNoteField value="Met at Money20/20" onSave={onSave} />);
+    expect((screen.getByTestId("textarea-seller-note") as HTMLTextAreaElement).value).toBe("Worried about GPU spend");
+    expect(screen.getByTestId("button-save-seller-note")).toBeTruthy();
+    // It succeeded on retry: the field shows the saved note with nothing to save.
+    rerender(<SellerNoteField value="Worried about GPU spend" onSave={onSave} />);
+    expect((screen.getByTestId("textarea-seller-note") as HTMLTextAreaElement).value).toBe("Worried about GPU spend");
+    expect(screen.queryByTestId("button-save-seller-note")).toBeNull();
+  });
+
+  it("takes a note saved elsewhere unless the seller is mid-edit", () => {
+    const { rerender } = render(<SellerNoteField value="First" onSave={vi.fn()} />);
+    rerender(<SellerNoteField value="Updated elsewhere" onSave={vi.fn()} />);
+    expect((screen.getByTestId("textarea-seller-note") as HTMLTextAreaElement).value).toBe("Updated elsewhere");
+    fireEvent.change(screen.getByTestId("textarea-seller-note"), { target: { value: "My draft" } });
+    rerender(<SellerNoteField value="Changed again elsewhere" onSave={vi.fn()} />);
+    expect((screen.getByTestId("textarea-seller-note") as HTMLTextAreaElement).value).toBe("My draft");
+  });
+
   it("offers Save only after a change, and saves the trimmed note or clears it", () => {
     const onSave = vi.fn();
     const { rerender } = render(<SellerNoteField value="Met at Money20/20" onSave={onSave} />);
