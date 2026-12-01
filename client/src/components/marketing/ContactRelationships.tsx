@@ -1,3 +1,4 @@
+import { audiencesHref } from "@/lib/audiences";
 import { useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -110,7 +111,7 @@ function Relationships({ contactId, name, onDeleted, onRestored, restorationHeld
           {a.email && <p className="text-xs">{a.email}</p>}
           {a.kind === "list" || a.type === "static" ? canManage && <Button size="sm" variant="outline" disabled={mutation.isPending} onClick={() => membershipAction(a, "remove")}>Remove from this audience</Button> :
             a.type === "hubspot_list" ? <p className="text-xs text-muted-foreground">Membership is managed in HubSpot. <a className="text-primary underline" href={a.sourceUrl || "/app/settings?tab=connections"} target={a.sourceUrl ? "_blank" : undefined} rel="noreferrer">{a.sourceUrl ? "Manage source list in HubSpot" : "Open HubSpot connection settings"}</a></p> :
-            <div className="text-xs text-muted-foreground"><p>{describeRules(a.rules)}</p><a className="text-primary underline" href={`/app/marketing/contacts?tab=audiences&${a.kind === "legacy" ? "legacyAudience" : "audience"}=${encodeURIComponent(a.id)}`}>{a.kind === "legacy" ? "Edit saved contact group rules" : "Edit audience rules or convert to static in Audiences"}</a></div>}
+            <div className="text-xs text-muted-foreground"><p>{describeRules(a.rules)}</p><a className="text-primary underline" href={audiencesHref("audiences", { [a.kind === "legacy" ? "legacyAudience" : "audience"]: a.id })}>{a.kind === "legacy" ? "Edit saved contact group rules" : "Edit audience rules or convert to static in Audiences"}</a></div>}
         </div>)}
       {canManage && <Button size="sm" variant="outline" onClick={() => setAddAudience(!addAudience)}>{addAudience ? "Cancel" : "Add to audience"}</Button>}
       {addAudience && <div className="space-y-2">{!available.length ? <p className="text-sm">No other locally managed audiences available.</p> : available.map(a =>

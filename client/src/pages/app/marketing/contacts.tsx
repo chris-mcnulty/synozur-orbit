@@ -79,7 +79,7 @@ import ContactProtectionSummary from "@/components/marketing/ContactProtectionSu
 import type { ContactProtectionSummary as ProtectionSummary } from "@shared/contact-protection-filters";
 import ContactProtectionFilters from "@/components/marketing/ContactProtectionFilters";
 import BulkKnownMailboxConfirmation, { type SelectedMailboxContact } from "@/components/marketing/BulkKnownMailboxConfirmation";
-import AudienceMembersPanel from "@/components/marketing/AudienceMembersPanel";
+import { audiencesHref } from "@/lib/audiences";
 import ContactRelationships from "@/components/marketing/ContactRelationships";
 import AudienceCleanup from "@/components/marketing/AudienceCleanup";
 import { contactManagementRequest, getContactManagementScope } from "@/lib/contact-management-request";
@@ -1117,7 +1117,8 @@ export default function ContactsPage() {
               Contacts
             </h1>
             <p className="text-muted-foreground text-sm mt-1">
-              Marketing contacts with lifecycle stage, activity timeline, and saved segments.
+              Marketing contacts with lifecycle stage and activity timeline. Audiences, subscriptions and suppressions are in{" "}
+              <Link href={audiencesHref()} className="text-primary hover:underline" data-testid="link-audiences-consent">Audiences &amp; Consent</Link>.
             </p>
           </div>
             <div className="flex flex-wrap gap-2">
@@ -1164,13 +1165,10 @@ export default function ContactsPage() {
             </div>
         </div>
 
-        <Tabs defaultValue={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "audiences" ? "segments" : "contacts"}>
+        <Tabs defaultValue="contacts">
           <TabsList className="mb-2">
             <TabsTrigger value="contacts" className="flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5" /> Contacts
-            </TabsTrigger>
-            <TabsTrigger value="segments" className="flex items-center gap-1.5">
-              <Filter className="h-3.5 w-3.5" /> Audiences
             </TabsTrigger>
             {canRefreshAllHubSpotContacts && <TabsTrigger value="deleted-contacts" className="flex items-center gap-1.5">Deleted contacts</TabsTrigger>}
           </TabsList>
@@ -1453,11 +1451,6 @@ export default function ContactsPage() {
           </TabsContent>
 
           {canRefreshAllHubSpotContacts && <TabsContent value="deleted-contacts"><DeletedContacts /></TabsContent>}
-
-          {/* ── Segments tab ── */}
-          <TabsContent value="segments">
-            <AudienceMembersPanel legacyGroupsManager={<SegmentsPanel />} />
-          </TabsContent>
         </Tabs>
       </div>
 
@@ -2083,7 +2076,8 @@ function HubspotContactImportDialog({
   );
 }
 
-function SegmentsPanel() {
+/** Older saved contact groups, shown under Audiences & Consent → Audiences. */
+export function SegmentsPanel() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
