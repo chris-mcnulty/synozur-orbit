@@ -48,6 +48,7 @@ const STATIC_ROUTE_LABELS: Record<string, string> = {
   "/app/marketing/email-newsletters": "Email Newsletters",
   "/app/marketing/content-library": "Digital/Web Assets",
   "/app/marketing/brand-library": "Visual/Brand Assets",
+  "/app/marketing/brand-voice": "Brand & Voice",
   "/app/marketing/social-accounts": "Social Accounts",
   "/app/admin/platform-credentials": "Platform Credentials",
   "/app/marketing/composer": "Composer",

@@ -44,7 +44,7 @@ const PLATFORMS = [
   { value: "bluesky", label: "Bluesky" },
 ];
 
-interface SocialAccount {
+export interface SocialAccount {
   id: string;
   platform: string;
   accountName: string;

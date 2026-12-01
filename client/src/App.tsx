@@ -56,6 +56,7 @@ import MarketingPerformancePage from "@/pages/app/marketing/performance";
 import MarketingLandingPage from "@/pages/app/marketing/index";
 import ContentLibraryPage from "@/pages/app/marketing/content-library";
 import BrandLibraryPage from "@/pages/app/marketing/brand-library";
+import BrandVoicePage from "@/pages/app/marketing/brand-voice";
 import SolutionAreasPage from "@/pages/app/marketing/solution-areas";
 import CampaignsPage from "@/pages/app/marketing/campaigns";
 import CampaignInterviewPage from "@/pages/app/marketing/campaign-interview";
@@ -248,6 +249,8 @@ function Router() {
       <Route path="/app/marketing/marketing-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" />}</Route>
       <Route path="/app/marketing/performance" component={MarketingPerformancePage} />
       <Route path="/app/marketing/content-library">{() => <PageFeatureGate featureKey="contentLibrary" label="Digital/Web Assets" description="Manage URLs, articles, and web-based content assets. Upgrade to unlock this feature."><ContentLibraryPage /></PageFeatureGate>}</Route>
+      {/* Brand & Voice: company, personal and social account voices, brand colors and fonts. */}
+      <Route path="/app/marketing/brand-voice" component={BrandVoicePage} />
       <Route path="/app/marketing/brand-library">{() => <PageFeatureGate featureKey="brandLibrary" label="Visual/Brand Assets" description="Manage approved images, logos, and visual brand identity. Upgrade to unlock this feature."><BrandLibraryPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/solution-areas" component={SolutionAreasPage} />
       <Route path="/app/marketing/campaigns">{() => <PageFeatureGate featureKey="campaigns" label="Campaigns" description="Campaign management with asset coordination. Upgrade to unlock this feature."><CampaignsPage /></PageFeatureGate>}</Route>

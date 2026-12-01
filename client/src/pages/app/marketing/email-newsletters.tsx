@@ -13,7 +13,7 @@ import { EmailBlocksEditor } from "@/components/marketing/EmailBlocksEditor";
 import type { EmailBlock } from "@shared/email-blocks";
 import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
 import AudienceCleanup, { SelectedContactsEmailPreview } from "@/components/marketing/AudienceCleanup";
-import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
+import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useBrandDefaultLabel, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import {
   Mail,
   Lock,
@@ -570,6 +570,7 @@ export default function EmailNewslettersPage() {
   // Generation-local choice for regenerating the open email; its saved choice
   // lives on the email itself and is loaded by DraftWritingPerspectiveControl.
   const editEmailWritingPerspective = useGenerationWritingPerspective(editingEmail?.id ?? "no-email");
+  const brandDefaultLabel = useBrandDefaultLabel();
   const [regeneratingEmailId, setRegeneratingEmailId] = useState<string | null>(null);
   const editingEmailIdRef = useRef<string | null>(null);
   editingEmailIdRef.current = editingEmail?.id ?? null;
@@ -1808,6 +1809,7 @@ export default function EmailNewslettersPage() {
               <div className="w-full max-w-sm">
                 <WritingPerspectiveSelect
                   id="email-writing-perspective"
+                  defaultLabel={brandDefaultLabel}
                   value={emailWritingPerspective.value}
                   onChange={emailWritingPerspective.setValue}
                 />
