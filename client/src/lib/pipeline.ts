@@ -132,7 +132,7 @@ export function postToPipelineItem(row: CalendarPostRow): PipelineItem | null {
     imageUrl: row.overrideImageUrl,
     failed,
     // Deep-link to this specific post in the queue (opens the edit dialog directly).
-    href: `/app/marketing/queue?postId=${row.id}`,
+    href: `/app/marketing/schedule?view=queue&postId=${row.id}`,
   };
 }
 
@@ -209,7 +209,7 @@ export function briefToPipelineItem(row: BriefRow): PipelineItem | null {
     // Deep-link to this specific brief so the Editorial Calendar scrolls to,
     // highlights, and (when a draft exists) opens the editor for it — instead
     // of landing the user at the top of the full brief list.
-    href: `/app/marketing/editorial-calendar?brief=${row.id}`,
+    href: `/app/marketing/schedule?view=briefs&brief=${row.id}`,
   };
 }
 

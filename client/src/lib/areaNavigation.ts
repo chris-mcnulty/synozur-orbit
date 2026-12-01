@@ -19,9 +19,7 @@ import {
   FolderOpen,
   Telescope,
   Megaphone,
-  ListChecks,
   CalendarRange,
-  Share2,
   MessageCircle,
   UserCircle,
   Layers,
@@ -37,7 +35,6 @@ import {
   Swords,
   FileText,
   Send,
-  Zap,
   Gauge,
   Grid3x3,
   Code,
@@ -138,8 +135,8 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
         { label: "Positioning Map", icon: Map, href: "/app/positioning-map", section: "Insights" },
         { label: "Visualizations", icon: BarChart2, href: "/app/insights/visualizations", section: "Insights" },
         { label: "Outcomes & Orbit Score", icon: Gauge, href: "/app/insights/outcomes", section: "Insights", description: "ROI dashboard: Orbit Score, GA4 analytics, and outcome trends." },
-        { label: "Data Sources", icon: Database, href: "/app/data-sources", section: "Sources" },
-        { label: "Intelligence Health", icon: RefreshCw, href: "/app/refresh-center", section: "Sources" },
+        // Data Sources and Intelligence Health are one page now (old URLs redirect).
+        { label: "Sources & Freshness", icon: Database, href: "/app/sources", section: "Sources", description: "What feeds your intelligence and how fresh it is; refresh sources and follow jobs." },
         { label: "Documents", icon: BookOpen, href: "/app/documents", section: "Sources" },
       ],
     },
@@ -172,14 +169,10 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       inHeader: true,
       items: [
         { label: "Marketing Home", icon: Megaphone, href: "/app/marketing" },
-        // Calendar: one cluster for the ways to see scheduled work — the
-        // cross-channel Calendar (default), the drag-and-drop Board, the
-        // social-only view, and the Orbit Posting Queue. Each page also shows
-        // a shared view switcher.
-        { label: "Content Calendar", icon: CalendarRange, href: "/app/marketing/marketing-calendar", enterprise: true, section: "Calendar", description: "Cross-channel overview of every scheduled social post, email, and content piece." },
-        { label: "Pipeline Board", icon: ListChecks, href: "/app/marketing/pipeline", enterprise: true, section: "Calendar", indent: true, description: "Every in-flight post, email, and brief on one board, draggable between stages." },
-        { label: "Social Calendar", icon: Share2, href: "/app/marketing/calendar", enterprise: true, section: "Calendar", indent: true, description: "Social-only view to schedule, reschedule, and add graphics to posts." },
-        { label: "Posting Queue", icon: Zap, href: "/app/marketing/queue", enterprise: true, section: "Calendar", indent: true, description: "Everything Orbit is publishing across campaigns, sorted by send time, failures first." },
+        // Schedule: one page whose views (Calendar, Board, Social, Queue,
+        // Briefs) replace the four separate scheduling pages; the campaign
+        // filter carries across views. Old URLs redirect.
+        { label: "Schedule", icon: CalendarRange, href: "/app/marketing/schedule", enterprise: true, section: "Calendar", description: "Every scheduled post, email and brief: Calendar, Board, Social, Queue and Briefs views with one campaign filter." },
         // GTM Plan and Messaging Framework live as tabs in the company
         // workspace (Research → Company Profile); these are shortcuts to them.
         { label: "Messaging Framework", icon: MessageCircle, href: companyWorkspaceHref("messaging"), section: "Plan", description: "AI-generated messaging and positioning built from your competitive gaps. Opens in the company workspace." },
@@ -193,7 +186,7 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
           ? [{ label: "Marketing Projects", icon: Gem, href: "/app/marketing/projects", enterprise: true, section: "Plan", description: "Strategic, multi-activity marketing plans across 14 categories." }]
           : []),
         { label: "Campaigns", icon: LayoutList, href: "/app/marketing/campaigns", enterprise: true, section: "Create", description: "Coordinate multi-channel campaigns and generate their content." },
-        { label: "Content Briefs", icon: FileText, href: "/app/marketing/editorial-calendar", enterprise: true, section: "Create", indent: true, description: "Browse and manage all content briefs across calendars, including LinkedIn Digest briefs." },
+        { label: "Content Briefs", icon: FileText, href: "/app/marketing/schedule?view=briefs", enterprise: true, section: "Create", indent: true, description: "Browse and manage all content briefs across calendars, including LinkedIn Digest briefs. Opens the Schedule's Briefs view." },
         { label: "Composer", icon: PencilLine, href: "/app/marketing/composer", enterprise: true, section: "Create", description: "Draft and refine individual social posts with AI assistance." },
         { label: "Email Newsletters", icon: Mail, href: "/app/marketing/email-newsletters", enterprise: true, section: "Create", description: "AI-generated newsletter content grounded in your intelligence." },
         { label: "Email Sends", icon: Send, href: "/app/marketing/sends", enterprise: true, section: "Create", indent: true, description: "Delivery tracking: recipient lists, send status, and suppressions." },
@@ -231,14 +224,17 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       inHeader: false,
       items: [
         { label: "Settings", icon: Settings, href: "/app/settings" },
-        { label: "Integrations", icon: Plug, href: "/app/settings/integrations" },
+        // Integrations and User Management are Settings tabs (old URLs redirect).
+        ...(isAdminUser
+          ? [{ label: "Connections", icon: Plug, href: "/app/settings?tab=connections", description: "Every integration in one place: analytics, website, HubSpot, webhooks and more." }]
+          : []),
         { label: "Developer Portal", icon: Code, href: "/app/developer", description: "OAuth 2.0 Partner API for third-party integrations." },
         // One-time setup surfaces moved out of the daily-work Marketing menu.
         { label: "Social Accounts", icon: AtSign, href: "/app/marketing/social-accounts", section: "Connections" },
         { label: "Browser Extension", icon: Puzzle, href: "/app/marketing/browser-extension", section: "Connections" },
         ...(isAdminUser
           ? [
-              { label: "User Management", icon: Users, href: "/app/users", section: "Administration" },
+              { label: "Team & sign-in", icon: Users, href: "/app/settings?tab=team", section: "Administration", description: "Members, roles, invitations and single sign-on." },
               { label: "Usage & Traffic", icon: LineChart, href: "/app/usage", section: "Administration" },
               { label: "Company Roster", icon: Building2, href: "/app/company-roster", section: "Administration" },
               { label: "Document Storage", icon: HardDrive, href: "/app/admin/spe-storage", section: "Administration" },
@@ -292,6 +288,7 @@ const RESEARCH_PREFIXES = [
   "/app/activity",
   "/app/intelligence",
   "/app/positioning-map",
+  "/app/sources",
   "/app/data-sources",
   "/app/refresh-center",
   "/app/insights",

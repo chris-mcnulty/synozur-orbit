@@ -138,7 +138,7 @@ export async function notifyFreshnessWarning(opts: {
       type: "freshness_warning",
       title: "Data freshness warning",
       message: opts.message,
-      link: opts.link || "/app/refresh-center",
+      link: opts.link || "/app/sources?tab=refresh",
       readAt: null,
     });
   } catch (err) {

@@ -407,7 +407,7 @@ export default function Products() {
                   with AI-powered competitive recommendations. This feature is available on Professional 
                   and Enterprise plans.
                 </p>
-                <Link href="/app/settings">
+                <Link href="/app/settings?tab=billing">
                   <Button data-testid="button-upgrade">
                     Upgrade Your Plan
                   </Button>

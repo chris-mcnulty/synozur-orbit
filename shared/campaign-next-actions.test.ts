@@ -83,7 +83,7 @@ describe("singleItemHref — each item type maps to the right deep-link", () => 
 
   it("brief → editorial calendar with campaign + brief params", () => {
     const href = singleItemHref("camp-1", oneItemGroup("brief", "brief-9"));
-    assert.equal(href, "/app/marketing/editorial-calendar?campaignId=camp-1&brief=brief-9");
+    assert.equal(href, "/app/marketing/schedule?view=briefs&campaignId=camp-1&brief=brief-9");
   });
 
   it("email → email newsletters with emailId param", () => {
@@ -98,7 +98,7 @@ describe("singleItemHref — each item type maps to the right deep-link", () => 
 
   it("URL-encodes campaign and item ids", () => {
     const href = singleItemHref("camp/A B", oneItemGroup("brief", "id&x=1"));
-    assert.equal(href, "/app/marketing/editorial-calendar?campaignId=camp%2FA%20B&brief=id%26x%3D1");
+    assert.equal(href, "/app/marketing/schedule?view=briefs&campaignId=camp%2FA%20B&brief=id%26x%3D1");
   });
 
   it("returns undefined for a multi-item (batched) group", () => {

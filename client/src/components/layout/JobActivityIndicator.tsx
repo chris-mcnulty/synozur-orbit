@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { sourcesHref } from "@/lib/sources";
 
 interface Job {
   id: string;
@@ -137,7 +138,7 @@ export function useJobCompletionToasts() {
           if (j.status === "completed") {
             toast({ title: `${jobLabel(j.jobType)} finished`, description: j.targetName ?? undefined });
           } else if (j.status === "failed") {
-            toast({ title: `${jobLabel(j.jobType)} failed`, description: j.targetName ?? "Open Intelligence Health to retry.", variant: "destructive" });
+            toast({ title: `${jobLabel(j.jobType)} failed`, description: j.targetName ?? "Open Sources & Freshness to retry.", variant: "destructive" });
           }
         }
       }
@@ -213,11 +214,11 @@ export function JobActivityIndicator({ className }: { className?: string }) {
           )}
         </div>
         <Link
-          href="/app/refresh-center"
+          href={sourcesHref("refresh")}
           className="flex items-center justify-between px-3 py-2.5 border-t text-xs font-medium text-primary hover:bg-muted/40"
           data-testid="job-activity-view-all"
         >
-          Intelligence Health <ChevronRight className="w-3.5 h-3.5" />
+          Refresh &amp; jobs <ChevronRight className="w-3.5 h-3.5" />
         </Link>
       </PopoverContent>
     </Popover>

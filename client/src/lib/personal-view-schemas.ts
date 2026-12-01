@@ -32,9 +32,11 @@ export interface CalendarViewOptions {
   campaigns: { id: string }[]; solutionAreas: { id: string }[]; conferences: { id: string }[];
   socialChannels?: { id: string }[]; contentFormats?: { id: string }[];
 }
+/** Campaign filter value for items with no campaign, shared with the other Schedule views. */
+export const STANDALONE_CAMPAIGN = "standalone";
 export function calendarViewSchema(options?: CalendarViewOptions) {
   const assignments = {
-    campaignId: option(options?.campaigns.map(v => v.id)),
+    campaignId: option(options && [...options.campaigns.map(v => v.id), STANDALONE_CAMPAIGN]),
     solutionAreaId: option(options?.solutionAreas.map(v => v.id)),
     conferenceId: option(options?.conferences.map(v => v.id)),
   };

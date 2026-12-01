@@ -38,6 +38,7 @@ import { coercePlatform, SUPPORTED_PLATFORMS } from "../services/repurpose-core"
 import { getScheduledDayCounts } from "../services/schedule-load";
 import { rollupSocialItems, batchDayKey, resolveBatchSource, type RollupSocialItem } from "../services/calendar-rollup-core";
 import { storeArtifact } from "../services/artifact-storage-helper";
+import { campaignFilterCondition } from "../services/calendar-campaign-filter";
 import { nonRotationPost } from "../services/catalog-rotation";
 
 // A day with at least this many activities is considered "crowded".
@@ -159,7 +160,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
           and(ne(campaigns.status, "deleted"), or(eq(campaigns.marketId, ctx.marketId), isNull(campaigns.marketId))),
         )!,
       ];
-      if (campaignId) socialConds.push(eq(generatedPosts.campaignId, campaignId));
+      if (campaignId) socialConds.push(campaignFilterCondition(generatedPosts.campaignId, campaignId));
       if (solutionAreaId) socialConds.push(eq(generatedPosts.solutionAreaId, solutionAreaId));
       if (conferenceId) socialConds.push(eq(generatedPosts.conferenceId, conferenceId));
       // WS4 drill-down: restrict to the posts of a single batch (its generation
@@ -200,7 +201,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
 
       // ── Emails (tenant + market) ──
       const emailConds = [eq(generatedEmails.tenantDomain, ctx.tenantDomain), eq(generatedEmails.marketId, ctx.marketId)];
-      if (campaignId) emailConds.push(eq(generatedEmails.campaignId, campaignId));
+      if (campaignId) emailConds.push(campaignFilterCondition(generatedEmails.campaignId, campaignId));
       if (solutionAreaId) emailConds.push(eq(generatedEmails.solutionAreaId, solutionAreaId));
       if (conferenceId) emailConds.push(eq(generatedEmails.conferenceId, conferenceId));
       const emailRowsPromise = db
@@ -234,7 +235,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
         ne(contentBriefs.status, "removed"),
         or(eq(contentBriefs.marketId, ctx.marketId), isNull(contentBriefs.marketId))!,
       ];
-      if (campaignId) blogConds.push(eq(contentBriefs.campaignId, campaignId));
+      if (campaignId) blogConds.push(campaignFilterCondition(contentBriefs.campaignId, campaignId));
       if (solutionAreaId) blogConds.push(eq(contentBriefs.solutionAreaId, solutionAreaId));
       if (conferenceId) blogConds.push(eq(contentBriefs.conferenceId, conferenceId));
       const blogRowsPromise = db
@@ -909,7 +910,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
       }
       if (fromDate) conds.push(gte(generatedPosts.scheduledDate, fromDate));
       if (toDate) conds.push(lte(generatedPosts.scheduledDate, toDate));
-      if (campaignId) conds.push(eq(generatedPosts.campaignId, campaignId));
+      if (campaignId) conds.push(campaignFilterCondition(generatedPosts.campaignId, campaignId));
       if (solutionAreaId) conds.push(eq(generatedPosts.solutionAreaId, solutionAreaId));
       if (conferenceId) conds.push(eq(generatedPosts.conferenceId, conferenceId));
 
@@ -1008,7 +1009,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
       ];
       if (fromDate) conds.push(gte(generatedPosts.scheduledDate, fromDate));
       if (toDate) conds.push(lte(generatedPosts.scheduledDate, toDate));
-      if (campaignId) conds.push(eq(generatedPosts.campaignId, campaignId));
+      if (campaignId) conds.push(campaignFilterCondition(generatedPosts.campaignId, campaignId));
       if (solutionAreaId) conds.push(eq(generatedPosts.solutionAreaId, solutionAreaId));
       if (conferenceId) conds.push(eq(generatedPosts.conferenceId, conferenceId));
 
@@ -1061,7 +1062,7 @@ export function registerMarketingCalendarRoutes(app: Express) {
       ];
       if (fromDate) briefConds.push(gte(contentBriefs.scheduledAt, fromDate));
       if (toDate) briefConds.push(lte(contentBriefs.scheduledAt, toDate));
-      if (campaignId) briefConds.push(eq(contentBriefs.campaignId, campaignId));
+      if (campaignId) briefConds.push(campaignFilterCondition(contentBriefs.campaignId, campaignId));
       if (solutionAreaId) briefConds.push(eq(contentBriefs.solutionAreaId, solutionAreaId));
       if (conferenceId) briefConds.push(eq(contentBriefs.conferenceId, conferenceId));
       const pendingDrafts = await db

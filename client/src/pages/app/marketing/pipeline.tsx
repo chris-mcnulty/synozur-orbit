@@ -39,7 +39,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import AppLayout from "@/components/layout/AppLayout";
-import { CalendarViewSwitcher } from "@/components/marketing/CalendarViewSwitcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -78,6 +77,7 @@ import {
   type PipelineStage,
   type SavedEmailRow,
 } from "@/lib/pipeline";
+import { useScheduleCampaignFilter } from "@/lib/schedule";
 
 const VIEW_STORAGE_KEY = "orbit-pipeline-view";
 
@@ -346,7 +346,8 @@ export default function ContentPipelinePage() {
     return coarsePointer ? "list" : "board";
   });
   const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [campaignFilter, setCampaignFilter] = useState<string>("all");
+  // Shared with every Schedule view via ?campaignId= ("standalone" = no campaign).
+  const [campaignFilter, setCampaignFilter] = useScheduleCampaignFilter();
   const [showClosed, setShowClosed] = useState(false);
   const [search, setSearch] = useState("");
   const [activeItem, setActiveItem] = useState<PipelineItem | null>(null);
@@ -473,7 +474,7 @@ export default function ContentPipelinePage() {
     const q = search.trim().toLowerCase();
     return allItems.filter((i) => {
       if (typeFilter !== "all" && i.type !== typeFilter) return false;
-      if (campaignFilter !== "all" && i.campaignId !== campaignFilter) return false;
+      if (campaignFilter === "standalone" ? !!i.campaignId : campaignFilter !== "all" && i.campaignId !== campaignFilter) return false;
       // Hide items from completed/archived campaigns unless the user toggled them on.
       if (!showClosed && i.campaignId && closedCampaignIds.has(i.campaignId)) return false;
       if (q && !`${i.title} ${i.subtitle ?? ""}`.toLowerCase().includes(q)) return false;
@@ -634,7 +635,6 @@ export default function ContentPipelinePage() {
               Every in-flight piece — social posts, emails, and briefs — on one board. Drag between
               columns or use a card's ⋮ menu to change status; click a card to open its editor.
             </p>
-            <CalendarViewSwitcher className="mt-3" />
           </div>
           <div className="flex items-center rounded-lg border border-border p-0.5">
             <Button

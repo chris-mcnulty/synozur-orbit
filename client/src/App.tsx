@@ -21,7 +21,6 @@ import ResetPassword from "@/pages/auth/reset-password";
 import Dashboard from "@/pages/app/dashboard";
 import HomePage from "@/pages/app/home";
 import AskOrbitPage from "@/pages/app/ask-orbit";
-import ContentPipelinePage from "@/pages/app/marketing/pipeline";
 import SalesHubPage from "@/pages/app/sales";
 import WinLossPage from "@/pages/app/sales/win-loss";
 import OutreachCampaignsPage from "@/pages/app/sales/outreach-campaigns";
@@ -37,7 +36,6 @@ import CompetitorDetail from "@/pages/app/competitor-detail";
 import Documents from "@/pages/app/documents";
 import Assessments from "@/pages/app/assessments";
 import Settings from "@/pages/app/settings";
-import UsersPage from "@/pages/app/users";
 import AdminPage from "@/pages/app/admin";
 import ProductsPage from "@/pages/app/products";
 import ProductCollateralPage from "@/pages/app/products/collateral";
@@ -49,12 +47,11 @@ import AppAbout from "@/pages/app/about";
 import SupportPage from "@/pages/app/support";
 import AppChangelogPage from "@/pages/app/changelog";
 import AppRoadmapPage from "@/pages/app/roadmap";
-import DataSourcesPage from "@/pages/app/data-sources";
+import SourcesPage from "@/pages/app/sources";
 import MarketingPlannerPage from "@/pages/app/marketing-planner";
 import MarketingPlanDetail from "@/pages/app/marketing-plan-detail";
 import EmailNewslettersPage from "@/pages/app/marketing/email-newsletters";
-import EditorialCalendarPage from "@/pages/app/marketing/editorial-calendar";
-import MarketingCalendarPage from "@/pages/app/marketing/marketing-calendar";
+import SchedulePage from "@/pages/app/marketing/schedule";
 import MarketingPerformancePage from "@/pages/app/marketing/performance";
 import MarketingLandingPage from "@/pages/app/marketing/index";
 import ContentLibraryPage from "@/pages/app/marketing/content-library";
@@ -68,10 +65,8 @@ import CampaignDetailPage from "@/pages/app/marketing/campaign-detail";
 import PlanningHubPage from "@/pages/app/marketing/planning-hub";
 import SocialAccountsPage from "@/pages/app/marketing/social-accounts";
 import ComposerPage from "@/pages/app/marketing/composer";
-import CalendarPage from "@/pages/app/marketing/calendar";
 import SendsPage from "@/pages/app/marketing/sends";
 import SubscriptionTypesPage from "@/pages/app/marketing/subscription-types";
-import QueuePage from "@/pages/app/marketing/queue";
 import BrowserExtensionPage from "@/pages/app/marketing/browser-extension";
 import PersonasPage from "@/pages/app/marketing/personas";
 import MarketSegmentsPage from "@/pages/app/marketing/market-segments";
@@ -79,7 +74,6 @@ import OpportunityMatrixPage from "@/pages/app/marketing/opportunity-matrix";
 import MarketStudiesPage from "@/pages/app/marketing/market-studies";
 import MarketStudyDetailPage from "@/pages/app/marketing/market-study-detail";
 import ContactsPage from "@/pages/app/marketing/contacts";
-import RefreshCenter from "@/pages/app/refresh-center";
 import ActionItems from "@/pages/app/action-items";
 import GettingStartedPage from "@/pages/app/getting-started";
 import BriefingsPage from "@/pages/app/briefings";
@@ -96,7 +90,6 @@ import PublicFeedbackPage from "@/pages/feedback-public";
 import SeoDashboard from "@/pages/app/seo-dashboard";
 import InsightsOutcomesPage from "@/pages/app/insights-outcomes";
 import InsightsVisualizationsPage from "@/pages/app/insights-visualizations";
-import SettingsIntegrationsPage from "@/pages/app/settings-integrations";
 import OAuthClientsAdminPage from "@/pages/app/admin/oauth-clients";
 import GlobalPlatformCredentialsPage from "@/pages/app/admin/platform-credentials";
 import DeveloperPortalPage from "@/pages/app/developer";
@@ -111,10 +104,11 @@ function GlobalAdminOnly({ children }: { children: React.ReactNode }) {
 }
 
 /** Redirect that carries the current query string over, plus/overriding `set`. */
-function RedirectKeepingQuery({ to, set }: { to: string; set: Record<string, string> }) {
+function RedirectKeepingQuery({ to, set = {} }: { to: string; set?: Record<string, string> }) {
   const params = new URLSearchParams(useSearch());
   for (const [key, value] of Object.entries(set)) params.set(key, value);
-  return <Redirect to={`${to}?${params.toString()}`} />;
+  const qs = params.toString();
+  return <Redirect to={qs ? `${to}?${qs}` : to} />;
 }
 
 function ProductFeaturesRedirect() {
@@ -180,8 +174,10 @@ function Router() {
       <Route path="/app/documents" component={Documents} />
       <Route path="/app/assessments" component={Assessments} />
       <Route path="/app/settings" component={Settings} />
-      <Route path="/app/settings/integrations">{() => <PageFeatureGate featureKey="outcomeMetrics" label="Integrations" description="Connect Google Analytics and other services to enrich your outcomes data."><SettingsIntegrationsPage /></PageFeatureGate>}</Route>
-      <Route path="/app/users" component={UsersPage} />
+      {/* Settings is tabbed: Integrations and User Management are its
+          Connections and Team tabs now (query kept, e.g. ?ga=connected). */}
+      <Route path="/app/settings/integrations">{() => <RedirectKeepingQuery to="/app/settings" set={{ tab: "connections" }} />}</Route>
+      <Route path="/app/users">{() => <RedirectKeepingQuery to="/app/settings" set={{ tab: "team" }} />}</Route>
       <Route path="/app/admin/organizations" component={AdminOrganizationsPage} />
       <Route path="/app/admin/ai-settings" component={AISettingsPage} />
       <Route path="/app/admin/spe-storage" component={SpeStoragePage} />
@@ -204,7 +200,10 @@ function Router() {
       <Route path="/app/changelog" component={AppChangelogPage} />
       <Route path="/app/roadmap" component={AppRoadmapPage} />
       <Route path="/app/about" component={AppAbout} />
-      <Route path="/app/data-sources" component={DataSourcesPage} />
+      {/* Sources & Freshness: Data Sources + Intelligence Health as tabs.
+          The old URLs redirect (keeping their query). */}
+      <Route path="/app/sources" component={SourcesPage} />
+      <Route path="/app/data-sources">{() => <RedirectKeepingQuery to="/app/sources" set={{ tab: "sources" }} />}</Route>
       <Route path="/app/sales" component={SalesHubPage} />
       <Route path="/app/sales/win-loss">{() => <PageFeatureGate featureKey="battlecards" label="Win / Loss Analysis" description="Connect reviewed deal outcomes to your competitive intelligence."><WinLossPage /></PageFeatureGate>}</Route>
       <Route path="/app/sales/outreach">{() => <PageFeatureGate featureKey="salesOutreachCampaigns" label="Sales Outreach" description="Goal-driven outbound: prospect, score, draft in your voice, and sequence follow-ups — you approve every send. Upgrade to unlock this feature."><OutreachCampaignsPage /></PageFeatureGate>}</Route>
@@ -214,15 +213,21 @@ function Router() {
       <Route path="/app/battlecards">{() => <PageFeatureGate featureKey="battlecards" label="Sales Battlecards" description="Generate competitive battlecards for sales teams. Upgrade to unlock this feature."><BattleCardsPage /></PageFeatureGate>}</Route>
       <Route path="/app/usage" component={UsagePage} />
       <Route path="/app/marketing" component={MarketingLandingPage} />
-      <Route path="/app/marketing/pipeline" component={ContentPipelinePage} />
-      <Route path="/app/marketing/queue" component={QueuePage} />
+      {/* Schedule: Calendar, Board, Social, Queue and Briefs as views of one
+          page with a shared campaign filter. The five old pages redirect and
+          keep their query, so deep links (?post=, ?date=, ?campaignId=…) work. */}
+      <Route path="/app/marketing/schedule" component={SchedulePage} />
+      <Route path="/app/marketing/pipeline">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "board" }} />}</Route>
+      <Route path="/app/marketing/queue">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "queue" }} />}</Route>
       <Route path="/app/marketing/gtm-plan"><Redirect to={companyWorkspaceHref("gtm-plan")} /></Route>
       <Route path="/app/marketing/messaging-framework"><Redirect to={companyWorkspaceHref("messaging")} /></Route>
       <Route path="/app/marketing/social-posts"><Redirect to="/app/marketing/campaigns" /></Route>
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
       <Route path="/app/marketing/subscription-types">{() => <PageFeatureGate featureKey="directEmailDelivery" label="Email Subscriptions" description="Manage subscription types and recipient preferences. Upgrade to unlock this feature."><SubscriptionTypesPage /></PageFeatureGate>}</Route>
-      <Route path="/app/marketing/editorial-calendar" component={EditorialCalendarPage} />
-      <Route path="/app/marketing/marketing-calendar">{() => <PageFeatureGate featureKey="editorialCalendar" label="Content Calendar" description="One calendar for all your social posts, emails, and content. Upgrade to unlock this feature."><MarketingCalendarPage /></PageFeatureGate>}</Route>
+      <Route path="/app/marketing/editorial-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "briefs" }} />}</Route>
+      {/* Calendar is Schedule's default view, and this page's own ?view=calendar|backlog
+          must survive the redirect, so no view is set here. */}
+      <Route path="/app/marketing/marketing-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" />}</Route>
       <Route path="/app/marketing/performance" component={MarketingPerformancePage} />
       <Route path="/app/marketing/content-library">{() => <PageFeatureGate featureKey="contentLibrary" label="Digital/Web Assets" description="Manage URLs, articles, and web-based content assets. Upgrade to unlock this feature."><ContentLibraryPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/brand-library">{() => <PageFeatureGate featureKey="brandLibrary" label="Visual/Brand Assets" description="Manage approved images, logos, and visual brand identity. Upgrade to unlock this feature."><BrandLibraryPage /></PageFeatureGate>}</Route>
@@ -235,7 +240,7 @@ function Router() {
       <Route path="/app/marketing/conferences/:id">{() => <PageFeatureGate featureKey="conferencePromotion" label="Event Promotion" description="Drive coordinated social promotion for an event: anchor posts plus a matched post and graphic for every session. Upgrade to unlock this feature."><ConferenceDetailPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/social-accounts" component={SocialAccountsPage} />
       <Route path="/app/marketing/composer" component={ComposerPage} />
-      <Route path="/app/marketing/calendar" component={CalendarPage} />
+      <Route path="/app/marketing/calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "social" }} />}</Route>
       <Route path="/app/marketing/sends">{() => <SendsPage />}</Route>
       <Route path="/app/marketing/browser-extension" component={BrowserExtensionPage} />
       <Route path="/app/marketing/personas">{() => <PageFeatureGate featureKey="personaBuilder" label="Persona & ICP Builder" description="Define buyer personas and inject audience context. Upgrade to unlock this feature."><PersonasPage /></PageFeatureGate>}</Route>
@@ -252,7 +257,7 @@ function Router() {
       <Route path="/app/marketing/projects/:id" component={MarketingPlanDetail} />
       <Route path="/app/marketing-planner"><Redirect to="/app/marketing/projects" /></Route>
       <Route path="/app/marketing-planner/:id" component={MarketingProjectsDetailRedirect} />
-      <Route path="/app/refresh-center" component={RefreshCenter} />
+      <Route path="/app/refresh-center">{() => <RedirectKeepingQuery to="/app/sources" set={{ tab: "refresh" }} />}</Route>
       {/* Render function (not component=) because ActionItems takes optional props. */}
       <Route path="/app/action-items">{() => <ActionItems />}</Route>
       {/* Briefings: Executive + Market intelligence + one Schedule & delivery

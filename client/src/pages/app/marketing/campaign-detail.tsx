@@ -663,7 +663,7 @@ export default function CampaignDetailPage() {
       setNewBlogDialogOpen(false);
       setBlogIdeaText("");
       setSuggestedBlogTitle("");
-      navigate(`/app/marketing/editorial-calendar?campaignId=${id}&brief=${data.id}`);
+      navigate(`/app/marketing/schedule?view=briefs&campaignId=${id}&brief=${data.id}`);
     },
     onError: (e: any) => toast({ title: "Failed", description: e.message, variant: "destructive" }),
   });
@@ -2436,7 +2436,7 @@ export default function CampaignDetailPage() {
         <div className="p-6 flex flex-col items-center gap-4 text-center text-muted-foreground">
           <p>Campaign not found.</p>
           <div className="flex gap-2 flex-wrap justify-center">
-            <a href="/app/marketing/pipeline" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">← Back to Content Pipeline</a>
+            <a href="/app/marketing/schedule?view=board" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">← Back to Content Pipeline</a>
             <span className="text-muted-foreground/40">·</span>
             <a href="/app/marketing/campaigns" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">All Campaigns</a>
           </div>
@@ -3492,8 +3492,8 @@ export default function CampaignDetailPage() {
                             const stageCls = STAGE_META[it.stage]?.className ?? "bg-muted text-muted-foreground";
                             const stageLabel = STAGE_META[it.stage]?.label ?? it.stage;
                             const href = it.campaignId
-                              ? `/app/marketing/editorial-calendar?campaignId=${it.campaignId}&brief=${it.id}`
-                              : `/app/marketing/editorial-calendar?brief=${it.id}`;
+                              ? `/app/marketing/schedule?view=briefs&campaignId=${it.campaignId}&brief=${it.id}`
+                              : `/app/marketing/schedule?view=briefs&brief=${it.id}`;
                             return (
                               <div
                                 key={it.id}
@@ -4082,7 +4082,7 @@ export default function CampaignDetailPage() {
                   <p className="text-xs">
                     This <span className="font-medium">Content Plan</span> is where you draft, generate, and schedule a
                     campaign's posts. Once scheduled, they appear on the{" "}
-                    <a href="/app/marketing/calendar" onClick={(e) => { e.preventDefault(); navigate("/app/marketing/calendar"); }} className="text-primary underline" data-testid="link-social-posts-calendar">Social Posts calendar</a>.
+                    <a href="/app/marketing/schedule?view=social" onClick={(e) => { e.preventDefault(); navigate("/app/marketing/schedule?view=social"); }} className="text-primary underline" data-testid="link-social-posts-calendar">Social Posts calendar</a>.
                   </p>
                 </CardContent>
               </Card>

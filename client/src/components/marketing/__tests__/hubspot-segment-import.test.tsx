@@ -170,7 +170,7 @@ describe("HubSpot audience import", () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Import HubSpot segment" }));
     expect(await screen.findByText("Reconnect HubSpot to continue.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Reconnect HubSpot in Settings/ }).getAttribute("href")).toBe("/app/settings#hubspot-integration");
+    expect(screen.getByRole("link", { name: /Reconnect HubSpot in Settings/ }).getAttribute("href")).toBe("/app/settings?tab=connections#hubspot-integration");
     expect(await screen.findByRole("button", { name: "Retry status" })).toBeTruthy();
   });
 

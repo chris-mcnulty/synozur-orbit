@@ -740,7 +740,7 @@ export function registerInsightsOutcomesRoutes(app: Express) {
         });
       }
       // Send the user back to Settings → Integrations so they can pick a property.
-      res.redirect("/app/settings/integrations?ga=connected");
+      res.redirect("/app/settings?tab=connections&ga=connected");
     } catch (err) {
       console.error("[GA callback] error", err);
       res.status(500).send("Google Analytics connection failed: " + (err instanceof Error ? err.message : "unknown"));

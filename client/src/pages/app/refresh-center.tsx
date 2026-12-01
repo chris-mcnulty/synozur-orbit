@@ -439,7 +439,7 @@ export default function RefreshCenter() {
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-page-title">
               <RefreshCw className="w-6 h-6" />
-              Intelligence Health
+              Refresh &amp; jobs
             </h1>
             <p className="text-muted-foreground mt-1">
               Monitor data freshness and manage refresh operations

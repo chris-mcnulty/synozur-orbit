@@ -3391,7 +3391,7 @@ export default function EmailNewslettersPage() {
                   <p className="text-red-700">
                     Commercial email sends must include a physical mailing address.{" "}
                     <a
-                      href="/app/settings/branding"
+                      href="/app/settings?tab=workspace"
                       className="underline font-medium hover:text-red-900"
                       onClick={() => setSendDialogEmail(null)}
                     >

@@ -40,6 +40,7 @@ import { Label } from "@/components/ui/label";
 import { Plus, MoreHorizontal, Shield, User, Crown, Loader2, Mail, Search, UserPlus, Building2, Filter, PenLine, AlertCircle, Info } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUser } from "@/lib/userContext";
+import { sendInviteAddingSeatIfNeeded } from "@/lib/team-invites";
 import { toast } from "sonner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -118,22 +119,14 @@ export default function UsersPage() {
   }, [users, tenantFilter]);
 
   const sendInviteMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/team/invites", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to send invite");
-      }
-      return data;
-    },
+    // At a Stripe subscription's seat limit, this offers to buy one more seat
+    // and resends the invite.
+    mutationFn: () => sendInviteAddingSeatIfNeeded({ email: inviteEmail, role: inviteRole }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/team/invites"] });
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
       queryClient.invalidateQueries({ queryKey: ["/api/team/seat-usage"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/billing/status"] });
       setInviteEmail("");
       setInviteRole("Standard User");
       setInviteOpen(false);
@@ -447,13 +440,13 @@ export default function UsersPage() {
 
                     const readWriteIsInviteRole = inviteRole === "Standard User" || inviteRole === "Analyst";
                     const adminIsInviteRole = inviteRole === "Domain Admin";
+                    // A full subscription isn't about the role: sending offers to add a seat.
                     const currentRoleFull =
-                      seatsFull ||
                       (readWriteIsInviteRole && readWriteFull) ||
                       (adminIsInviteRole && adminFull);
 
                     const roleTip = seatsFull
-                      ? `All seats are taken (${seatUsage?.totalUsed}/${seatUsage?.seatCount}). Increase your subscription to invite more.`
+                      ? `All seats are taken (${seatUsage?.totalUsed}/${seatUsage?.seatCount}). Sending the invite offers to add a seat to your subscription.`
                       : readWriteFull && adminFull
                         ? `Read-write seats (${seatUsage?.readWriteCount}/${seatUsage?.readWriteUserLimit}) and admin seats (${seatUsage?.adminCount}/${seatUsage?.adminUserLimit}) are both full. Upgrade to add more.`
                         : readWriteFull
@@ -495,19 +488,19 @@ export default function UsersPage() {
                           <SelectContent>
                             <SelectItem
                               value="Standard User"
-                              disabled={seatsFull || readWriteFull}
+                              disabled={readWriteFull}
                             >
                               Standard User
                             </SelectItem>
                             <SelectItem
                               value="Analyst"
-                              disabled={seatsFull || readWriteFull}
+                              disabled={readWriteFull}
                             >
                               Analyst
                             </SelectItem>
                             <SelectItem
                               value="Domain Admin"
-                              disabled={seatsFull || adminFull}
+                              disabled={adminFull}
                             >
                               Domain Admin
                             </SelectItem>
@@ -528,7 +521,7 @@ export default function UsersPage() {
                             data-testid="seat-usage-total"
                           >
                             {seatUsage.totalUsed}/{seatUsage.seatCount} seats used
-                            {seatUsage.totalUsed >= seatUsage.seatCount && " — upgrade to invite more"}
+                            {seatUsage.totalUsed >= seatUsage.seatCount && " — sending offers to add a seat"}
                           </span>
                         </div>
                       ) : (
@@ -571,7 +564,8 @@ export default function UsersPage() {
                   onClick={() => sendInviteMutation.mutate()}
                   disabled={!inviteEmail || sendInviteMutation.isPending || (() => {
                     if (!seatUsage) return false;
-                    if (seatUsage.stripeSeatsManaged) return seatUsage.totalUsed >= seatUsage.seatCount;
+                    // A full subscription can buy a seat as part of sending.
+                    if (seatUsage.stripeSeatsManaged) return false;
                     const rw = inviteRole === "Standard User" || inviteRole === "Analyst";
                     const admin = inviteRole === "Domain Admin";
                     return (rw && seatUsage.readWriteCount >= seatUsage.readWriteUserLimit) ||
@@ -581,7 +575,7 @@ export default function UsersPage() {
                 >
                   {sendInviteMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                   <Mail className="h-4 w-4 mr-2" />
-                  Send Invite
+                  {seatUsage?.stripeSeatsManaged && seatUsage.totalUsed >= seatUsage.seatCount ? "Add seat & send invite" : "Send Invite"}
                 </Button>
               </DialogFooter>
             </DialogContent>

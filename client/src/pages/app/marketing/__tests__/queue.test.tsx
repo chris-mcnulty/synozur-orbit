@@ -5,8 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const state = vi.hoisted(() => ({ rows: [] as any[], cancelled: [] as string[][], toast: vi.fn() }));
-vi.mock("@/components/layout/AppLayout", () => ({ default: ({ children }: any) => <div>{children}</div> }));
-vi.mock("@/components/marketing/CalendarViewSwitcher", () => ({ CalendarViewSwitcher: () => null }));
+vi.mock("@/components/layout/AppLayout", () => ({ default: ({ children }: any) => <div>{children}</div>, useIsNestedLayout: () => false }));
 vi.mock("@/components/marketing/SocialPostEditor", () => ({ default: () => <div data-testid="opened-editor" /> }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: state.toast }) }));
 vi.mock("@/lib/tabContext", () => ({ getTabMarketId: () => "market", getTabTenantId: () => "tenant" }));
@@ -27,6 +26,9 @@ const base = {
   publishClaimToken: null, leadImageUrl: "/public-objects/source.png",
 };
 beforeEach(() => {
+  // The campaign filter lives in ?campaignId= (shared by every Schedule view),
+  // so each test starts from a clean URL.
+  window.history.replaceState(null, "", "/");
   state.cancelled = [];
   state.toast.mockClear();
   state.rows = [
@@ -76,6 +78,18 @@ describe("Posting Queue controls", () => {
     expect(state.cancelled).toHaveLength(0);
     fireEvent.click(await screen.findByTestId("queue-bulk-cancel-confirm"));
     await waitFor(() => expect(state.cancelled).toEqual([["one"]]));
+  });
+  it("keeps the campaign filter in ?campaignId= so other Schedule views share it", async () => {
+    window.history.replaceState(null, "", "/?view=queue&campaignId=polaris");
+    mount();
+    await screen.findByTestId("queue-row-one");
+    expect(screen.queryByTestId("queue-row-two")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Filter by campaign"), { target: { value: "other" } });
+    await screen.findByTestId("queue-row-two");
+    expect(new URLSearchParams(window.location.search).get("campaignId")).toBe("other");
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("queue");
+    fireEvent.change(screen.getByLabelText("Filter by campaign"), { target: { value: "all" } });
+    expect(new URLSearchParams(window.location.search).has("campaignId")).toBe(false);
   });
   it("clears selection on campaign changes", async () => {
     mount();
