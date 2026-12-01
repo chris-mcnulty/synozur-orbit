@@ -87,6 +87,9 @@ export default function HomePage() {
       return res.json();
     },
     enabled: canBriefing,
+    // Poll while a run is in flight (as Briefings does), so a briefing started
+    // elsewhere replaces "being written" here without a refresh.
+    refetchInterval: (query) => (query.state.data?.status === "generating" ? 4000 : false),
   });
 
   // What needs someone now, across every area (same data as Needs Attention).

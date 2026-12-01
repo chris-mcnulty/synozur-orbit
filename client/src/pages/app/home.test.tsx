@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   briefingEnabled: false,
   counts: { all: 0, approvals: 0, failures: 0, stale: 0, signals: 0, actions: 0 },
   attentionLoading: false,
+  briefingStatus: "completed" as "completed" | "generating",
 }));
 
 vi.mock("@/components/layout/AppLayout", () => ({ default: ({ children }: any) => <div>{children}</div> }));
@@ -28,7 +29,7 @@ import HomePage from "./home";
 const fetchMock = vi.fn(async (input: string) => ({
   ok: true,
   json: async () => (input.startsWith("/api/executive-summary/latest")
-    ? { status: "completed", completedAt: new Date().toISOString(), summaryData: { scope: { marketId: "market-1", companyName: "Acme", marketName: "US" }, headline: "Acme leads on price", sections: [{ key: "market_position", title: "Market position" }] } }
+    ? { status: state.briefingStatus, completedAt: new Date().toISOString(), summaryData: { scope: { marketId: "market-1", companyName: "Acme", marketName: "US" }, headline: "Acme leads on price", sections: [{ key: "market_position", title: "Market position" }] } }
     : input.startsWith("/api/dashboard/scores") ? {} : []),
 }));
 
@@ -41,10 +42,11 @@ beforeEach(() => {
   state.briefingEnabled = false;
   state.counts = { all: 0, approvals: 0, failures: 0, stale: 0, signals: 0, actions: 0 };
   state.attentionLoading = false;
+  state.briefingStatus = "completed";
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Home (cross-area cockpit)", () => {
   it("shows Needs Attention counts that open the queue filtered to each group", () => {
@@ -72,6 +74,17 @@ describe("Home (cross-area cockpit)", () => {
   it("shows the latest cross-area briefing headline when the plan includes it", async () => {
     state.briefingEnabled = true;
     mount();
+    expect((await screen.findByTestId("home-briefing-headline")).textContent).toBe("Acme leads on price");
+  });
+
+  it("keeps checking a briefing that is still being written until it's ready", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    state.briefingEnabled = true;
+    state.briefingStatus = "generating";
+    mount();
+    expect(await screen.findByText(/Your briefing is being written/)).toBeTruthy();
+    state.briefingStatus = "completed";
+    await vi.advanceTimersByTimeAsync(4500);
     expect((await screen.findByTestId("home-briefing-headline")).textContent).toBe("Acme leads on price");
   });
 
