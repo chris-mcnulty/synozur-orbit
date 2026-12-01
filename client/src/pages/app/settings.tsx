@@ -946,7 +946,10 @@ export default function Settings() {
       });
     }
 
+    // The callback parameter is what opened the Team tab; name the tab before
+    // removing it so the admin stays on their sign-in settings.
     const url = new URL(window.location.href);
+    if (!url.searchParams.has("tab")) url.searchParams.set("tab", "team");
     url.searchParams.delete("entraConsent");
     window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
   }, [entraConsentNoticeHandled]);

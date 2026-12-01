@@ -83,6 +83,13 @@ describe("Settings tabs", () => {
     expect(screen.getAllByTestId("app-shell")).toHaveLength(1);
   });
 
+  it("stays on Team after clearing the Entra consent return", () => {
+    window.history.replaceState(null, "", "/app/settings?entraConsent=approved");
+    mount();
+    expect(window.location.search).toBe("?tab=team");
+    expect(screen.getByTestId("settings-panel-team")).toBeTruthy();
+  });
+
   it("switches tabs through ?tab=", () => {
     mount();
     fireEvent.mouseDown(screen.getByRole("tab", { name: /Notifications/ }));
