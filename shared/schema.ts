@@ -3598,6 +3598,8 @@ export const generatedEmails = pgTable("generated_emails", {
     caseStudyAssetId?: string | null;
     eventIds?: string[];
     blogAssetIds?: string[];
+    // Ordered reusable content blocks (heading / gallery / featured items).
+    blocks?: import("./email-blocks").EmailBlock[];
   }>(),
   sectionsHtml: text("sections_html"),
   // A/B test configuration
@@ -3619,6 +3621,22 @@ export const generatedEmails = pgTable("generated_emails", {
   tenantCampaignIdx: index("generated_emails_tenant_campaign_idx").on(table.tenantDomain, table.campaignId, table.marketId),
   managementIdx: index("generated_emails_management_idx").on(table.tenantDomain, table.marketId, table.createdAt, table.id),
 }));
+
+// Named, reusable arrangements of email content blocks. Stores structure and
+// asset selections only (never rendered HTML); scoped to tenant + market.
+export const emailBlockTemplates = pgTable("email_block_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  marketId: varchar("market_id").notNull().references(() => markets.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  blocks: jsonb("blocks").$type<import("./email-blocks").EmailBlock[]>().notNull(),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => ({
+  scopeNameIdx: uniqueIndex("email_block_templates_scope_name_idx").on(table.tenantDomain, table.marketId, table.name),
+}));
+export type EmailBlockTemplate = typeof emailBlockTemplates.$inferSelect;
 
 export const generatedEmailsRelations = relations(generatedEmails, ({ one }) => ({
   campaign: one(campaigns, {

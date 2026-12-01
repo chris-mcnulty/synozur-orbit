@@ -53,6 +53,7 @@ import {
   type CampaignType,
   generatedPosts,
   generatedEmails,
+  emailBlockTemplates,
   scheduledJobRuns,
   products,
   companyProfiles,
@@ -111,7 +112,8 @@ import { buildPostsCsv, isOrbitDirectPost } from "../services/posts-csv-export";
 import { storeArtifact } from "../services/artifact-storage-helper";
 import { buildSocialAccountSettingsPatch } from "../services/social-account-settings";
 import { enforceMinimumFontSize, normalizeFontFamily, wrapResponsiveDocument, prepareEmailImages, hardenCtaButtons, CURATED_EMAIL_FONTS, buildFontStack, buildFontHeadCss, getFontWarning } from "../services/email-campaign-sender";
-import { renderEmailSections, appendSectionsToBody, reRenderSectionsHtml, stripDuplicateAboutSection, type SectionEvent, type SectionPost } from "../services/email-sections-renderer";
+import { emailBlocksSchema, emailBlockTemplateInputSchema, emailBlockTemplateRenameSchema } from "@shared/email-blocks";
+import { renderEmailSections, appendSectionsToBody, reRenderSectionsHtml, resolveEmailBlocks, stripDuplicateAboutSection, type SectionEvent, type SectionPost } from "../services/email-sections-renderer";
 import * as websiteMcp from "../services/website-mcp-client";
 import {
   SOCIAL_POST_NO_SLOP_RULES,
@@ -5602,10 +5604,136 @@ Structure your response using these exact delimiters:
     res.json({ events, caseStudies, blogPosts });
   });
 
+  // Pickers for email content blocks. Served under the email feature so the
+  // block editor works for plans without the full asset-library pages.
+  // - images: non-archived Visual/Brand Assets that are images
+  // - assets: non-archived, URL-fronted Digital/Web Assets (featured items)
+  app.get("/api/email/block-options", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    const [imageRows, assetRows] = await Promise.all([
+      db.select({
+        id: brandAssets.id, name: brandAssets.name, url: brandAssets.url, fileUrl: brandAssets.fileUrl,
+        fileType: brandAssets.fileType, categoryName: brandAssetCategories.name, createdAt: brandAssets.createdAt,
+      }).from(brandAssets)
+        .leftJoin(brandAssetCategories, eq(brandAssets.categoryId, brandAssetCategories.id))
+        .where(and(
+          eq(brandAssets.tenantDomain, ctx.tenantDomain),
+          eq(brandAssets.marketId, ctx.marketId),
+          ne(brandAssets.status, "archived"),
+        ))
+        .orderBy(desc(brandAssets.createdAt))
+        .limit(1000),
+      db.select({
+        id: contentAssets.id, title: contentAssets.title, url: contentAssets.url, assetType: contentAssets.assetType,
+        leadImageUrl: contentAssets.leadImageUrl, aiSummary: contentAssets.aiSummary, description: contentAssets.description,
+      }).from(contentAssets)
+        .where(and(
+          eq(contentAssets.tenantDomain, ctx.tenantDomain),
+          eq(contentAssets.marketId, ctx.marketId),
+          ne(contentAssets.status, "archived"),
+          isNotNull(contentAssets.url),
+          ne(contentAssets.url, ""),
+        ))
+        .orderBy(desc(contentAssets.createdAt))
+        .limit(1000),
+    ]);
+    const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)(?:$|[?#])/i;
+    const images = imageRows.flatMap(r => {
+      const url = r.fileUrl || r.url || "";
+      const ft = (r.fileType || "").toLowerCase();
+      const isImage = ft.startsWith("image") || ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ft) || IMAGE_EXT.test(url);
+      return url && isImage ? [{ id: r.id, name: r.name, url, categoryName: r.categoryName, createdAt: r.createdAt }] : [];
+    });
+    res.json({
+      images,
+      assets: assetRows.map(r => ({
+        id: r.id, title: r.title, url: r.url, assetType: r.assetType, leadImageUrl: r.leadImageUrl,
+        summary: r.aiSummary || r.description || null,
+      })),
+    });
+  });
+
+  // ── Email block templates (named, reusable block arrangements) ─────────
+  // Templates store structure + asset selections only; rendering always
+  // re-resolves the referenced assets at send/export time.
+  app.get("/api/email/block-templates", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    const rows = await db.select().from(emailBlockTemplates)
+      .where(and(eq(emailBlockTemplates.tenantDomain, ctx.tenantDomain), eq(emailBlockTemplates.marketId, ctx.marketId)))
+      .orderBy(emailBlockTemplates.name);
+    res.json(rows);
+  });
+
+  app.post("/api/email/block-templates", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    if (denyReadOnly(ctx, res)) return;
+    const parsed = emailBlockTemplateInputSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map(i => i.message).join("; ") });
+    try {
+      const [row] = await db.insert(emailBlockTemplates).values({
+        tenantDomain: ctx.tenantDomain,
+        marketId: ctx.marketId,
+        name: parsed.data.name,
+        blocks: parsed.data.blocks,
+        createdBy: ctx.userId,
+      }).returning();
+      res.status(201).json(row);
+    } catch (err: any) {
+      if (err?.code === "23505") return res.status(409).json({ error: "A template with that name already exists" });
+      throw err;
+    }
+  });
+
+  app.patch("/api/email/block-templates/:id", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    if (denyReadOnly(ctx, res)) return;
+    const parsed = emailBlockTemplateRenameSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map(i => i.message).join("; ") });
+    try {
+      const [row] = await db.update(emailBlockTemplates)
+        .set({ name: parsed.data.name, updatedAt: new Date() })
+        .where(and(
+          eq(emailBlockTemplates.id, req.params.id),
+          eq(emailBlockTemplates.tenantDomain, ctx.tenantDomain),
+          eq(emailBlockTemplates.marketId, ctx.marketId),
+        ))
+        .returning();
+      if (!row) return res.status(404).json({ error: "Not found" });
+      res.json(row);
+    } catch (err: any) {
+      if (err?.code === "23505") return res.status(409).json({ error: "A template with that name already exists" });
+      throw err;
+    }
+  });
+
+  app.delete("/api/email/block-templates/:id", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    if (denyReadOnly(ctx, res)) return;
+    const [row] = await db.delete(emailBlockTemplates)
+      .where(and(
+        eq(emailBlockTemplates.id, req.params.id),
+        eq(emailBlockTemplates.tenantDomain, ctx.tenantDomain),
+        eq(emailBlockTemplates.marketId, ctx.marketId),
+      ))
+      .returning({ id: emailBlockTemplates.id });
+    if (!row) return res.status(404).json({ error: "Not found" });
+    res.status(204).end();
+  });
+
   // Save section selections and render the deterministic sections HTML.
   app.put("/api/email/saved/:id/sections", async (req, res) => {
     if (!await guardFeature(req, res, "emailNewsletters")) return;
     const ctx = await getRequestContext(req);
+    const parsedBlocks = emailBlocksSchema.safeParse(req.body?.blocks ?? []);
+    if (!parsedBlocks.success) {
+      return res.status(400).json({ error: parsedBlocks.error.issues.map(i => i.message).join("; ") });
+    }
+    const blocks = parsedBlocks.data;
     const { caseStudyAssetId, eventIds, blogAssetIds, eventsCalendarUrl, blogIndexUrl, blogSectionTitle, blogIntro, generalInfo } = req.body as {
       caseStudyAssetId?: string | null;
       eventIds?: string[];
@@ -5737,6 +5865,9 @@ Structure your response using these exact delimiters:
     const cs = caseStudyRows[0] as any | undefined;
     const [tenantRow] = await db.select({ primaryColor: tenants.primaryColor })
       .from(tenants).where(eq(tenants.domain, ctx.tenantDomain)).limit(1);
+    const resolvedBlocks = blocks.length
+      ? (await resolveEmailBlocks(blocks, { tenantDomain: ctx.tenantDomain, marketId: ctx.marketId })).blocks
+      : [];
 
     const sectionsHtml = renderEmailSections({
       caseStudy: cs ? {
@@ -5752,6 +5883,7 @@ Structure your response using these exact delimiters:
       blogSectionTitle: typeof blogSectionTitle === "string" ? blogSectionTitle.trim().slice(0, 120) || null : null,
       blogIntro: typeof blogIntro === "string" ? blogIntro.trim().slice(0, 500) || null : null,
       generalInfo: generalInfo || null,
+      blocks: resolvedBlocks,
       brandPrimary: tenantRow?.primaryColor || undefined,
     });
 
@@ -5766,6 +5898,7 @@ Structure your response using these exact delimiters:
       blogSectionTitle: typeof blogSectionTitle === "string" ? blogSectionTitle.trim().slice(0, 120) || null : null,
       blogIntro: typeof blogIntro === "string" ? blogIntro.trim().slice(0, 500) || null : null,
       ...(generalInfo ? { generalInfo } : {}),
+      ...(blocks.length ? { blocks } : {}),
     };
 
     const [row] = await db.update(generatedEmails)

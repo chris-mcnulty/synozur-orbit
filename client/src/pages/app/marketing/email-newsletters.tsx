@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
+import { EmailBlocksEditor } from "@/components/marketing/EmailBlocksEditor";
+import type { EmailBlock } from "@shared/email-blocks";
 import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
 import AudienceCleanup, { SelectedContactsEmailPreview } from "@/components/marketing/AudienceCleanup";
 import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
@@ -178,6 +180,7 @@ interface SavedEmail extends SavedEmailSummary {
     blogIndexUrl?: string | null;
     blogSectionTitle?: string | null;
     blogIntro?: string | null;
+    blocks?: EmailBlock[];
     generalInfo?: {
       senderSignoff?: string | null;
       senderName?: string | null;
@@ -3851,6 +3854,7 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
   const [blogIndexUrl, setBlogIndexUrl] = useState<string>((email.sections as any)?.blogIndexUrl || "");
   const [blogSectionTitle, setBlogSectionTitle] = useState<string>((email.sections as any)?.blogSectionTitle || "");
   const [blogIntro, setBlogIntro] = useState<string>((email.sections as any)?.blogIntro || "");
+  const [blocks, setBlocks] = useState<EmailBlock[]>(email.sections?.blocks || []);
   // General information (rendered below the three content sections)
   const savedGI = email.sections?.generalInfo;
   const [giSignoff, setGiSignoff] = useState<string>(savedGI?.senderSignoff ?? "Best,");
@@ -3881,6 +3885,7 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
     setBlogIndexUrl(s.blogIndexUrl || "");
     setBlogSectionTitle(s.blogSectionTitle || "");
     setBlogIntro(s.blogIntro || "");
+    setBlocks(Array.isArray(s.blocks) ? s.blocks : []);
     const gi = s.generalInfo;
     if (gi) {
       setGiSignoff(gi.senderSignoff ?? "Best,");
@@ -3967,6 +3972,7 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
           blogIndexUrl: blogIndexUrl.trim() || null,
           blogSectionTitle: blogSectionTitle.trim() || null,
           blogIntro: blogIntro.trim() || null,
+          blocks,
           generalInfo: buildGeneralInfo(),
         }),
       }, context) as Promise<SavedEmail>;
@@ -3976,9 +3982,9 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
       toast({ title: "Sections saved", description: "The sections will be appended after the main message on send and export." });
       onSaved(updated);
     },
-    onError: (_error, context) => {
+    onError: (error, context) => {
       if (isContextCurrent(context)) {
-        toast({ title: "Error", description: "Could not save sections", variant: "destructive" });
+        toast({ title: "Could not save sections", description: error instanceof Error ? error.message : "Request failed.", variant: "destructive" });
       }
     },
   });
@@ -4002,9 +4008,9 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
       </CollapsibleTrigger>
       <CollapsibleContent className="px-3 pb-3 space-y-4">
         <p className="text-xs text-muted-foreground">
-          Case study, upcoming events, and recent updates are rendered with a responsive layout
-          and appended after the main message. General information (sign-off + About block)
-          appears last, below the three content sections.
+          Case study, upcoming events, recent updates and any content blocks are rendered with a
+          responsive layout and appended after the main message. General information (sign-off +
+          About block) appears last.
         </p>
 
         {/* ── 1. Case study ─────────────────────────────────────────── */}
@@ -4131,12 +4137,15 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
           </div>
         </div>
 
+        {/* ── Reusable content blocks (heading / gallery / featured) ── */}
+        <EmailBlocksEditor blocks={blocks} onChange={setBlocks} enabled={open} />
+
         {/* ── 4. General information (sign-off + About) ────────────── */}
         <div className="space-y-3 border-t pt-3">
           <div>
             <Label className="text-xs font-semibold">4 · General information</Label>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              Rendered below the three sections above. Pre-filled from your default sender identity — edit as needed per email.
+              Rendered last, below the sections and content blocks above. Pre-filled from your default sender identity — edit as needed per email.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
