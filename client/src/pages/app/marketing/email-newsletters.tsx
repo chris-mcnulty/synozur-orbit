@@ -561,6 +561,10 @@ export default function EmailNewslettersPage() {
   const [editAssetSearch, setEditAssetSearch] = useState("");
   const [editMode, setEditMode] = useState<"visual" | "source">("visual");
   const editableRef = useRef<HTMLDivElement>(null);
+  // Typing in the visual editor does not update editBody (that would re-inject
+  // the DOM and lose the caret), so track the live visual HTML separately for
+  // consumers such as the sections preview.
+  const [liveVisualBody, setLiveVisualBody] = useState<string | null>(null);
   // Generation-local choice for regenerating the open email; its saved choice
   // lives on the email itself and is loaded by DraftWritingPerspectiveControl.
   const editEmailWritingPerspective = useGenerationWritingPerspective(editingEmail?.id ?? "no-email");
@@ -1161,6 +1165,12 @@ export default function EmailNewslettersPage() {
       const raf = requestAnimationFrame(inject);
       return () => cancelAnimationFrame(raf);
     }
+  }, [editingEmail?.id, editMode, editBody]);
+
+  // The visual editor is re-injected from editBody whenever these change, so
+  // any previously tracked live visual HTML is superseded.
+  useEffect(() => {
+    setLiveVisualBody(null);
   }, [editingEmail?.id, editMode, editBody]);
 
   // Changing the font must preserve unsaved visual edits, not reload editBody.
@@ -2508,8 +2518,10 @@ export default function EmailNewslettersPage() {
                           });
                           document.execCommand("insertHTML", false, clean);
                         }}
+                        onInput={event => setLiveVisualBody(event.currentTarget.innerHTML)}
                         onBlur={event => {
                           event.currentTarget.innerHTML = normalizeFontFamily(event.currentTarget.innerHTML, editorFontStack);
+                          setLiveVisualBody(event.currentTarget.innerHTML);
                         }}
                         className="email-html-surface border rounded bg-card text-sm overflow-y-auto focus:outline-none focus:ring-2 focus:ring-ring p-1"
                         style={{ minHeight: "300px", maxHeight: "55vh", fontFamily: editorFontStack }}
@@ -2769,6 +2781,7 @@ export default function EmailNewslettersPage() {
               {editingEmail?.platform === "hubspot-marketing" && (
                 <EmailSectionsPanel
                   email={editingEmail}
+                  mainBodyDraft={editMode === "visual" ? (liveVisualBody ?? editBody) : editBody}
                   isContextCurrent={isActionContextCurrent}
                   onSaved={(updated) => {
                     setEditingEmail(updated);
@@ -3841,8 +3854,11 @@ export default function EmailNewslettersPage() {
  * updates. Selections are rendered server-side into deterministic responsive
  * HTML appended after the main message on send/export.
  */
-function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
+function EmailSectionsPanel({ email, mainBodyDraft, onSaved, isContextCurrent }: {
   email: SavedEmail;
+  /** Current (possibly unsaved) main-message HTML from the edit dialog. When
+   *  omitted, the preview renders the main message as last saved. */
+  mainBodyDraft?: string;
   onSaved: (updated: SavedEmail) => void;
   isContextCurrent: (context: string) => boolean;
 }) {
@@ -3974,7 +3990,10 @@ function EmailSectionsPanel({ email, onSaved, isContextCurrent }: {
   // Live preview of the unsaved selections, rendered by the same server
   // renderer used for send/export. Debounced so typing doesn't spam requests.
   const [previewOpen, setPreviewOpen] = useState(false);
-  const previewPayload = useDebouncedValue(JSON.stringify(buildSectionsPayload()), 600);
+  const previewPayload = useDebouncedValue(JSON.stringify({
+    ...buildSectionsPayload(),
+    ...(mainBodyDraft !== undefined ? { htmlBody: mainBodyDraft } : {}),
+  }), 600);
   const previewQuery = useQuery<{ html: string }>({
     queryKey: ["/api/email/saved", getTabTenantId(), getTabMarketId(), email.id, "sections-preview", previewPayload],
     queryFn: () => fetchJsonForContext(`/api/email/saved/${email.id}/sections/preview`, {
