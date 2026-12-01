@@ -146,14 +146,6 @@ export default function Dashboard() {
     },
   });
 
-  const { data: projects = [] } = useQuery({
-    queryKey: ["/api/projects"],
-    queryFn: async () => {
-      const response = await fetch("/api/projects", { credentials: "include" });
-      if (!response.ok) return [];
-      return response.json();
-    },
-  });
 
   const { data: analysis } = useQuery({
     queryKey: ["/api/analysis", getTabMarketId()],
@@ -224,19 +216,6 @@ export default function Dashboard() {
       return response.json();
     },
     enabled: !!companyProfile?.id,
-  });
-
-  const { data: marketingSummary } = useQuery<{
-    campaigns: { id: string; name: string; status: string; startDate: string | null; numberOfDays: number | null; totalPosts: number; scheduledPosts: number; platforms: Record<string, number> }[];
-    savedEmails: { id: string; subject: string; platform: string; label: string | null; createdAt: string }[];
-    totals: { campaigns: number; totalPosts: number; scheduledPosts: number; savedEmails: number };
-  }>({
-    queryKey: ["/api/marketing/dashboard-summary", getTabMarketId()],
-    queryFn: async () => {
-      const response = await fetch("/api/marketing/dashboard-summary", { credentials: "include" });
-      if (!response.ok) return { campaigns: [], savedEmails: [], totals: { campaigns: 0, totalPosts: 0, scheduledPosts: 0, savedEmails: 0 } };
-      return response.json();
-    },
   });
 
   const { data: gtmPlan } = useQuery({
@@ -347,7 +326,6 @@ export default function Dashboard() {
     (companyProfile?.gapAnalysis) || 
     (companyProfile?.recommendations) ||
     competitors.some((c: any) => c.analysisData);
-  const activeProjects = projects.filter((p: any) => p.status === "active");
   const highImpactActivity = activity.filter((a: any) => a.impact === "High");
   
   const prioritizedActivity = [...activity].sort((a: any, b: any) => {
@@ -702,7 +680,7 @@ export default function Dashboard() {
         </Card>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5 mb-6 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-100 fill-mode-backwards">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-6 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-100 fill-mode-backwards">
         <Link href="/app/company-profile">
           <Card className={cn(
             "cursor-pointer hover:border-primary/50 transition-all duration-300 group h-full",
@@ -762,19 +740,6 @@ export default function Dashboard() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground">Recent changes detected</p>
-            </CardContent>
-          </Card>
-        </Link>
-
-        <Link href="/app/projects">
-          <Card className="cursor-pointer hover:border-primary/50 transition-all duration-300 group h-full" data-testid="card-projects">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Active Products</CardTitle>
-              <Briefcase className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold group-hover:text-primary transition-colors">{activeProjects.length}</div>
-              <p className="text-xs text-muted-foreground">Client analyses</p>
             </CardContent>
           </Card>
         </Link>
@@ -1428,208 +1393,8 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {((marketingSummary?.campaigns?.length || 0) > 0 || (marketingSummary?.savedEmails?.length || 0) > 0) && (
-        <div className="mb-6 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-350 fill-mode-backwards">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <Megaphone className="w-5 h-5 text-primary" />
-              Marketing Programs
-            </h2>
-            <div className="flex items-center gap-2">
-              <Link href="/app/marketing/email-newsletters">
-                <Button variant="ghost" size="sm" className="text-xs" data-testid="link-email-newsletters">
-                  <Mail className="w-3.5 h-3.5 mr-1" /> Emails
-                </Button>
-              </Link>
-              <Link href="/app/marketing/campaigns">
-                <Button variant="ghost" size="sm" className="text-xs" data-testid="link-all-campaigns">
-                  View All <ChevronRight className="w-4 h-4 ml-1" />
-                </Button>
-              </Link>
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-4 mb-4">
-            <Card className="bg-muted/30">
-              <CardContent className="pt-4 pb-3 px-4">
-                <div className="flex items-center gap-2 mb-1">
-                  <Megaphone className="w-4 h-4 text-primary" />
-                  <span className="text-xs text-muted-foreground">Campaigns</span>
-                </div>
-                <p className="text-2xl font-bold" data-testid="stat-campaigns-count">{marketingSummary?.totals.campaigns || 0}</p>
-              </CardContent>
-            </Card>
-            <Card className="bg-muted/30">
-              <CardContent className="pt-4 pb-3 px-4">
-                <div className="flex items-center gap-2 mb-1">
-                  <Hash className="w-4 h-4 text-blue-500" />
-                  <span className="text-xs text-muted-foreground">Social Posts</span>
-                </div>
-                <p className="text-2xl font-bold" data-testid="stat-posts-count">{marketingSummary?.totals.totalPosts || 0}</p>
-              </CardContent>
-            </Card>
-            <Card className="bg-muted/30">
-              <CardContent className="pt-4 pb-3 px-4">
-                <div className="flex items-center gap-2 mb-1">
-                  <CalendarDays className="w-4 h-4 text-green-500" />
-                  <span className="text-xs text-muted-foreground">Scheduled</span>
-                </div>
-                <p className="text-2xl font-bold" data-testid="stat-scheduled-count">{marketingSummary?.totals.scheduledPosts || 0}</p>
-              </CardContent>
-            </Card>
-            <Card className="bg-muted/30">
-              <CardContent className="pt-4 pb-3 px-4">
-                <div className="flex items-center gap-2 mb-1">
-                  <Mail className="w-4 h-4 text-violet-500" />
-                  <span className="text-xs text-muted-foreground">Saved Emails</span>
-                </div>
-                <p className="text-2xl font-bold" data-testid="stat-emails-count">{marketingSummary?.totals.savedEmails || 0}</p>
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {marketingSummary?.campaigns.slice(0, 3).map((campaign) => {
-              const platformIcons: Record<string, React.ReactNode> = {
-                linkedin: <Linkedin className="w-3 h-3" />,
-                twitter: <span className="text-[10px] font-bold leading-none">𝕏</span>,
-                facebook: <span className="text-[10px] font-bold leading-none">f</span>,
-                instagram: <span className="text-[10px] font-bold leading-none">IG</span>,
-              };
-              return (
-                <Link key={campaign.id} href={`/app/marketing/campaigns/${campaign.id}`}>
-                  <Card className="cursor-pointer hover:border-primary/50 transition-all duration-300 group h-full" data-testid={`campaign-card-${campaign.id}`}>
-                    <CardHeader className="pb-2">
-                      <div className="flex items-center justify-between mb-1">
-                        <Badge variant={campaign.status === "active" ? "default" : "secondary"} className="text-xs capitalize">
-                          {campaign.status}
-                        </Badge>
-                        {campaign.startDate && (
-                          <span className="text-xs text-muted-foreground flex items-center gap-1">
-                            <CalendarDays className="w-3 h-3" />
-                            {new Date(campaign.startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                            {campaign.numberOfDays ? ` · ${campaign.numberOfDays}d` : ""}
-                          </span>
-                        )}
-                      </div>
-                      <CardTitle className="text-sm group-hover:text-primary transition-colors line-clamp-1">{campaign.name}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="pb-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <Send className="w-3 h-3" /> {campaign.totalPosts} post{campaign.totalPosts !== 1 ? "s" : ""}
-                          </span>
-                          {campaign.scheduledPosts > 0 && (
-                            <span className="flex items-center gap-1 text-green-600">
-                              <CalendarDays className="w-3 h-3" /> {campaign.scheduledPosts} scheduled
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1">
-                          {Object.entries(campaign.platforms).map(([platform, count]) => (
-                            <TooltipPrimitive key={platform}>
-                              <TooltipTrigger asChild>
-                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-0.5 h-5">
-                                  {platformIcons[platform] || platform.charAt(0).toUpperCase()}
-                                  <span>{count}</span>
-                                </Badge>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                <p className="text-xs capitalize">{platform}: {count} post{count !== 1 ? "s" : ""}</p>
-                              </TooltipContent>
-                            </TooltipPrimitive>
-                          ))}
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </Link>
-              );
-            })}
-          </div>
-
-          {(marketingSummary?.savedEmails?.length || 0) > 0 && (
-            <div className="mt-4">
-              <div className="flex items-center gap-2 mb-3">
-                <Mail className="w-4 h-4 text-violet-500" />
-                <h3 className="text-sm font-medium">Recent Emails</h3>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {marketingSummary!.savedEmails.slice(0, 3).map((email) => (
-                  <Link key={email.id} href="/app/marketing/email-newsletters">
-                    <Card className="cursor-pointer hover:border-primary/50 transition-all group" data-testid={`email-card-${email.id}`}>
-                      <CardContent className="pt-3 pb-3 px-4">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium truncate group-hover:text-primary transition-colors">{email.subject}</p>
-                            <div className="flex items-center gap-2 mt-1">
-                              <Badge variant="outline" className="text-[10px] capitalize">{email.platform?.replace(/-/g, " ")}</Badge>
-                              {email.label && <Badge variant="secondary" className="text-[10px]">{email.label}</Badge>}
-                            </div>
-                          </div>
-                          <span className="text-xs text-muted-foreground shrink-0">
-                            {new Date(email.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                          </span>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {activeProjects.length > 0 && (
-        <div className="mb-6 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-400 fill-mode-backwards">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <Briefcase className="w-5 h-5 text-primary" />
-              Active Products
-            </h2>
-            <Link href="/app/projects">
-              <Button variant="ghost" size="sm" className="text-xs" data-testid="link-all-projects">
-                View All <ChevronRight className="w-4 h-4 ml-1" />
-              </Button>
-            </Link>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {activeProjects.slice(0, 3).map((project: any) => (
-              <Link key={project.id} href={`/app/products/${project.id}`}>
-                <Card className="cursor-pointer hover:border-primary/50 transition-all duration-300 group h-full" data-testid={`project-card-${project.id}`}>
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center justify-between mb-2">
-                      <Badge variant="outline" className="text-xs">
-                        {project.analysisType === "product" ? "Product Analysis" : "Company Analysis"}
-                      </Badge>
-                      <Badge variant="secondary" className="text-xs">{project.status}</Badge>
-                    </div>
-                    <CardTitle className="text-base group-hover:text-primary transition-colors">{project.clientName}</CardTitle>
-                    <CardDescription className="text-xs line-clamp-1">{project.name}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="pb-3">
-                    {project.description && (
-                      <p className="text-xs text-muted-foreground line-clamp-2">{project.description}</p>
-                    )}
-                  </CardContent>
-                  <CardFooter className="pt-0 border-t">
-                    <div className="flex items-center justify-between w-full text-xs text-muted-foreground pt-3">
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        Updated {new Date(project.updatedAt).toLocaleDateString()}
-                      </span>
-                      <ChevronRight className="w-4 h-4 group-hover:text-primary transition-colors" />
-                    </div>
-                  </CardFooter>
-                </Card>
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-
+      {/* Research only: marketing programs and products live in their own
+          areas (and on Home's area cards), so they aren't repeated here. */}
       <div className="grid gap-4 lg:grid-cols-3 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-500 fill-mode-backwards">
         <Card className="lg:col-span-2">
           <CardHeader>
@@ -1668,12 +1433,12 @@ export default function Dashboard() {
                   </div>
                 </Button>
               </Link>
-              <Link href="/app/projects">
+              <Link href="/app/products">
                 <Button variant="outline" className="w-full justify-start h-auto py-3" data-testid="action-new-project">
                   <Briefcase className="w-4 h-4 mr-3 text-primary" />
                   <div className="text-left">
-                    <div className="font-medium">New Project</div>
-                    <div className="text-xs text-muted-foreground">Start client analysis</div>
+                    <div className="font-medium">Add Product</div>
+                    <div className="text-xs text-muted-foreground">Start a product analysis</div>
                   </div>
                 </Button>
               </Link>
