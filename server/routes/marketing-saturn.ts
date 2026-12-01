@@ -6034,6 +6034,16 @@ Structure your response using these exact delimiters:
       ));
     if (!email) return res.status(404).json({ error: "Not found" });
 
+    // Optional unsaved main-message HTML from the edit dialog, so the preview
+    // reflects body edits and section edits together. Never persisted.
+    let previewEmail = email;
+    if (body.htmlBody !== undefined) {
+      if (typeof body.htmlBody !== "string" || body.htmlBody.length > 2_000_000) {
+        return res.status(400).json({ error: "htmlBody must be an HTML string under 2 MB" });
+      }
+      previewEmail = { ...email, htmlBody: body.htmlBody };
+    }
+
     const config = {
       caseStudyAssetId: typeof body.caseStudyAssetId === "string" && body.caseStudyAssetId ? body.caseStudyAssetId : null,
       eventIds: ids(body.eventIds),
@@ -6048,7 +6058,7 @@ Structure your response using these exact delimiters:
     // Same renderer as send/export; the preview-only flag only adds markers.
     const sectionsHtml = await renderSectionsPreviewHtml(config, ctx);
     try {
-      const doc = await buildEmailDocument(req, ctx, email, sectionsHtml, generalInfo, "sections-preview");
+      const doc = await buildEmailDocument(req, ctx, previewEmail, sectionsHtml, generalInfo, "sections-preview");
       res.json({ html: doc.html, fontWarning: doc.fontWarning });
     } catch (err) {
       if (!(err instanceof EmailImagePreparationError)) throw err;
