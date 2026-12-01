@@ -181,7 +181,7 @@ export function CollateralPackCard({ campaignId, canEdit }: { campaignId: string
           <div>
             <CardTitle className="text-base flex items-center gap-2"><Library className="h-4 w-4" /> Collateral</CardTitle>
             <p className="text-xs text-muted-foreground mt-1">
-              Each draft features the next item here, as that person's own link, skipping anything they already received. Drafts cite only the key points you keep. Pin an item to put it on a specific cadence step. Opens are counted per person; automated link checkers can occasionally count as opens.
+              Each draft features the next item here, as that person's own link, skipping anything they already received. Drafts cite only the key points you keep. Pin an item to put it on a specific cadence step (one item per step; pinning moves an earlier pin). Opens are counted per person; automated link checkers can occasionally count as opens.
             </p>
           </div>
           {canEdit && <Button size="sm" variant="outline" onClick={() => setAddOpen(true)} data-testid="button-add-collateral"><Plus className="h-3.5 w-3.5 mr-1" />Add from library</Button>}

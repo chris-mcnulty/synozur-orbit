@@ -20,6 +20,7 @@ import {
   socialAccountVoiceProfiles,
   emailSuppressions,
   contentAssets,
+  outreachAssetLinks,
   marketingLinks,
   conferences,
   conferenceSessions,
@@ -36,8 +37,10 @@ import {
   eventSessionsForSender,
 } from "./outreach-composer-core";
 import {
-  assetLinkUrl, isHostedFile, missingCollateralLinkFlag, pickCollateral, shareableLink, type CollateralChoice, type CollateralItem,
+  assetLinkUrl, DELIVERED_TOUCH_STATUSES, isHostedFile, missingCollateralLinkFlag, pickCollateral, shareableLink, withAdvisory,
+  type CollateralChoice, type CollateralItem,
 } from "./outreach-collateral-core";
+import { nextComposeStep, STEP_DONE_TOUCH_STATUSES } from "./cadence-core";
 import { getOrCreateAssetLink, prospectAssetOpens } from "./outreach-asset-links-service";
 import { scanCompliance, type ComplianceResult } from "./compliance-core";
 import { generateVerifiedOutreachDraft } from "./outreach-generation-service";
@@ -117,7 +120,8 @@ async function resolveCollateral(
     return none;
   }
 
-  const items: CollateralItem[] = rows.map(({ resource, asset }) => ({
+  // An archived asset can't be opened (its link would 404), so it's never featured.
+  const items: CollateralItem[] = rows.filter(({ asset }) => asset?.status !== "archived").map(({ resource, asset }) => ({
     id: resource.id,
     label: resource.label,
     injectAtStep: resource.injectAtStep,
@@ -126,7 +130,7 @@ async function resolveCollateral(
     title: asset?.title ?? resource.label ?? resource.resourceType,
     link: shareableLink(asset?.url),
     sourceUrl: shareableLink(asset?.url),
-    hostedFile: !!asset && asset.status !== "archived" && isHostedFile(asset.fileUrl),
+    hostedFile: !!asset && isHostedFile(asset.fileUrl),
     isExternal: asset?.isExternal ?? false,
   }));
   const sent = choice === "auto"
@@ -136,7 +140,7 @@ async function resolveCollateral(
         .where(and(
           eq(outreachTouches.prospectId, prospectId),
           isNotNull(outreachTouches.resourceId),
-          inArray(outreachTouches.status, ["approved", "sent", "replied", "bounced"]),
+          inArray(outreachTouches.status, [...DELIVERED_TOUCH_STATUSES]),
         ))
     : [];
   const opens = await prospectAssetOpens(prospectId);
@@ -161,6 +165,31 @@ async function resolveCollateral(
     return { collateral: { ...picked, link: assetLinkUrl(personal.token, publicBaseUrl) }, opens };
   }
   return { collateral: picked, opens };
+}
+
+/**
+ * The missing-link advisory for an edited draft: the draft still needs this
+ * person's link to the collateral it features. Matches the link's token path,
+ * so a draft written on another host isn't flagged. Null when not applicable.
+ */
+export async function collateralLinkAdvisory(
+  touch: { prospectId: string; resourceId: string | null; channel: string; linkedinFormat: string | null },
+  body: string,
+  publicBaseUrl?: string,
+) {
+  if (!touch.resourceId || (touch.channel === "linkedin" && touch.linkedinFormat === "connect_request")) return null;
+  const [row] = await db.select({ resource: outreachCampaignResources, asset: contentAssets, link: outreachAssetLinks })
+    .from(outreachCampaignResources)
+    .leftJoin(contentAssets, eq(contentAssets.id, outreachCampaignResources.contentAssetId))
+    .leftJoin(outreachAssetLinks, and(eq(outreachAssetLinks.resourceId, outreachCampaignResources.id), eq(outreachAssetLinks.prospectId, touch.prospectId)))
+    .where(eq(outreachCampaignResources.id, touch.resourceId));
+  if (!row) return null;
+  const title = row.resource.label?.trim() || row.asset?.title || "the featured collateral";
+  if (row.link) {
+    const path = `/d/${row.link.token}`;
+    return missingCollateralLinkFlag(body, publicBaseUrl ? assetLinkUrl(row.link.token, publicBaseUrl) : path, title, path);
+  }
+  return missingCollateralLinkFlag(body, shareableLink(row.asset?.url), title);
 }
 
 /**
@@ -216,20 +245,26 @@ export async function composeTouch(
   if (channel === "email" && !prospect.email) {
     throw new Error("Prospect has no email address — compose a LinkedIn touch or enrich the contact first.");
   }
-  const stepNumber = opts.stepNumber ?? 1;
   // LinkedIn shape + intent (null/ignored for email). Default to a direct
   // message; the caller (UI) picks connect-request when appropriate.
   const linkedinFormat: LinkedInFormat | null =
     channel === "linkedin" ? opts.linkedinFormat ?? "direct_message" : null;
   const intent: OutreachIntent = opts.intent ?? "outreach";
 
+  const steps = campaign.cadenceTemplateId
+    ? await db.select().from(cadenceSteps).where(eq(cadenceSteps.templateId, campaign.cadenceTemplateId))
+    : [];
+  // The step this draft is for: as given, else the person's next cadence step
+  // (so step pins, purposes and the cadence engine see the right step).
+  const stepNumber = opts.stepNumber ?? nextComposeStep(
+    steps.map((s) => s.stepNumber),
+    (await db.select({ stepNumber: outreachTouches.stepNumber }).from(outreachTouches).where(and(
+      eq(outreachTouches.prospectId, prospect.id), inArray(outreachTouches.status, [...STEP_DONE_TOUCH_STATUSES])))).map((t) => t.stepNumber),
+  );
+
   // Cadence step purpose (best-effort lookup).
   let purpose = "intro";
-  if (campaign.cadenceTemplateId) {
-    const steps = await db
-      .select()
-      .from(cadenceSteps)
-      .where(eq(cadenceSteps.templateId, campaign.cadenceTemplateId));
+  if (steps.length) {
     const step = steps.find((s) => s.stepNumber === stepNumber && s.channel === channel)
       ?? steps.find((s) => s.stepNumber === stepNumber);
     if (step) purpose = step.purpose;
@@ -316,7 +351,7 @@ export async function composeTouch(
     .select({ email: emailSuppressions.email })
     .from(emailSuppressions)
     .where(eq(emailSuppressions.tenantDomain, tenantDomain));
-  let compliance = scanCompliance({
+  const compliance = withAdvisory(scanCompliance({
     channel,
     subject: parsed.subject,
     body,
@@ -324,19 +359,12 @@ export async function composeTouch(
     suppressedEmails: suppressions.map((s) => s.email.toLowerCase()),
     ownDomains: [tenantDomain],
     forbiddenPhrases: forbidden,
-  });
+  }),
   // Advisory: the draft should carry the person's link exactly (a connection
   // request can't hold one).
-  const linkProblem = collateral && !(channel === "linkedin" && linkedinFormat === "connect_request")
+  collateral && !(channel === "linkedin" && linkedinFormat === "connect_request")
     ? missingCollateralLinkFlag(body, collateral.link, collateral.label?.trim() || collateral.title)
-    : null;
-  if (linkProblem) {
-    compliance = {
-      ...compliance,
-      flags: [...compliance.flags, linkProblem.flag],
-      suggestedFixes: [...(compliance.suggestedFixes ?? []), linkProblem.fix],
-    };
-  }
+    : null);
 
   // Do not persist a draft grounded in context changed while AI was running.
   await validateOutreachContext(tenantDomain, prospectId, outreachContext.snapshot);

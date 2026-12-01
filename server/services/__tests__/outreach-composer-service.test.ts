@@ -80,6 +80,7 @@ vi.mock("../ai-provider", () => ({
   completeForFeature: vi.fn(),
 }));
 vi.mock("../outreach-context-service", () => ({
+  OutreachContextError: class extends Error { constructor(message: string, public status = 409, public code = "OUTREACH_CONTEXT_CHANGED") { super(message); } },
   outreachCompositionContext: vi.fn().mockResolvedValue({ block: "", snapshot: { fingerprint: "test", group: null } }),
   validateOutreachContext: vi.fn().mockResolvedValue(undefined),
 }));
@@ -173,7 +174,7 @@ describe("composeTouch — recipient guard", () => {
     const realCore = await vi.importActual<typeof import("../outreach-composer-core")>("../outreach-composer-core");
     vi.mocked(buildComposePrompt).mockImplementationOnce(realCore.buildComposePrompt);
     vi.mocked(getProspectWithContact).mockResolvedValue({ ...PROSPECT_NO_EMAIL, email: "jane@example.invalid" } as any);
-    pushDb({ ...CAMPAIGN, conferenceId: "event-1" });
+    pushDb({ ...CAMPAIGN, conferenceId: "event-1" }); pushDb(); // no finished steps yet → step 1
     pushDb({ name: "Chris McNulty" });
     pushDb(); // campaign resource
     pushDb({ id: "event-1", name: "Conference", tenantDomain: "acme.com", marketId: "market-1", startDate: null, status: "active" });
@@ -197,7 +198,7 @@ describe("composeTouch — recipient guard", () => {
   });
   it("keeps a delegated personal voice-profile owner as the sender instead of impersonating the operator", async () => {
     vi.mocked(getProspectWithContact).mockResolvedValue(PROSPECT_NO_EMAIL as any);
-    pushDb({ ...CAMPAIGN, voiceProfileId: "voice-1" });
+    pushDb({ ...CAMPAIGN, voiceProfileId: "voice-1" }); pushDb(); // no finished steps yet → step 1
     pushDb({ id: "voice-1", tenantDomain: "acme.com", ownerUserId: "profile-owner", person: "first" });
     pushDb({ name: "Another Sender" });
     pushDb(); // campaign resource
@@ -246,7 +247,7 @@ describe("composeTouch — recipient guard", () => {
 
   it("recovers malformed output before compliance and writes only the verified draft once", async () => {
     vi.mocked(getProspectWithContact).mockResolvedValue({ ...PROSPECT_NO_EMAIL, email: "jane@example.invalid" } as any);
-    pushDb(CAMPAIGN); pushDb(); pushDb();
+    pushDb(CAMPAIGN); pushDb(); pushDb(); pushDb(); // 1st empty: no finished steps yet → step 1
     pushDb({ ...TOUCH_ROW, channel: "email" }); pushDb(UPDATED_PROSPECT);
     vi.mocked(completeForFeature).mockResolvedValueOnce({
       text: "===SUBJECT===\nIncomplete response",
@@ -278,7 +279,7 @@ describe("composeTouch — recipient guard", () => {
 
   it("completes ordinary email Compose with em dashes without asking for private context", async () => {
     vi.mocked(getProspectWithContact).mockResolvedValue({ ...PROSPECT_NO_EMAIL, email: "jane@fund.com" } as any);
-    pushDb(CAMPAIGN);
+    pushDb(CAMPAIGN); pushDb(); // no finished steps yet → step 1
     pushDb();
     pushDb();
     pushDb({ ...TOUCH_ROW, channel: "email" });
@@ -303,7 +304,7 @@ describe("composeTouch — recipient guard", () => {
       ...PROSPECT_NO_EMAIL, name: "Alex", email: "alex@example.invalid",
       researchDossier: "Partnership status, Microsoft certification and AI practice unconfirmed.",
     } as any);
-    pushDb(CAMPAIGN); pushDb(); pushDb();
+    pushDb(CAMPAIGN); pushDb(); pushDb(); pushDb(); // 1st empty: no finished steps yet → step 1
     pushDb({ ...TOUCH_ROW, channel: "email" }); pushDb(UPDATED_PROSPECT);
     vi.mocked(completeForFeature).mockResolvedValue({
       text: "===SUBJECT===\nMicrosoft work\n===BODY===\nHi Alex,\nCould we catch up on any Microsoft work your team is doing and where we might collaborate?\nThanks,\nSam",
@@ -327,7 +328,7 @@ describe("composeTouch — recipient guard", () => {
 
     // DB call order:
     // 1. outreachCampaigns select
-    pushDb(CAMPAIGN);
+    pushDb(CAMPAIGN); pushDb(); // no finished steps yet → step 1
     // 2. resolveStepResource → outreachCampaignResources → no rows → returns null
     pushDb();
     // 3. emailSuppressions select → none
@@ -393,8 +394,38 @@ describe("composeTouch — collateral pack", () => {
     }));
   });
 
-  it("features nothing when the seller chooses none, without loading the pack", async () => {
+  it("drafts the person's next cadence step when none is given, so step pins apply", async () => {
+    vi.mocked(getOrCreateAssetLink).mockResolvedValue({ token: "T".repeat(32) } as any);
+    const pinned = [PACK[0], { ...PACK[1], resource: { ...PACK[1].resource, injectAtStep: 2 } }];
     pushDb(CAMPAIGN);
+    pushDb({ stepNumber: 1 }); // step 1 already went out → this draft is step 2
+    pushDb(...pinned);
+    pushDb({ resourceId: "res-1" });
+    pushDb(); // suppressions
+    pushDb(TOUCH_ROW);
+    pushDb(UPDATED_PROSPECT);
+    await composeTouch("acme.com", "prospect-1", { channel: "linkedin", publicBaseUrl: "https://orbit.example.com" });
+    expect(vi.mocked(buildComposePrompt).mock.calls[0][0]).toMatchObject({ stepNumber: 2, collateral: { id: "res-2" } });
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ stepNumber: 2, resourceId: "res-2" }));
+  });
+
+  it("never features an archived asset, and refuses it when chosen explicitly", async () => {
+    const archived = [{ ...PACK[0], asset: { ...PACK[0].asset, status: "archived" } }, PACK[1]];
+    pushDb(CAMPAIGN); pushDb();
+    pushDb(...archived);
+    pushDb(); // nothing sent yet
+    pushDb(); pushDb(TOUCH_ROW); pushDb(UPDATED_PROSPECT);
+    await composeTouch("acme.com", "prospect-1", { channel: "linkedin" });
+    expect(vi.mocked(buildComposePrompt).mock.calls[0][0].collateral).toMatchObject({ id: "res-2" });
+
+    dbQ.length = 0;
+    pushDb(CAMPAIGN); pushDb();
+    pushDb(...archived);
+    await expect(composeTouch("acme.com", "prospect-1", { channel: "linkedin", collateral: "res-1" })).rejects.toThrow("no longer in this campaign's pack");
+  });
+
+  it("features nothing when the seller chooses none, without loading the pack", async () => {
+    pushDb(CAMPAIGN); pushDb(); // no finished steps yet → step 1
     pushDb(); // suppressions
     pushDb(TOUCH_ROW);
     pushDb(UPDATED_PROSPECT);

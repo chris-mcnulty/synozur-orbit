@@ -187,11 +187,28 @@ export function engagementPromptLines(opens: { title: string; lastOpenedAt: Date
   ];
 }
 
-/** An advisory flag when a draft that should carry the person's link doesn't contain it exactly. */
-export function missingCollateralLinkFlag(body: string, link: string | null | undefined, title: string) {
-  if (!link || body.includes(link)) return null;
+/** Touch statuses where the person received (or is about to receive) what the draft featured. */
+export const DELIVERED_TOUCH_STATUSES = ["approved", "sent", "replied", "bounced"] as const;
+
+/**
+ * An advisory flag when a draft that should carry the person's link doesn't.
+ * `needle` is what must appear (by default the full link; on edits, the link's
+ * token path, so a different host doesn't misfire). The link is in the detail
+ * itself, since the draft review shows flag details.
+ */
+export function missingCollateralLinkFlag(body: string, link: string | null | undefined, title: string, needle: string | null | undefined = link) {
+  if (!link || !needle || body.includes(needle)) return null;
+  const add = `Add it before approving: ${link}`;
   return {
-    flag: { kind: "collateral_link" as const, detail: `The draft doesn't include this person's link to "${title}".` },
-    fix: `Add the link before approving: ${link}`,
+    flag: { kind: "collateral_link" as const, detail: `The draft doesn't include this person's link to "${title}". ${add}` },
+    fix: add,
   };
+}
+
+/** The compliance result with an advisory added (the original is left unchanged). */
+export function withAdvisory<T extends { flags: { kind: string; detail: string }[]; suggestedFixes?: string[] }>(
+  compliance: T, problem: { flag: T["flags"][number]; fix: string } | null,
+): T {
+  if (!problem) return compliance;
+  return { ...compliance, flags: [...compliance.flags, problem.flag], suggestedFixes: [...(compliance.suggestedFixes ?? []), problem.fix] };
 }
