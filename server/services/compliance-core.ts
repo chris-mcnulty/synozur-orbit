@@ -13,7 +13,9 @@ export type ComplianceFlagKind =
   | "banned_phrase"
   | "suppression"
   | "self_email"
-  | "can_spam";
+  | "can_spam"
+  // Advisory: a collateral draft is missing the person's own link.
+  | "collateral_link";
 
 export interface ComplianceFlag {
   kind: ComplianceFlagKind;

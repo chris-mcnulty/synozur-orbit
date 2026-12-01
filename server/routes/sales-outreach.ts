@@ -3,6 +3,7 @@ import { registerRoughContactImportRoutes } from "./rough-contact-import";
 import { registerApolloRevealRoutes } from "./apollo-reveal";
 import { registerCampaignClassificationRoutes } from "./campaign-classification";
 import { registerOutreachCollateralRoutes } from "./outreach-collateral";
+import { requestPublicBaseUrl } from "./outreach-asset-links";
 import { registerOutreachContextRoutes } from "./outreach-context";
 import { registerOutreachWorkspaceRoutes } from "./outreach-workspace";
 import { registerEmailThreadRoutes } from "./email-thread";
@@ -927,6 +928,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         additionalContext: clarification.data,
         isDefaultMarket: ctx.isDefaultMarket,
         collateral,
+        publicBaseUrl: requestPublicBaseUrl(req),
       });
       await logAiUsage(
         { tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, userId: ctx.userId },

@@ -689,6 +689,20 @@ These candidates are logged for consideration and are not committed to a quarter
 - [ ] Optional: pin saved views to the sidebar; shareable view links
 **Effort**: Low to Medium
 
+### Sales Outreach
+
+#### Collateral-Led Outreach — Account View (Phase 3)
+**Status**: Phases 1–2 implemented; Phase 3 proposed (not committed to a date)
+**Why**: Account-based outreach often reaches several people at one company, such as a CFO, a finance lead and an IT owner. Today each person is handled on their own, and the only company-level control is the weekly per-domain send cap. Most valuable when campaigns target several people per account.
+- [x] Phase 1: collateral pack per outreach campaign (library assets including external articles, editable key points, pin to a cadence step); drafts cite only the key points; per-draft choice of asset; the seller's own note on each person
+- [x] Phase 2: each person's own link per asset (`/d/:token`); uploaded files served through those links without publishing them; opens on the contact timeline, the pack and the person's outreach context; drafts may build on what was opened but never reveal it; "Opened shared collateral" available to lead scoring
+- [ ] Group a campaign's people by company, with buying-committee roles (economic buyer, finance, champion, IT)
+- [ ] Coordinated timing across one company, so several people there aren't contacted on the same day
+- [ ] Company-level view of which collateral went to whom and what was opened
+- [ ] Suggested asset per person, with a reason drawn from their role, research and the seller's note; the seller can swap it
+- [ ] Review pending drafts one company at a time
+**Effort**: Medium-High
+
 ### Website Integration
 
 #### Published-Content Round-Trip from Website MCP

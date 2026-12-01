@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, ilike, isNotNull, ne, or } from "drizzle-orm";
 import { contentAssets, outreachCampaignResources, outreachCampaigns, type ContentAsset, type OutreachCampaignResource } from "@shared/schema";
 import { db } from "../db";
-import { isCompleteReorder, normalizeKeyPoints, packAddProblem, shareableLink, suggestKeyPoints } from "./outreach-collateral-core";
+import { isCompleteReorder, isHostedFile, isSendable, normalizeKeyPoints, packAddProblem, shareableLink, suggestKeyPoints } from "./outreach-collateral-core";
+import { packOpenCounts } from "./outreach-asset-links-service";
 
 /** A request this pack can't honour; carries the HTTP status. */
 export class CollateralError extends Error {
@@ -10,7 +11,8 @@ export class CollateralError extends Error {
 
 export interface PackScope { tenantDomain: string; marketId: string | null; campaignId: string }
 
-function itemDto(resource: OutreachCampaignResource, asset: ContentAsset | null) {
+function itemDto(resource: OutreachCampaignResource, asset: ContentAsset | null, opens?: { sent: number; opened: number }) {
+  const link = shareableLink(asset?.url);
   return {
     id: resource.id,
     label: resource.label,
@@ -18,7 +20,11 @@ function itemDto(resource: OutreachCampaignResource, asset: ContentAsset | null)
     sortOrder: resource.sortOrder,
     keyPoints: resource.keyPoints ?? [],
     asset: asset ? { id: asset.id, title: asset.title, url: asset.url, isExternal: asset.isExternal, assetType: asset.assetType } : null,
-    link: shareableLink(asset?.url),
+    link,
+    /** An uploaded file, sent through each person's own Orbit link. */
+    hosted: !link && isHostedFile(asset?.fileUrl),
+    /** People with a link to it (one per drafted person), and how many opened it. */
+    opens: opens ?? { sent: 0, opened: 0 },
   };
 }
 export type CollateralItemDto = ReturnType<typeof itemDto>;
@@ -37,7 +43,9 @@ async function loadPack(campaignId: string): Promise<CollateralItemDto[]> {
     .leftJoin(contentAssets, eq(contentAssets.id, outreachCampaignResources.contentAssetId))
     .where(eq(outreachCampaignResources.campaignId, campaignId))
     .orderBy(asc(outreachCampaignResources.sortOrder), asc(outreachCampaignResources.createdAt));
-  return rows.map((r) => itemDto(r.resource, r.asset));
+  if (!rows.length) return [];
+  const opens = await packOpenCounts(campaignId);
+  return rows.map((r) => itemDto(r.resource, r.asset, opens.get(r.resource.id)));
 }
 
 async function itemFor(scope: PackScope, itemId: string) {
@@ -73,7 +81,8 @@ export async function listPackCandidates(scope: PackScope, q?: string) {
     assetType: asset.assetType,
     summary: asset.aiSummary ? asset.aiSummary.slice(0, 400) : null,
     topics: asset.tags?.topics ?? [],
-    shareable: !!shareableLink(asset.url),
+    shareable: isSendable(asset),
+    hosted: !shareableLink(asset.url) && isHostedFile(asset.fileUrl),
     inPack: inPack.has(asset.id),
   }));
 }

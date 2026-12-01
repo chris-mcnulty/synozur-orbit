@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  collateralPromptLines, isCompleteReorder, normalizeKeyPoints, packAddProblem, pickCollateral, shareableLink, suggestKeyPoints, type CollateralItem,
+  assetLinkUrl, collateralPromptLines, engagementPromptLines, isAssetLinkToken, isCompleteReorder, isHostedFile, missingCollateralLinkFlag,
+  normalizeKeyPoints, packAddProblem, pickCollateral, shareableLink, shouldRecordTimelineOpen, suggestKeyPoints, type CollateralItem,
 } from "../outreach-collateral-core";
 import { buildOutreachContextBlock } from "../outreach-context-core";
 
@@ -83,13 +84,15 @@ describe("seller's note in the outreach context", () => {
 
 describe("pack rules", () => {
   const asset = (over: Record<string, unknown> = {}) => ({ id: "a1", status: "active", url: "https://example.com/p", ...over });
-  it("accepts a public, active asset that isn't already in the pack", () => {
+  it("accepts a public or uploaded, active asset that isn't already in the pack", () => {
     expect(packAddProblem(asset(), ["a0"])).toBeNull();
+    // Uploaded files go out through each person's own link.
+    expect(packAddProblem(asset({ url: null, fileUrl: "/objects/uploads/paper.pdf" }), [])).toBeNull();
   });
-  it("refuses missing, archived, link-less, duplicate assets and a full pack", () => {
+  it("refuses missing, archived, unsendable, duplicate assets and a full pack", () => {
     expect(packAddProblem(undefined, [])?.status).toBe(404);
     expect(packAddProblem(asset({ status: "archived" }), [])?.status).toBe(404);
-    expect(packAddProblem(asset({ url: "/objects/uploads/paper.pdf" }), [])).toMatchObject({ status: 422, message: expect.stringContaining("no public link") });
+    expect(packAddProblem(asset({ url: "/objects/uploads/paper.pdf" }), [])).toMatchObject({ status: 422, message: expect.stringContaining("nothing to send") });
     expect(packAddProblem(asset(), ["a1"])?.status).toBe(409);
     expect(packAddProblem(asset(), Array.from({ length: 20 }, (_, i) => `x${i}`))?.message).toContain("up to 20");
   });
@@ -98,5 +101,44 @@ describe("pack rules", () => {
     expect(isCompleteReorder(["a", "b"], ["a"])).toBe(false);
     expect(isCompleteReorder(["a", "b"], ["a", "a"])).toBe(false);
     expect(isCompleteReorder(["a", "b"], ["a", "c"])).toBe(false);
+  });
+});
+
+describe("per-person links", () => {
+  it("only accepts well-formed tokens and builds the person's link", () => {
+    expect(isAssetLinkToken("A".repeat(32))).toBe(true);
+    expect(isAssetLinkToken("A".repeat(31))).toBe(false);
+    expect(isAssetLinkToken("../../etc/passwd-xxxxxxxxxxxxxxxxx")).toBe(false);
+    expect(assetLinkUrl("tok", "https://orbit.example.com/")).toBe("https://orbit.example.com/d/tok");
+  });
+  it("treats only Orbit uploads as hosted files", () => {
+    expect(isHostedFile("/objects/uploads/x.pdf")).toBe(true);
+    expect(isHostedFile("https://example.com/x.pdf")).toBe(false);
+    expect(isHostedFile(null)).toBe(false);
+  });
+  it("features an uploaded file it can host, and credits external sources by their own address", () => {
+    expect(pickCollateral([item({ id: "f", link: null, hostedFile: true })], { stepNumber: 1 })?.id).toBe("f");
+    const text = collateralPromptLines(item({ isExternal: true, link: "https://orbit.example.com/d/tok", sourceUrl: "https://hbr.org/x" })).join("\n");
+    expect(text).toContain("from hbr.org");
+    expect(text).toContain("Link: https://orbit.example.com/d/tok");
+  });
+  it("adds an open to the timeline the first time, then at most daily", () => {
+    const now = new Date("2026-12-01T12:00:00Z");
+    expect(shouldRecordTimelineOpen(null, now)).toBe(true);
+    expect(shouldRecordTimelineOpen(new Date("2026-12-01T09:00:00Z"), now)).toBe(false);
+    expect(shouldRecordTimelineOpen(new Date("2026-11-30T11:00:00Z"), now)).toBe(true);
+  });
+  it("lets drafts build on what was opened without revealing tracking", () => {
+    const lines = engagementPromptLines([{ title: "AI FinOps", lastOpenedAt: "2026-11-28T10:00:00Z" }]).join("\n");
+    expect(lines).toContain('"AI FinOps", most recently 2026-11-28');
+    expect(lines).toContain("Never say or imply that you know they opened");
+    expect(engagementPromptLines([])).toEqual([]);
+  });
+  it("flags a draft missing the person's exact link", () => {
+    expect(missingCollateralLinkFlag("See https://o.example/d/tok", "https://o.example/d/tok", "Paper")).toBeNull();
+    expect(missingCollateralLinkFlag("See https://o.example/d/to", "https://o.example/d/tok", "Paper")).toMatchObject({
+      flag: { kind: "collateral_link" }, fix: "Add the link before approving: https://o.example/d/tok",
+    });
+    expect(missingCollateralLinkFlag("No link", null, "Paper")).toBeNull();
   });
 });

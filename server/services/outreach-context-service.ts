@@ -40,7 +40,10 @@ export async function getOutreachContext(tenantDomain: string, prospectId: strin
     // Likewise only when a note exists, so existing fingerprints stay valid.
     ...(sellerNote ? { sellerNote } : {}),
   });
-  return { activities, removed: !!row.person.removedAt, hold: row.contact.outreachHold, messagingGroup: group, messagingGroupAutomatic, familiarity, sellerNote, briefs, fingerprint,
+  // Opens aren't part of the fingerprint: an open must not invalidate a draft.
+  const { prospectAssetOpens } = await import("./outreach-asset-links-service");
+  const assetOpens = await prospectAssetOpens(row.person.id);
+  return { activities, removed: !!row.person.removedAt, hold: row.contact.outreachHold, messagingGroup: group, messagingGroupAutomatic, familiarity, sellerNote, assetOpens, briefs, fingerprint,
     recentActivity: activities.some(a => a.occurredAt.getTime() >= Date.now() - 7 * 86400000) };
 }
 

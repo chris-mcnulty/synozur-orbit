@@ -182,6 +182,7 @@ const EVENT_TYPE_CONFIG: Record<
   social_engage: { icon: Share2, label: "Social engagement", color: "text-pink-400" },
   // Sales outreach events surfaced from the outreach pipeline
   sales_outreach: { icon: Briefcase, label: "Sales outreach", color: "text-amber-500" },
+  asset_open: { icon: FileText, label: "Opened shared collateral", color: "text-amber-500" },
 };
 
 // ---------------------------------------------------------------------------
@@ -829,6 +830,7 @@ function TimelinePanel({
                         <div className="flex flex-col gap-0.5">
                           <p className={`text-sm font-medium leading-tight ${isSalesOutreach ? "text-amber-700 dark:text-amber-400" : ""}`}>
                             {config?.label ?? ev.eventType}
+                            {ev.eventType === "asset_open" && typeof evMeta?.assetTitle === "string" && <span className="font-normal">: {evMeta.assetTitle}</span>}
                           </p>
                           <p className="text-xs text-muted-foreground">
                             {formatDistanceToNow(new Date(ev.occurredAt), { addSuffix: true })}
@@ -837,7 +839,7 @@ function TimelinePanel({
                               <span className="text-amber-600 dark:text-amber-400"> · {campaignName}</span>
                             )}
                           </p>
-                          {evMeta && !isSalesOutreach && Object.keys(evMeta).length > 0 && (
+                          {evMeta && !isSalesOutreach && ev.eventType !== "asset_open" && Object.keys(evMeta).length > 0 && (
                             <p className="text-xs text-muted-foreground font-mono truncate">
                               {JSON.stringify(evMeta).slice(0, 80)}
                             </p>

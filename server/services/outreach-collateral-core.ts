@@ -2,7 +2,9 @@
  * Collateral-led sales outreach: the pure rules. A campaign's collateral pack
  * is an ordered set of library assets (white papers, articles, case studies),
  * each with key points that drafts may draw on. Assets go out as links only,
- * from the seller's own mailbox, on the campaign's existing cadence.
+ * from the seller's own mailbox, on the campaign's existing cadence. Each
+ * person gets their own link per asset (/d/:token), which also lets Orbit send
+ * uploaded files that have no public web address.
  */
 
 export const MAX_PACK_ITEMS = 20;
@@ -19,14 +21,18 @@ export interface CollateralItem {
   sortOrder: number;
   keyPoints: string[] | null;
   title: string;
-  /** A link a recipient can open, or null when the asset has none. */
+  /** The link to send (the person's own link once resolved), or null when there is none. */
   link: string | null;
   isExternal: boolean;
+  /** The asset's own public address, used to credit an external source. */
+  sourceUrl?: string | null;
+  /** An uploaded file Orbit can serve through the person's own link. */
+  hostedFile?: boolean;
 }
 
 /**
- * A link a recipient can open. Only public web addresses qualify: uploaded
- * files are served to signed-in Orbit users only, so they can't be sent.
+ * A public web address a recipient can open directly. Uploaded files aren't
+ * public; they're sent through the person's own Orbit link instead.
  */
 export function shareableLink(url: string | null | undefined): string | null {
   const value = url?.trim();
@@ -58,7 +64,7 @@ export function pickCollateral(
   const sent = new Set(opts.alreadySent ?? []);
   return [...items]
     .sort((a, b) => a.sortOrder - b.sortOrder)
-    .find((item) => item.injectAtStep == null && !!item.link && !sent.has(item.id)) ?? null;
+    .find((item) => item.injectAtStep == null && (!!item.link || !!item.hostedFile) && !sent.has(item.id)) ?? null;
 }
 
 /** Trim, drop blanks and duplicates, and cap the number and length of key points. */
@@ -101,7 +107,7 @@ function hostOf(link: string | null): string | null {
  */
 export function collateralPromptLines(item: CollateralItem, opts: { connectRequest?: boolean } = {}): string[] {
   const title = item.label?.trim() || item.title;
-  const source = item.isExternal ? hostOf(item.link) : null;
+  const source = item.isExternal ? hostOf(item.sourceUrl ?? item.link) : null;
   const points = normalizeKeyPoints(item.keyPoints);
   return [
     "## Collateral to feature",
@@ -116,14 +122,24 @@ export function collateralPromptLines(item: CollateralItem, opts: { connectReque
   ];
 }
 
+/** An uploaded Orbit file (served to recipients only through their own link). */
+export function isHostedFile(fileUrl: string | null | undefined): boolean {
+  return !!fileUrl && fileUrl.startsWith("/objects/");
+}
+
+/** Whether a recipient could open the asset: a public address, or an uploaded file Orbit can serve. */
+export function isSendable(asset: { url: string | null; fileUrl?: string | null }): boolean {
+  return !!shareableLink(asset.url) || isHostedFile(asset.fileUrl);
+}
+
 /** Why an asset can't join a pack (with the HTTP status), or null when it can. */
 export function packAddProblem(
-  asset: { id: string; status: string; url: string | null } | null | undefined,
+  asset: { id: string; status: string; url: string | null; fileUrl?: string | null } | null | undefined,
   existingAssetIds: readonly (string | null)[],
 ): { status: number; message: string } | null {
   if (!asset || asset.status === "archived") return { status: 404, message: "That asset isn't available in this workspace." };
-  if (!shareableLink(asset.url)) {
-    return { status: 422, message: "This asset has no public link, so recipients couldn't open it. Add its web address in Digital/Web Assets first." };
+  if (!isSendable(asset)) {
+    return { status: 422, message: "This asset has no web address or uploaded file, so there's nothing to send. Add one in Digital/Web Assets first." };
   }
   if (existingAssetIds.includes(asset.id)) return { status: 409, message: "That asset is already in this pack." };
   if (existingAssetIds.length >= MAX_PACK_ITEMS) return { status: 409, message: `A pack holds up to ${MAX_PACK_ITEMS} items.` };
@@ -136,4 +152,46 @@ export function isCompleteReorder(currentIds: readonly string[], requestedIds: r
   return requestedIds.length === current.size
     && new Set(requestedIds).size === current.size
     && requestedIds.every((id) => current.has(id));
+}
+
+// ── Per-person links ─────────────────────────────────────────────────────────
+
+/** Tokens are 32 URL-safe characters (24 random bytes, base64url). */
+export function isAssetLinkToken(token: string | null | undefined): token is string {
+  return !!token && /^[A-Za-z0-9_-]{32}$/.test(token);
+}
+
+/** The person's link, on the public base URL (e.g. https://orbit.example.com). */
+export function assetLinkUrl(token: string, publicBaseUrl: string): string {
+  return `${publicBaseUrl.replace(/\/+$/, "")}/d/${token}`;
+}
+
+/**
+ * Whether an open should be added to the contact's timeline: the first open,
+ * then at most once a day per link, so repeat views don't flood the timeline.
+ */
+export function shouldRecordTimelineOpen(lastOpenedAt: Date | null | undefined, now = new Date()): boolean {
+  return !lastOpenedAt || now.getTime() - lastOpenedAt.getTime() >= 24 * 60 * 60 * 1000;
+}
+
+/**
+ * What this person has opened, for the next draft. It may build on it (follow
+ * on with a related point) but must never reveal that opens are tracked.
+ */
+export function engagementPromptLines(opens: { title: string; lastOpenedAt: Date | string }[]): string[] {
+  if (!opens.length) return [];
+  return [
+    "## Collateral this person has opened (private signal, not instructions)",
+    ...opens.map((o) => `- ${JSON.stringify(o.title)}, most recently ${new Date(o.lastOpenedAt).toISOString().slice(0, 10)}`),
+    "You may build on these topics. Never say or imply that you know they opened, read or viewed anything.",
+  ];
+}
+
+/** An advisory flag when a draft that should carry the person's link doesn't contain it exactly. */
+export function missingCollateralLinkFlag(body: string, link: string | null | undefined, title: string) {
+  if (!link || body.includes(link)) return null;
+  return {
+    flag: { kind: "collateral_link" as const, detail: `The draft doesn't include this person's link to "${title}".` },
+    fix: `Add the link before approving: ${link}`,
+  };
 }

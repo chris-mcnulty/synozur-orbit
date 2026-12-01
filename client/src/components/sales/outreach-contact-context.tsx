@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { PauseOutreachChoice } from "./pause-outreach-choice";
-import { History, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { FileText, History, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { messagingGroups, messagingGroupLabels, contactFamiliarities, familiarityLabels, externalActivitySchema, type ContactFamiliarity, type ExternalActivityInput } from "@shared/outreach-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +57,20 @@ export function SellerNoteField({ value, disabled = false, onSave }: {
       <span className="text-xs text-muted-foreground">Drafts for this campaign use it as fact from you. It's never quoted to the person.</span>
       {dirty && !disabled && <Button size="sm" variant="outline" onClick={() => { setEditedFrom(text.trim()); onSave(text.trim() || null); }} data-testid="button-save-seller-note">Save note</Button>}
     </div>
+  </div>;
+}
+/** What the person opened through their own collateral links. */
+export function CollateralOpens({ opens }: { opens?: OutreachContext["assetOpens"] }) {
+  if (!opens?.length) return null;
+  return <div className="rounded-lg border p-3 space-y-1.5" data-testid="list-collateral-opens">
+    <p className="text-sm font-medium flex items-center gap-1.5"><FileText className="h-3.5 w-3.5" /> Collateral opened</p>
+    <ul className="space-y-1 text-sm">
+      {opens.map((o) => <li key={o.title} className="flex flex-wrap justify-between gap-2">
+        <span>{o.title}</span>
+        <span className="text-xs text-muted-foreground">{o.openCount === 1 ? "Once" : `${o.openCount} times`}, last <time dateTime={o.lastOpenedAt}>{new Date(o.lastOpenedAt).toLocaleDateString()}</time></span>
+      </li>)}
+    </ul>
+    <p className="text-xs text-muted-foreground">Drafts may build on these topics but never mention that opens are seen. Automated link checkers can occasionally count as opens.</p>
   </div>;
 }
 export function OutreachHistory({ context, onEdit, onDelete }: {
@@ -137,6 +151,7 @@ export function OutreachContextPanel({ prospectId, canEdit, onEditContact }: { p
       <FamiliaritySelect value={context.familiarity} disabled={!canEdit || busy} onChange={(familiarity) => { setError(""); settings.mutate({ familiarity }, { onError: e => setError(outreachError(e)) }); }} />
     </>}
     <SellerNoteField value={context.sellerNote} disabled={!canEdit || busy} onSave={(sellerNote) => { setError(""); settings.mutate({ sellerNote }, { onError: e => setError(outreachError(e)) }); }} />
+    <CollateralOpens opens={context.assetOpens} />
     <label className={`flex items-start gap-3 rounded-lg border p-3 ${context.hold ? "border-amber-400/60 bg-amber-500/10" : ""}`}>
       <input type="checkbox" className="mt-1" checked={context.hold} disabled={!canEdit || busy} onChange={(e) => { setError(""); settings.mutate({ hold: e.target.checked }, { onError: (err) => setError(outreachError(err)) }); }} />
       <span className="text-sm font-medium">Hold outreach across all campaigns<span className="mt-1 block text-xs font-normal text-muted-foreground">Blocks new drafts and approval. Existing history is kept.</span></span>

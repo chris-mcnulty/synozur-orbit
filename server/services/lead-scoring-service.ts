@@ -242,7 +242,7 @@ Rules must be returned as valid JSON array only — no markdown fences, no expla
 Each rule: { "name": string, "ruleType": "property" | "event", "conditionJson": object, "points": number }
 
 Property conditionJson: { "field": "jobTitle"|"company"|"source"|"email", "operator": "contains"|"equals"|"not_empty", "value"?: string }
-Event conditionJson: { "eventType": "form_submit"|"page_view"|"email_open"|"email_click"|"link_click"|"social_engage", "minCount": number }
+Event conditionJson: { "eventType": "form_submit"|"page_view"|"email_open"|"email_click"|"link_click"|"social_engage"|"asset_open", "minCount": number }
 
 Points should be positive integers (1-30). Generate 8-12 practical rules.`;
 
@@ -277,7 +277,7 @@ Return JSON array only.`;
   const VALID_OPS = ["contains", "equals", "not_empty"];
   const VALID_EVENTS = [
     "form_submit", "page_view", "email_open", "email_click",
-    "link_click", "social_engage",
+    "link_click", "social_engage", "asset_open",
   ];
   const VALID_TYPES = ["property", "event"];
 

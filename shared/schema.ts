@@ -5517,7 +5517,7 @@ export const prospects = pgTable("prospects", {
 /** Compliance / AI-cliché scan result attached to a generated draft. */
 export interface OutreachComplianceFlags {
   pass: boolean;
-  flags: { kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam"; detail: string }[];
+  flags: { kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link"; detail: string }[];
   suggestedFixes?: string[];
 }
 
@@ -5605,6 +5605,29 @@ export const outreachCampaignResources = pgTable("outreach_campaign_resources", 
   campaignIdx: index("outreach_campaign_resources_campaign_idx").on(table.campaignId),
   tenantCampaignIdx: index("outreach_campaign_resources_tenant_campaign_idx").on(table.tenantDomain, table.campaignId),
 }));
+
+// A person's own link to a collateral-pack asset. Opening it redirects to the
+// asset (or streams an uploaded file through Orbit) and counts the open.
+export const outreachAssetLinks = pgTable("outreach_asset_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  // Unguessable public token (the only credential for /d/:token).
+  token: text("token").notNull(),
+  tenantDomain: text("tenant_domain").notNull(),
+  campaignId: varchar("campaign_id").notNull().references(() => outreachCampaigns.id, { onDelete: "cascade" }),
+  prospectId: varchar("prospect_id").notNull().references(() => prospects.id, { onDelete: "cascade" }),
+  // The pack item; cleared if it leaves the pack (the link keeps working).
+  resourceId: varchar("resource_id").references((): AnyPgColumn => outreachCampaignResources.id, { onDelete: "set null" }),
+  contentAssetId: varchar("content_asset_id").references((): AnyPgColumn => contentAssets.id, { onDelete: "set null" }),
+  openCount: integer("open_count").notNull().default(0),
+  firstOpenedAt: timestamp("first_opened_at"),
+  lastOpenedAt: timestamp("last_opened_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => ({
+  tokenUniq: uniqueIndex("outreach_asset_links_token_uniq").on(table.token),
+  prospectResourceUniq: uniqueIndex("outreach_asset_links_prospect_resource_uniq").on(table.prospectId, table.resourceId),
+  campaignIdx: index("outreach_asset_links_campaign_idx").on(table.campaignId),
+}));
+export type OutreachAssetLink = typeof outreachAssetLinks.$inferSelect;
 
 // Per-tenant circuit breakers + caps (§5.6). Defaults ship conservative.
 export const outreachSettings = pgTable("outreach_settings", {

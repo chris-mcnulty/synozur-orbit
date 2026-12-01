@@ -28,6 +28,8 @@ export interface OutreachContext {
   activities: ExternalActivity[]; hold: boolean; messagingGroup: MessagingGroup | null; messagingGroupAutomatic?: boolean; familiarity: ContactFamiliarity;
   /** The seller's own note on why they're reaching out (this campaign). */
   sellerNote?: string | null;
+  /** Collateral this person opened through their own links, most recent first. */
+  assetOpens?: { title: string; openCount: number; firstOpenedAt: string; lastOpenedAt: string }[];
   briefs: SegmentBrief[]; fingerprint: string; recentActivity: boolean;
 }
 export const outreachPath = (id: string) => `/api/sales-outreach/prospects/${encodeURIComponent(id)}/outreach-context`;

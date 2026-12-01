@@ -1,3 +1,4 @@
+import { requestPublicBaseUrl } from "./outreach-asset-links";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
@@ -183,6 +184,7 @@ export function registerConferenceMeetingsRoutes(app: Express) {
     const result = await composeTouch(ctx.tenantDomain, req.params.id, {
       userId: ctx.userId,
       channel: data.channel, additionalContext: data.additionalContext, contextFingerprint: data.contextFingerprint, intent: "outreach", isDefaultMarket: ctx.isDefaultMarket,
+      publicBaseUrl: requestPublicBaseUrl(req),
     });
     await logAiUsage({ tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, userId: ctx.userId },
       "generateOutreachDraft", result.provider, result.model,

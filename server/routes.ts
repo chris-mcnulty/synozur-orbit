@@ -7,6 +7,7 @@ import { registerEntraRoutes } from "./auth/entra-routes";
 import { registerGoogleRoutes } from "./auth/google-routes";
 import { registerSaturnMarketingRoutes } from "./routes/marketing-saturn";
 import { registerMarketingLinksRoutes } from "./routes/marketing-links";
+import { registerOutreachAssetLinkRoutes } from "./routes/outreach-asset-links";
 import { registerMarketingDeliveryPublicRoutes, registerMarketingDeliveryRoutes } from "./routes/marketing-delivery";
 import { registerMarketingPostsRoutes } from "./routes/marketing-posts";
 import { registerConferencePromotionRoutes } from "./routes/conference-promotion";
@@ -82,6 +83,8 @@ export async function registerRoutes(
   // Register marketing-links BEFORE the Vite/static catch-all so /r/:slug
   // resolves to the redirect handler instead of the SPA HTML.
   registerMarketingLinksRoutes(app);
+  // Public per-person collateral links (/d/:token) for sales outreach.
+  registerOutreachAssetLinkRoutes(app);
   // Task #97: public unsubscribe + SendGrid event webhook (no auth required)
   registerMarketingDeliveryPublicRoutes(app);
   registerPlannerWebhookPublicRoutes(app);
