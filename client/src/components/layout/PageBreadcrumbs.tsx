@@ -49,6 +49,7 @@ const STATIC_ROUTE_LABELS: Record<string, string> = {
   "/app/marketing/social-accounts": "Social Accounts",
   "/app/admin/platform-credentials": "Platform Credentials",
   "/app/marketing/composer": "Composer",
+  "/app/marketing/schedule": "Schedule",
   "/app/marketing/marketing-calendar": "Content Calendar",
   "/app/marketing/editorial-calendar": "Content Briefs",
   "/app/marketing/calendar": "Social Posts",

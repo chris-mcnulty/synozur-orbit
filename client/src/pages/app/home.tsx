@@ -236,7 +236,7 @@ export default function HomePage() {
       stat: `${marketingSummary?.totals?.totalPosts ?? 0} posts in flight`,
       sub: `${marketingSummary?.totals?.scheduledPosts ?? 0} scheduled · ${marketingSummary?.totals?.campaigns ?? 0} campaigns`,
       cta: "Open pipeline",
-      href: "/app/marketing/pipeline",
+      href: "/app/marketing/schedule?view=board",
     },
     {
       id: "sales",

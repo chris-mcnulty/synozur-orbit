@@ -25,7 +25,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import AppLayout from "@/components/layout/AppLayout";
-import { CalendarViewSwitcher } from "@/components/marketing/CalendarViewSwitcher";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import SocialPostEditor from "@/components/marketing/SocialPostEditor";
+import { useScheduleCampaignFilter } from "@/lib/schedule";
 
 interface CalendarPost {
   id: string;
@@ -75,11 +75,9 @@ export default function CalendarPage() {
   // ?post=<id> (and optional &date=<iso>) to land on a specific post.
   const searchString = useSearch();
 
-  // Filter by campaign. Seeded from the deep-link campaignId when present.
-  const [campaignFilter, setCampaignFilter] = useState<string>(() => {
-    const p = new URLSearchParams(searchString);
-    return p.get("campaignId") || "all";
-  });
+  // Filter by campaign, shared with every Schedule view via ?campaignId=
+  // (so deep links still seed it). "standalone" = posts with no campaign.
+  const [campaignFilter, setCampaignFilter] = useScheduleCampaignFilter();
   // Filter by platform (client-side, same as campaign filter).
   const [platformFilter, setPlatformFilter] = useState<string>("all");
   const [reassignOpen, setReassignOpen] = useState(false);
@@ -147,7 +145,7 @@ export default function CalendarPage() {
 
   const filteredPosts = useMemo(
     () => posts.filter(p =>
-      (campaignFilter === "all" || p.campaignId === campaignFilter) &&
+      (campaignFilter === "all" || (campaignFilter === "standalone" ? !p.campaignId : p.campaignId === campaignFilter)) &&
       (platformFilter === "all" || p.platform === platformFilter),
     ),
     [posts, campaignFilter, platformFilter],
@@ -303,7 +301,6 @@ export default function CalendarPage() {
             <p className="text-muted-foreground text-sm mt-1">
               Social-only execution view — schedule, reschedule, retry, and add branded graphics for social posts.
             </p>
-            <CalendarViewSwitcher className="mt-3" />
             <div className="flex items-center gap-3 flex-wrap mt-2 text-[11px] text-muted-foreground">
               <span className="font-medium">Key:</span>
               {(["linkedin","twitter","instagram","facebook","bluesky"] as const).map(p => (

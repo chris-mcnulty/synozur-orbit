@@ -2233,7 +2233,7 @@ export default function ContentLibraryPage() {
               .then((r) => (r.ok ? r.json() : null))
               .then((a: ContentAsset | null) => { if (a) openEditDialog(a); });
           }}
-          onViewPosts={() => navigate("/app/marketing/calendar")}
+          onViewPosts={() => navigate("/app/marketing/schedule?view=social")}
           onGenerated={() => {
             queryClient.invalidateQueries({ queryKey: ["/api/content-assets"] });
             if (repurposeTarget?.id) {

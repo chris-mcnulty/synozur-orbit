@@ -33,11 +33,12 @@ export function itemDeepLinkHref(t: ItemDeepLink): string | undefined {
   const itemId = encodeURIComponent(t.itemId);
   switch (t.itemType) {
     case "brief": {
-      const p = new URLSearchParams();
+      // Briefs are the Schedule's Briefs view.
+      const p = new URLSearchParams({ view: "briefs" });
       if (t.calendarId) p.set("calendar", t.calendarId);
       if (t.campaignId) p.set("campaignId", t.campaignId);
       p.set("brief", t.itemId);
-      return `/app/marketing/editorial-calendar?${p.toString()}`;
+      return `/app/marketing/schedule?${p.toString()}`;
     }
     case "email":
       return `/app/marketing/email-newsletters?emailId=${itemId}`;
@@ -45,10 +46,11 @@ export function itemDeepLinkHref(t: ItemDeepLink): string | undefined {
       if (t.campaignId) {
         return `/app/marketing/campaigns/${encodeURIComponent(t.campaignId)}?post=${itemId}#posts`;
       }
-      const p = new URLSearchParams();
+      // Standalone social posts open in the Schedule's Social view.
+      const p = new URLSearchParams({ view: "social" });
       p.set("post", t.itemId);
       if (t.date) p.set("date", t.date);
-      return `/app/marketing/calendar?${p.toString()}`;
+      return `/app/marketing/schedule?${p.toString()}`;
     }
     default:
       return undefined;

@@ -226,7 +226,7 @@ export function singleItemHref(campaignId: string, group: ActionGroup): string |
   const itemId = encodeURIComponent(group.itemId);
   switch (group.itemType) {
     case "brief":
-      return `/app/marketing/editorial-calendar?campaignId=${encodeURIComponent(campaignId)}&brief=${itemId}`;
+      return `/app/marketing/schedule?view=briefs&campaignId=${encodeURIComponent(campaignId)}&brief=${itemId}`;
     case "email":
       return `/app/marketing/email-newsletters?emailId=${itemId}`;
     case "social":

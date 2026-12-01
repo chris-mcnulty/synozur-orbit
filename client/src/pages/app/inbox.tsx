@@ -161,12 +161,12 @@ export default function InboxPage() {
     const out: Section[] = [
       {
         key: "post-approvals", group: "approvals", label: "Posts awaiting approval", icon: CheckCircle2,
-        area: "Marketing", areaIcon: Megaphone, tone: "amber", viewAllHref: "/app/marketing/pipeline",
+        area: "Marketing", areaIcon: Megaphone, tone: "amber", viewAllHref: "/app/marketing/schedule?view=board",
         items: drafts.map((p) => ({
           id: p.id,
           title: p.preview || "Untitled post",
           subtitle: `${p.platform}${p.campaignName ? ` · ${p.campaignName}` : ""}`,
-          href: postHref(p, "/app/marketing/pipeline"),
+          href: postHref(p, "/app/marketing/schedule?view=board"),
         })),
       },
       {
@@ -182,22 +182,22 @@ export default function InboxPage() {
       },
       {
         key: "failed", group: "failures", label: "Posts that failed to publish", icon: AlertTriangle,
-        area: "Marketing", areaIcon: Megaphone, tone: "red", viewAllHref: "/app/marketing/queue",
+        area: "Marketing", areaIcon: Megaphone, tone: "red", viewAllHref: "/app/marketing/schedule?view=queue",
         items: failed.map((p) => ({
           id: p.id,
           title: p.preview || "Untitled post",
           subtitle: p.publishError || `${p.platform}${p.campaignName ? ` · ${p.campaignName}` : ""}`,
-          href: postHref(p, "/app/marketing/queue"),
+          href: postHref(p, "/app/marketing/schedule?view=queue"),
         })),
       },
       {
         key: "unscheduled", group: "approvals", label: "Approved posts not yet scheduled", icon: CalendarClock,
-        area: "Marketing", areaIcon: Megaphone, tone: "sky", viewAllHref: "/app/marketing/queue",
+        area: "Marketing", areaIcon: Megaphone, tone: "sky", viewAllHref: "/app/marketing/schedule?view=queue",
         items: unscheduled.map((p) => ({
           id: p.id,
           title: p.preview || "Untitled post",
           subtitle: `${p.platform}${p.campaignName ? ` · ${p.campaignName}` : ""}`,
-          href: postHref(p, "/app/marketing/queue"),
+          href: postHref(p, "/app/marketing/schedule?view=queue"),
         })),
       },
       {

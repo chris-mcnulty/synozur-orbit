@@ -68,6 +68,7 @@ import { WebsitePublishDialog } from "@/components/marketing/WebsitePublishDialo
 import { RichTextEditor } from "@/components/marketing/RichTextEditor";
 import { isSocialBriefFormat } from "@shared/schema";
 import { marked } from "marked";
+import { useScheduleCampaignFilter } from "@/lib/schedule";
 
 /** Convert Word/browser HTML to Markdown so paste preserves links and headings. */
 function htmlToMarkdown(html: string): string {
@@ -289,11 +290,12 @@ export default function EditorialCalendarPage() {
   // Honor a ?campaignId=<id> deep link (e.g. from the campaign interview /
   // marketing calendar) — scope the visible briefs to that campaign. Also drives
   // the campaign review surface (counts + bulk finalize). null = all campaigns.
-  const [campaignFilter, setCampaignFilter] = useState<string | null>(() =>
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("campaignId")
-      : null,
-  );
+  // Shared with every Schedule view via ?campaignId= (null = all campaigns;
+  // the Queue's "standalone" choice has no brief equivalent, so it shows all).
+  const [scheduleCampaign, setScheduleCampaign] = useScheduleCampaignFilter();
+  const campaignFilter: string | null =
+    scheduleCampaign === "all" || scheduleCampaign === "standalone" ? null : scheduleCampaign;
+  const setCampaignFilter = (next: string | null) => setScheduleCampaign(next);
   // Honor a ?calendar=<id> deep link — scope the visible briefs to that
   // editorial calendar. null = all calendars.
   const [calendarFilter, setCalendarFilter] = useState<string | null>(() =>
@@ -2979,8 +2981,8 @@ export default function EditorialCalendarPage() {
           open={!!repurposeTarget}
           onOpenChange={(o) => !o && setRepurposeTarget(null)}
           onOpenLibraryAsset={(id) => navigate(`/app/marketing/content-library?asset=${id}`)}
-          onViewPosts={() => navigate("/app/marketing/calendar")}
-          onOpenContentBriefs={() => navigate(`/app/marketing/editorial-calendar?calendarId=${repurposeTarget?.calendarId ?? ""}`)}
+          onViewPosts={() => navigate("/app/marketing/schedule?view=social")}
+          onOpenContentBriefs={() => navigate(`/app/marketing/schedule?view=briefs&calendar=${encodeURIComponent(repurposeTarget?.calendarId ?? "")}`)}
         />
 
         {/* Repurpose results (social-only legacy path) */}
