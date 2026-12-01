@@ -1629,7 +1629,7 @@ export default function AdminPage() {
                       </TableCell>
                       <TableCell className="text-center">
                         <a
-                          href="/app/settings/integrations"
+                          href="/app/settings?tab=connections"
                           title={ga ? `${ga.status}${ga.propertyName ? ` — ${ga.propertyName}` : ""}` : "No GA4 connection"}
                           data-testid={`link-ga4-${tenant.domain}`}
                           className="inline-flex items-center"
@@ -1637,7 +1637,7 @@ export default function AdminPage() {
                             e.preventDefault();
                             setTabTenantId(tenant.id);
                             setTabMarketId(null);
-                            window.location.href = "/app/settings/integrations";
+                            window.location.href = "/app/settings?tab=connections";
                           }}
                         >
                           {getGa4Badge(tenant.domain)}

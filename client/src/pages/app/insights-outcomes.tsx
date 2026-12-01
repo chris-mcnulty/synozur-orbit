@@ -159,7 +159,7 @@ export default function InsightsOutcomesPage() {
                 )}
               </p>
               <p className="flex flex-wrap items-center gap-2">
-                <a href="/app/settings/integrations" className="underline underline-offset-2 text-sm" data-testid="link-ga4-warn-settings">
+                <a href="/app/settings?tab=connections" className="underline underline-offset-2 text-sm" data-testid="link-ga4-warn-settings">
                   Go to Settings → Integrations
                 </a>
                 {isAdmin && (
@@ -207,12 +207,12 @@ export default function InsightsOutcomesPage() {
                   <Badge variant={data.connection.status === "connected" ? "default" : "destructive"} data-testid="badge-ga-status">{data.connection.status}</Badge>
                   <span className="text-sm" data-testid="text-ga-property">{data.connection.propertyName || data.connection.propertyId || "No property selected"}</span>
                   {data.connection.lastSyncAt && <span className="text-xs text-muted-foreground">Last sync: {new Date(data.connection.lastSyncAt).toLocaleString()}</span>}
-                  <Button asChild variant="outline" size="sm" data-testid="link-manage-ga"><a href="/app/settings/integrations">Manage in Settings</a></Button>
+                  <Button asChild variant="outline" size="sm" data-testid="link-manage-ga"><a href="/app/settings?tab=connections">Manage in Settings</a></Button>
                 </>
               ) : (
                 <>
                   <span className="text-sm text-muted-foreground">Not connected. Outcomes will use UTM-tagged Orbit links only.</span>
-                  <Button asChild variant="outline" size="sm" data-testid="link-connect-ga"><a href="/app/settings/integrations">Connect in Settings</a></Button>
+                  <Button asChild variant="outline" size="sm" data-testid="link-connect-ga"><a href="/app/settings?tab=connections">Connect in Settings</a></Button>
                 </>
               )}
             </CardContent>

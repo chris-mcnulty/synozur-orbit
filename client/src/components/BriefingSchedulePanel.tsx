@@ -282,7 +282,7 @@ export default function BriefingSchedulePanel() {
       <p className="text-xs text-muted-foreground flex items-center gap-1.5">
         <CalendarClock className="h-3.5 w-3.5" />
         Real-time competitor alerts and @mention emails are in{" "}
-        <Link href="/app/settings" className="text-primary hover:underline">Settings → Notification preferences</Link>.
+        <Link href="/app/settings?tab=notifications" className="text-primary hover:underline">Settings → Notifications</Link>.
       </p>
     </div>
   );
