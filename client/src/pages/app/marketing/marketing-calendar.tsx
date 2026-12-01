@@ -2,7 +2,7 @@ import type { Dispatch, DragEvent as ReactDragEvent, SetStateAction } from "reac
 import { useEffect, useMemo, useState } from "react";
 import { PersonalViewControls } from "@/components/personal-view-controls";
 import { usePersonalViews } from "@/hooks/use-personal-views";
-import { calendarViewSchema, calendarViewDefaults } from "@/lib/personal-view-schemas";
+import { calendarViewSchema, calendarViewDefaults, STANDALONE_CAMPAIGN } from "@/lib/personal-view-schemas";
 import { Link, useSearch } from "wouter";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -76,7 +76,7 @@ import {
 } from "./calendar-deep-link-core";
 import { useToast } from "@/hooks/use-toast";
 import { getTabContextHeaders, getTabMarketId, getTabTenantId } from "@/lib/tabContext";
-import { useScheduleCampaignFilter } from "@/lib/schedule";
+import { SCHEDULE_SHARED_PARAMS, useScheduleCampaignFilter } from "@/lib/schedule";
 
 // Download an image (graphic or carousel slide) straight to the user's machine.
 // Images are served same-origin via Orbit, so we fetch the blob and save it with
@@ -187,6 +187,13 @@ interface FilterOptions {
 // ("content:blog_post"). Email is its own bucket with no sub-dimension.
 // `matchesTypeFilter` lives in calendar-deep-link-core (single source of truth,
 // shared with the deep-link landing logic) and is imported above.
+
+/** Campaign filter match: "all", "standalone" (no campaign) or one campaign id. */
+function matchesCampaign(itemCampaignId: string | null | undefined, filter: string): boolean {
+  if (filter === "all") return true;
+  if (filter === STANDALONE_CAMPAIGN) return !itemCampaignId;
+  return itemCampaignId === filter;
+}
 
 function typeFilterLabel(tf: string, filterOpts?: FilterOptions): string {
   if (tf === "all") return "All types";
@@ -712,6 +719,8 @@ export default function MarketingCalendarPage() {
   });
   const personalViews = usePersonalViews({
     surface: "marketing-calendar", schema: calendarViewSchema(filterOpts), defaults: calendarViewDefaults,
+    // The campaign is Schedule's shared ?campaignId=, handled below.
+    ignoreUrlParams: SCHEDULE_SHARED_PARAMS,
   });
   const [view, setView] = personalViews.field("view");
   const [anchor, setAnchor] = useState(() => {
@@ -741,15 +750,32 @@ export default function MarketingCalendarPage() {
   const [batchResolveAttempted, setBatchResolveAttempted] = useState<string | null>(null);
   const [grouping, setGrouping] = personalViews.field("grouping");
   const [groupBy, setGroupBy] = personalViews.field("groupBy");
-  const [filters, setFilters] = personalViews.field("filters");
-  // The campaign filter is shared with the other Schedule views through
-  // ?campaignId=. Saved views already read it from the URL (and re-read when
-  // the URL changes); mirror changes made here back into the URL so switching
-  // to Board, Social, Queue or Briefs keeps the same campaign.
-  const [, setScheduleCampaign] = useScheduleCampaignFilter();
+  // The campaign filter is shared by every Schedule view through ?campaignId=
+  // (absent = all, "standalone" = no campaign), so the URL decides it. Saved
+  // views ignore that parameter, which keeps a campaign change from resetting
+  // the theme and event filters. The saved state always catches up with the
+  // URL, and only explicit choices move the URL: picking a campaign here,
+  // applying or resetting a saved view, or a deep link relaxing the filter.
+  const [scheduleCampaign, setScheduleCampaign] = useScheduleCampaignFilter();
+  const [savedFilters, setFilters] = personalViews.field("filters");
+  const filters = useMemo(
+    () => (savedFilters.campaignId === scheduleCampaign ? savedFilters : { ...savedFilters, campaignId: scheduleCampaign }),
+    [savedFilters, scheduleCampaign],
+  );
   useEffect(() => {
-    setScheduleCampaign(filters.campaignId);
-  }, [filters.campaignId]);
+    if (savedFilters.campaignId !== scheduleCampaign) setFilters((f) => ({ ...f, campaignId: scheduleCampaign }));
+  }, [scheduleCampaign, savedFilters.campaignId]);
+  const viewControls: typeof personalViews = {
+    ...personalViews,
+    dispatch: (action) => {
+      const next = action.type === "apply" ? personalViews.views.find((v) => v.id === action.id)?.state
+        : action.type === "reset" ? calendarViewDefaults
+        : action.type === "change" ? action.state
+        : undefined;
+      personalViews.dispatch(action);
+      if (next) setScheduleCampaign(next.filters.campaignId);
+    },
+  };
   // Shared type/channel/format filter used by both the calendar and the backlog.
   const [typeFilter, setTypeFilter] = personalViews.field("typeFilter");
 
@@ -888,7 +914,10 @@ export default function MarketingCalendarPage() {
         if (c.grouping) setGrouping(c.grouping);
         if (c.groupBy) setGroupBy(c.groupBy);
         if (c.typeFilter) setTypeFilter(c.typeFilter);
-        if (c.filters) setFilters((f) => ({ ...f, ...c.filters }));
+        if (c.filters) {
+          setFilters((f) => ({ ...f, ...c.filters }));
+          if (c.filters.campaignId) setScheduleCampaign(c.filters.campaignId);
+        }
         if (c.anchorYmd) setAnchor(startOfMonth(parseLocalDay(c.anchorYmd)));
         return;
       }
@@ -958,7 +987,7 @@ export default function MarketingCalendarPage() {
   // per-campaign review doesn't count unrelated campaigns' undated drafts.
   const advisorBacklogCount = useMemo(
     () => backlogItems.filter((it) =>
-      (filters.campaignId === "all" || (it.campaignId ?? "") === filters.campaignId)
+      matchesCampaign(it.campaignId, filters.campaignId)
       && matchesTypeFilter(it, typeFilter),
     ).length,
     [backlogItems, filters.campaignId, typeFilter],
@@ -969,6 +998,7 @@ export default function MarketingCalendarPage() {
     [visibleScheduled, advisorBacklogCount],
   );
   const advisorScopeLabel = useMemo(() => {
+    if (filters.campaignId === STANDALONE_CAMPAIGN) return "items with no campaign";
     if (filters.campaignId !== "all") {
       const name = filterOpts?.campaigns.find((c) => c.id === filters.campaignId)?.name;
       return name ? `the "${name}" campaign` : "this campaign";
@@ -988,7 +1018,7 @@ export default function MarketingCalendarPage() {
   const filteredBacklog = useMemo(() => {
     return backlogItems.filter((it) => {
       if (!matchesTypeFilter(it, typeFilter)) return false;
-      if (backlogFilters.campaignId !== "all" && (it.campaignId ?? "") !== backlogFilters.campaignId) return false;
+      if (!matchesCampaign(it.campaignId, backlogFilters.campaignId)) return false;
       if (backlogFilters.solutionAreaId !== "all" && (it.solutionAreaId ?? "") !== backlogFilters.solutionAreaId) return false;
       if (backlogFilters.conferenceId !== "all" && (it.conferenceId ?? "") !== backlogFilters.conferenceId) return false;
       if (backlogFilters.status !== "all" && it.lifecycle !== backlogFilters.status) return false;
@@ -1003,7 +1033,7 @@ export default function MarketingCalendarPage() {
   const railBacklog = useMemo(
     () => backlogItems.filter((it) =>
       matchesTypeFilter(it, typeFilter)
-      && (filters.campaignId === "all" || (it.campaignId ?? "") === filters.campaignId)
+      && matchesCampaign(it.campaignId, filters.campaignId)
       && (filters.solutionAreaId === "all" || (it.solutionAreaId ?? "") === filters.solutionAreaId)
       && (filters.conferenceId === "all" || (it.conferenceId ?? "") === filters.conferenceId)
     ),
@@ -1367,7 +1397,7 @@ export default function MarketingCalendarPage() {
           </div>
         </div>
 
-        <PersonalViewControls model={personalViews} />
+        <PersonalViewControls model={viewControls} />
         {/* Calendar / Backlog toggle */}
         <div className="flex items-center gap-1 rounded-md border p-0.5 w-fit">
           <Button variant={view === "calendar" ? "secondary" : "ghost"} size="sm" className="h-8" onClick={() => setView("calendar")} data-testid="button-view-calendar">
@@ -1408,10 +1438,11 @@ export default function MarketingCalendarPage() {
                   </SelectContent>
                 </Select>
                 <TypeFilterSelect value={typeFilter} onChange={setTypeFilter} filterOpts={filterOpts} testid="select-calendar-type" />
-                <Select value={filters.campaignId} onValueChange={(v) => setFilters((f) => ({ ...f, campaignId: v }))}>
+                <Select value={filters.campaignId} onValueChange={setScheduleCampaign}>
                   <SelectTrigger className="h-8 w-[150px]" data-testid="select-filter-campaign"><SelectValue placeholder="Campaign" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All campaigns</SelectItem>
+                    <SelectItem value={STANDALONE_CAMPAIGN}>Standalone</SelectItem>
                     {filterOpts?.campaigns.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
