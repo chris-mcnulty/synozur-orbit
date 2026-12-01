@@ -93,6 +93,10 @@ export const emailBlockTemplateInputSchema = z.object({
   name: z.string().trim().min(1, "Template name is required").max(80),
   blocks: emailBlocksSchema.min(1, "A template needs at least one block"),
 });
+/** Overwrites an existing template's blocks; the name is unchanged. */
+export const emailBlockTemplateBlocksSchema = z.object({
+  blocks: emailBlocksSchema.min(1, "A template needs at least one block"),
+});
 export const emailBlockTemplateRenameSchema = z.object({
   name: z.string().trim().min(1, "Template name is required").max(80),
 });

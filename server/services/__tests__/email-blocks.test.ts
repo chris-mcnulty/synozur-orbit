@@ -29,7 +29,7 @@ const { dbQ, makeMockDb, selectCalls } = vi.hoisted(() => {
 vi.mock("../../db", () => ({ db: makeMockDb() }));
 
 import { appendSectionsToBody, reRenderSectionsHtml, renderEmailBlocks, renderEmailSections, renderSectionsPreviewHtml, stripDuplicateAboutSection } from "../email-sections-renderer";
-import { defaultFeaturedButtonLabel, emailBlocksSchema, emailBlockTemplateInputSchema, cloneBlocksWithNewIds } from "@shared/email-blocks";
+import { defaultFeaturedButtonLabel, emailBlocksSchema, emailBlockTemplateInputSchema, emailBlockTemplateBlocksSchema, cloneBlocksWithNewIds } from "@shared/email-blocks";
 
 const CTX = { tenantDomain: "acme.example.com", marketId: "market-1" };
 const TENANT_ROW = [{ primaryColor: "#0A7C59" }];
@@ -210,6 +210,13 @@ describe("block validation and helpers", () => {
   it("templates store structure only and require a name", () => {
     assert.equal(emailBlockTemplateInputSchema.safeParse({ name: "", blocks: [{ id: "h", type: "heading", text: "Hi" }] }).success, false);
     const parsed = emailBlockTemplateInputSchema.parse({ name: "Seasonal", blocks: [{ id: "h", type: "heading", text: "Hi", html: "<b>x</b>" }] });
+    assert.ok(!("html" in parsed.blocks[0]), "unknown keys such as rendered HTML are stripped");
+  });
+
+  it("template updates replace blocks only and reject empty layouts", () => {
+    assert.equal(emailBlockTemplateBlocksSchema.safeParse({ blocks: [] }).success, false);
+    const parsed = emailBlockTemplateBlocksSchema.parse({ name: "Renamed", blocks: [{ id: "h", type: "heading", text: "Hi", html: "<b>x</b>" }] });
+    assert.ok(!("name" in parsed), "an update never renames the template");
     assert.ok(!("html" in parsed.blocks[0]), "unknown keys such as rendered HTML are stripped");
   });
 

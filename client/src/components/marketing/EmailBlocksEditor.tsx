@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -110,6 +111,7 @@ export function EmailBlocksEditor({ blocks, onChange, enabled }: {
   const [manageOpen, setManageOpen] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<BlockTemplate | null>(null);
+  const [pendingOverwrite, setPendingOverwrite] = useState<BlockTemplate | null>(null);
 
   const { data: options } = useQuery<BlockOptions>({ queryKey: ["/api/email/block-options"], enabled });
   const { data: templates = [] } = useQuery<BlockTemplate[]>({ queryKey: ["/api/email/block-templates"], enabled });
@@ -148,6 +150,11 @@ export function EmailBlocksEditor({ blocks, onChange, enabled }: {
     mutationFn: (t: { id: string; name: string }) => scopedJson(`/api/email/block-templates/${t.id}`, "PATCH", { name: t.name }),
     onSuccess: () => { setRenaming(null); invalidateTemplates(); },
     onError: (e: Error) => toast({ title: "Could not rename template", description: e.message, variant: "destructive" }),
+  });
+  const overwriteTemplate = useMutation({
+    mutationFn: (t: { id: string; blocks: EmailBlock[] }) => scopedJson(`/api/email/block-templates/${t.id}/blocks`, "PUT", { blocks: t.blocks }),
+    onSuccess: () => { invalidateTemplates(); toast({ title: "Template updated" }); },
+    onError: (e: Error) => toast({ title: "Could not update template", description: e.message, variant: "destructive" }),
   });
   const deleteTemplate = useMutation({
     mutationFn: (id: string) => scopedJson(`/api/email/block-templates/${id}`, "DELETE"),
@@ -308,6 +315,26 @@ export function EmailBlocksEditor({ blocks, onChange, enabled }: {
               <DropdownMenuItem className="text-xs" disabled={!blocks.length} onSelect={() => setSaveOpen(true)} data-testid="menu-save-template">
                 Save these blocks as a template…
               </DropdownMenuItem>
+              {blocks.length > 0 && templates.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="text-xs" data-testid="menu-update-template">
+                    Update a template with these blocks
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-52">
+                    {templates.map(t => (
+                      <DropdownMenuItem key={t.id} className="text-xs" disabled={overwriteTemplate.isPending}
+                        onSelect={() => setPendingOverwrite(t)} data-testid={`menu-update-template-${t.id}`}>
+                        {t.name}
+                        <span className="ml-auto text-[10px] text-muted-foreground">{t.blocks.length}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ) : (
+                <DropdownMenuItem className="text-xs" disabled data-testid="menu-update-template">
+                  Update a template with these blocks
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className="text-xs" disabled={!templates.length} onSelect={() => setManageOpen(true)} data-testid="menu-manage-templates">
                 Manage templates…
               </DropdownMenuItem>
@@ -396,6 +423,25 @@ export function EmailBlocksEditor({ blocks, onChange, enabled }: {
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!pendingOverwrite} onOpenChange={o => { if (!o) setPendingOverwrite(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Update “{pendingOverwrite?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The template's {pendingOverwrite?.blocks.length ?? 0} saved block{pendingOverwrite?.blocks.length === 1 ? "" : "s"} will be replaced with the {blocks.length} block{blocks.length === 1 ? "" : "s"} in this email. Emails that already use the old blocks are not affected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={!blocks.length}
+              onClick={() => { if (pendingOverwrite && blocks.length) overwriteTemplate.mutate({ id: pendingOverwrite.id, blocks }); setPendingOverwrite(null); }}
+              data-testid="button-confirm-update-template">
+              Update template
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!pendingDelete} onOpenChange={o => { if (!o) setPendingDelete(null); }}>
         <AlertDialogContent>
