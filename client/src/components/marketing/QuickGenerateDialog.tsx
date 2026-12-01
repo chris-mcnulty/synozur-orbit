@@ -16,7 +16,7 @@ import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { getTabMarketId, getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
-import { WritingPerspectiveSelect, useGenerationWritingPerspective } from "./writing-perspective";
+import { WritingPerspectiveSelect, useBrandDefaultLabel, useGenerationWritingPerspective } from "./writing-perspective";
 import { useToast } from "@/hooks/use-toast";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import {
@@ -116,6 +116,7 @@ function QuickGenerateContent({ open, onOpenChange, campaignId, campaignName }: 
   const [platforms, setPlatforms] = useState<string[]>(["linkedin"]);
   const [campaignChoice, setCampaignChoice] = useState<string>(campaignId ?? "new");
   const writingPerspective = useGenerationWritingPerspective(`${campaignChoice}:${open}`);
+  const brandDefaultLabel = useBrandDefaultLabel();
   const actionScope = writingPerspective.scope;
   const [angles, setAngles] = useState<QuickAngle[]>([]);
   const [selectedAngle, setSelectedAngle] = useState<number | null>(null);
@@ -263,7 +264,7 @@ function QuickGenerateContent({ open, onOpenChange, campaignId, campaignName }: 
             </DialogHeader>
 
             <div className="space-y-4 py-2">
-              <WritingPerspectiveSelect id="quick-generate-writing-perspective"
+              <WritingPerspectiveSelect id="quick-generate-writing-perspective" defaultLabel={brandDefaultLabel}
                 value={writingPerspective.value} onChange={writingPerspective.setValue} disabled={busy} />
               <div className="space-y-1.5">
                 <Label htmlFor="quick-generate-prompt">Your prompt</Label>

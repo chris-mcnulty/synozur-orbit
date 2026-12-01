@@ -5,6 +5,7 @@ import { getTabContextSnapshot, getTabContextHeaders, subscribeTabContext } from
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { brandVoiceHref } from "@/lib/brand-voice";
 import {
   WRITING_PERSPECTIVE_OPTIONS, writingPerspectiveLabel,
   type DraftWritingPerspectiveKind, type WritingPerspective, type WritingPerspectiveSelection,
@@ -38,9 +39,25 @@ export function useWritingPerspectiveSettings() {
   });
 }
 
+/**
+ * Label for the "use the default" option, naming the workspace default it
+ * stands for, so generators show which voice they'll use.
+ */
+export function useBrandDefaultLabel(social = false): string {
+  const brandDefault = useWritingPerspectiveSettings().data?.writingPerspective;
+  return social
+    ? `Use account or brand default${brandDefault ? ` (brand: ${writingPerspectiveLabel(brandDefault)})` : ""}`
+    : `Use brand default${brandDefault ? ` (${writingPerspectiveLabel(brandDefault)})` : ""}`;
+}
+
+/**
+ * The perspective picker every generator shows. A link opens Brand & Voice
+ * (in a new tab, so an open draft isn't lost) where defaults are set. Pass
+ * `defaultLabel={useBrandDefaultLabel(social)}` to name the default.
+ */
 export function WritingPerspectiveSelect({
   value, onChange, social = false, id = "writing-perspective", disabled = false,
-  defaultLabel,
+  defaultLabel, showSource = true,
 }: {
   value: WritingPerspectiveSelection;
   onChange: (value: WritingPerspectiveSelection) => void;
@@ -48,7 +65,10 @@ export function WritingPerspectiveSelect({
   id?: string;
   disabled?: boolean;
   defaultLabel?: string;
+  /** Link to Brand & Voice; off on the Brand & Voice page itself. */
+  showSource?: boolean;
 }) {
+  const inheritLabel = defaultLabel ?? (social ? "Use brand / account default" : "Use brand default");
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={id} className="text-xs">Writing perspective</Label>
@@ -57,13 +77,23 @@ export function WritingPerspectiveSelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="brand_default">{defaultLabel ?? (social ? "Use brand / account default" : "Use brand default")}</SelectItem>
+          <SelectItem value="brand_default">{inheritLabel}</SelectItem>
           {WRITING_PERSPECTIVE_OPTIONS.map(option => (
             <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
           ))}
         </SelectContent>
       </Select>
-      <p className="text-xs text-muted-foreground">Individual first person (I / my) is distinct from company voice (we / our).</p>
+      <p className="text-xs text-muted-foreground">
+        Individual first person (I / my) is distinct from company voice (we / our).
+        {showSource && (
+          <>
+            {" "}Defaults are set in{" "}
+            <a href={brandVoiceHref(social ? "accounts" : "company")} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline" data-testid={`${id}-source-link`}>
+              Brand &amp; Voice
+            </a>.
+          </>
+        )}
+      </p>
     </div>
   );
 }
@@ -139,6 +169,7 @@ export function WritingPerspectiveSettingsCard() {
               onChange={value => setDraft(value === "brand_default" ? null : value)}
               disabled={!settingsQuery.data?.canEdit}
               defaultLabel="No shared default (keep existing guidance)"
+              showSource={false}
             />
           </div>
           <p className="text-xs text-muted-foreground">
@@ -253,13 +284,14 @@ export function DraftWritingPerspectiveControl({
   id: string;
 }) {
   const saved = useSavedDraftWritingPerspective(kind, draftId);
+  const brandLabel = useBrandDefaultLabel(social);
   const [message, setMessage] = useState<{ key: string; text: string; error?: boolean } | null>(null);
   const messageKey = `${saved.scope}:${kind}:${draftId ?? ""}`;
   const shownMessage = message?.key === messageKey ? message : null;
   const savedValue = saved.saved;
   const inheritLabel = savedValue
     ? `Use saved draft choice (${writingPerspectiveLabel(savedValue)})`
-    : undefined;
+    : brandLabel;
   const run = async (next: WritingPerspective | null) => {
     const key = messageKey;
     setMessage(null);

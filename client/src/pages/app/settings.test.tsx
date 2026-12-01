@@ -29,7 +29,6 @@ vi.mock("@/pages/app/users", async () => {
 });
 vi.mock("@/components/Ga4IntegrationCard", () => ({ Ga4IntegrationCard: () => <div data-testid="ga4-card" /> }));
 vi.mock("@/components/WebsiteIntegrationCard", () => ({ WebsiteIntegrationCard: () => <div data-testid="website-card" /> }));
-vi.mock("@/components/marketing/writing-perspective", () => ({ WritingPerspectiveSettingsCard: () => <div data-testid="writing-perspective" /> }));
 vi.mock("@/components/marketing/HubspotEmailDiagnostics", () => ({ default: () => null }));
 import Settings, { defaultSettingsTab } from "./settings";
 
@@ -53,7 +52,14 @@ describe("Settings tabs", () => {
     mount();
     expect(tabNames()).toEqual(["Workspace", "Team", "Connections", "Notifications", "Your account", "Plan & billing"]);
     expect(screen.getByTestId("settings-panel-workspace")).toBeTruthy();
-    expect(screen.getByTestId("writing-perspective")).toBeTruthy();
+  });
+
+  it("sends voice, colors and fonts to Brand & Voice instead of editing them here", () => {
+    mount();
+    expect(screen.getByTestId("link-brand-voice").getAttribute("href")).toBe("/app/marketing/brand-voice");
+    expect(screen.queryByTestId("input-primary-color")).toBeNull();
+    expect(screen.queryByTestId("card-typography")).toBeNull();
+    expect(screen.getByTestId("card-branding").textContent).toContain("Workspace details");
   });
 
   it("hides the admin-only Team and Connections tabs from other roles", () => {
