@@ -29,6 +29,7 @@ import { NeedsAttentionCard } from "@/components/SmartSuggestions";
 import { computeIntelligenceHealth, checkArtifactFreshness, formatShortDate } from "@/lib/staleness";
 import { calculateStaleness } from "@/lib/staleness";
 import { companyWorkspaceHref } from "@/lib/company-workspace";
+import { sourcesHref } from "@/lib/sources";
 
 const hasAdminAccess = (role: string) => 
   role === "Global Admin" || role === "Domain Admin";
@@ -817,13 +818,13 @@ export default function Dashboard() {
 
         return (
           <div className="grid gap-4 lg:grid-cols-3 mb-6 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-150 fill-mode-backwards">
-            <Link href="/app/refresh-center">
+            <Link href={sourcesHref("refresh")}>
               <Card className="cursor-pointer hover:border-primary/50 transition-all group h-full" data-testid="card-intelligence-health">
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-sm font-medium flex items-center gap-2">
                       <RefreshCw className={`w-4 h-4 ${statusColor}`} />
-                      Intelligence Health
+                      Sources &amp; Freshness
                     </CardTitle>
                     <Badge variant="secondary" className={`text-xs ${statusBg} ${statusColor} border-0`}>{statusLabel}</Badge>
                   </div>

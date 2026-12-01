@@ -29,7 +29,9 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import AppLayout from "@/components/layout/AppLayout";
+import AppLayout, { useIsNestedLayout } from "@/components/layout/AppLayout";
+import { sourcesHref } from "@/lib/sources";
+import { Link } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import StalenessDot from "@/components/ui/StalenessDot";
 import DataFreshnessBar from "@/components/DataFreshnessBar";
@@ -272,6 +274,7 @@ function WebsiteEntry({ name, url, lastCrawled, crawlData, badge, isBaseline, en
 }
 
 export default function DataSourcesPage() {
+  const isNested = useIsNestedLayout();
   const [activeTab, setActiveTab] = useState("overview");
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -504,6 +507,8 @@ export default function DataSourcesPage() {
   return (
     <AppLayout>
       <div className="space-y-6">
+        {/* Inside Sources & Freshness the page title already says what this is. */}
+        {!isNested && (
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-lg bg-primary/10">
@@ -515,6 +520,7 @@ export default function DataSourcesPage() {
             </div>
           </div>
         </div>
+        )}
 
         <DataFreshnessBar
           mode="global"
@@ -524,7 +530,16 @@ export default function DataSourcesPage() {
           autoRefreshAllowed={autoRefreshAllowed}
           tenantPlan={tenantInfo?.plan}
           onRefresh={handleFreshnessBarRefresh}
+          // Bulk refresh lives on the Refresh & jobs tab next door, so the bar
+          // only reports freshness here (per-source refresh stays below).
+          readOnly={isNested}
         />
+        {isNested && (
+          <p className="text-xs text-muted-foreground -mt-3" data-testid="text-bulk-refresh-hint">
+            To refresh every source at once, use{" "}
+            <Link href={sourcesHref("refresh")} className="text-primary hover:underline">Refresh &amp; jobs</Link>.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <Card>
