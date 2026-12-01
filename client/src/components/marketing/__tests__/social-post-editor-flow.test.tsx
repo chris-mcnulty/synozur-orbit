@@ -58,10 +58,6 @@ vi.mock("@/components/layout/AppLayout", () => ({
     React.createElement("div", { "data-testid": "app-layout" }, children),
 }));
 
-vi.mock("@/components/marketing/CalendarViewSwitcher", () => ({
-  CalendarViewSwitcher: () => null,
-}));
-
 vi.mock("@/components/EmptyPageState", () => ({
   default: () => null,
 }));

@@ -277,7 +277,7 @@ export default function MarketingLandingPage() {
                         </div>
                       ))}
                       <Button size="sm" className="ml-auto" asChild data-testid="button-pulse-open-pipeline">
-                        <Link href="/app/marketing/pipeline">
+                        <Link href="/app/marketing/schedule?view=board">
                           <ListChecks className="w-3.5 h-3.5 mr-1.5" /> Open pipeline
                           <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
                         </Link>
@@ -304,7 +304,7 @@ export default function MarketingLandingPage() {
                             )}
                             <span className={item.tone === "red" ? "text-destructive" : ""}>{item.text}</span>
                             <Link
-                              href="/app/marketing/pipeline"
+                              href="/app/marketing/schedule?view=board"
                               className="ml-auto text-xs font-medium text-primary hover:underline"
                             >
                               {item.action} →

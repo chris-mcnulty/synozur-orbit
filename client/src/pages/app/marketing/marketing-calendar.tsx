@@ -5,7 +5,6 @@ import { usePersonalViews } from "@/hooks/use-personal-views";
 import { calendarViewSchema, calendarViewDefaults } from "@/lib/personal-view-schemas";
 import { Link, useSearch } from "wouter";
 import AppLayout from "@/components/layout/AppLayout";
-import { CalendarViewSwitcher } from "@/components/marketing/CalendarViewSwitcher";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,6 +76,7 @@ import {
 } from "./calendar-deep-link-core";
 import { useToast } from "@/hooks/use-toast";
 import { getTabContextHeaders, getTabMarketId, getTabTenantId } from "@/lib/tabContext";
+import { useScheduleCampaignFilter } from "@/lib/schedule";
 
 // Download an image (graphic or carousel slide) straight to the user's machine.
 // Images are served same-origin via Orbit, so we fetch the blob and save it with
@@ -742,6 +742,14 @@ export default function MarketingCalendarPage() {
   const [grouping, setGrouping] = personalViews.field("grouping");
   const [groupBy, setGroupBy] = personalViews.field("groupBy");
   const [filters, setFilters] = personalViews.field("filters");
+  // The campaign filter is shared with the other Schedule views through
+  // ?campaignId=. Saved views already read it from the URL (and re-read when
+  // the URL changes); mirror changes made here back into the URL so switching
+  // to Board, Social, Queue or Briefs keeps the same campaign.
+  const [, setScheduleCampaign] = useScheduleCampaignFilter();
+  useEffect(() => {
+    setScheduleCampaign(filters.campaignId);
+  }, [filters.campaignId]);
   // Shared type/channel/format filter used by both the calendar and the backlog.
   const [typeFilter, setTypeFilter] = personalViews.field("typeFilter");
 
@@ -1318,7 +1326,6 @@ export default function MarketingCalendarPage() {
               <CalendarRange className="h-6 w-6" /> Content Calendar
             </h1>
             <p className="text-sm text-muted-foreground">The cross-channel overview of every scheduled social post, email, and content piece. Nothing here generates with AI — add and plan by hand.</p>
-            <CalendarViewSwitcher className="mt-3" />
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -2208,7 +2215,7 @@ function editorHref(it: CalendarItem): string {
   }
   return (
     itemDeepLinkHref({ itemType: "brief", itemId: it.id, calendarId: it.calendarId, campaignId: it.campaignId })
-    ?? "/app/marketing/editorial-calendar"
+    ?? "/app/marketing/schedule?view=briefs"
   );
 }
 
@@ -2223,14 +2230,14 @@ function isSocialFormatContent(it: CalendarItem): boolean {
 // right month and opens that post's drawer. Batches (no single post id) and
 // unscheduled items fall back to the general view.
 function socialCalendarHref(it: CalendarItem): string {
-  const params = new URLSearchParams();
+  // The Social Calendar is the Schedule's Social view.
+  const params = new URLSearchParams({ view: "social" });
   // A batch is many posts — we can't focus one, but we can still land the user
   // on the right month (and campaign, if known) instead of a bare calendar.
   if (!it.isBatch) params.set("post", it.id);
   if (it.date) params.set("date", it.date);
   if (it.campaignId) params.set("campaignId", it.campaignId);
-  const qs = params.toString();
-  return qs ? `/app/marketing/calendar?${qs}` : "/app/marketing/calendar";
+  return `/app/marketing/schedule?${params.toString()}`;
 }
 
 function DetailDialog({ item, filterOpts, onOpenChange, onApprove, onDelete, onExportDocx, onHandoffEmail, onReschedule, onAssign, onScheduleAsSocial, busy }: {

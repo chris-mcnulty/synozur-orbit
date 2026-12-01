@@ -21,7 +21,6 @@ import ResetPassword from "@/pages/auth/reset-password";
 import Dashboard from "@/pages/app/dashboard";
 import HomePage from "@/pages/app/home";
 import AskOrbitPage from "@/pages/app/ask-orbit";
-import ContentPipelinePage from "@/pages/app/marketing/pipeline";
 import SalesHubPage from "@/pages/app/sales";
 import WinLossPage from "@/pages/app/sales/win-loss";
 import OutreachCampaignsPage from "@/pages/app/sales/outreach-campaigns";
@@ -53,8 +52,7 @@ import DataSourcesPage from "@/pages/app/data-sources";
 import MarketingPlannerPage from "@/pages/app/marketing-planner";
 import MarketingPlanDetail from "@/pages/app/marketing-plan-detail";
 import EmailNewslettersPage from "@/pages/app/marketing/email-newsletters";
-import EditorialCalendarPage from "@/pages/app/marketing/editorial-calendar";
-import MarketingCalendarPage from "@/pages/app/marketing/marketing-calendar";
+import SchedulePage from "@/pages/app/marketing/schedule";
 import MarketingPerformancePage from "@/pages/app/marketing/performance";
 import MarketingLandingPage from "@/pages/app/marketing/index";
 import ContentLibraryPage from "@/pages/app/marketing/content-library";
@@ -68,10 +66,8 @@ import CampaignDetailPage from "@/pages/app/marketing/campaign-detail";
 import PlanningHubPage from "@/pages/app/marketing/planning-hub";
 import SocialAccountsPage from "@/pages/app/marketing/social-accounts";
 import ComposerPage from "@/pages/app/marketing/composer";
-import CalendarPage from "@/pages/app/marketing/calendar";
 import SendsPage from "@/pages/app/marketing/sends";
 import SubscriptionTypesPage from "@/pages/app/marketing/subscription-types";
-import QueuePage from "@/pages/app/marketing/queue";
 import BrowserExtensionPage from "@/pages/app/marketing/browser-extension";
 import PersonasPage from "@/pages/app/marketing/personas";
 import MarketSegmentsPage from "@/pages/app/marketing/market-segments";
@@ -214,15 +210,19 @@ function Router() {
       <Route path="/app/battlecards">{() => <PageFeatureGate featureKey="battlecards" label="Sales Battlecards" description="Generate competitive battlecards for sales teams. Upgrade to unlock this feature."><BattleCardsPage /></PageFeatureGate>}</Route>
       <Route path="/app/usage" component={UsagePage} />
       <Route path="/app/marketing" component={MarketingLandingPage} />
-      <Route path="/app/marketing/pipeline" component={ContentPipelinePage} />
-      <Route path="/app/marketing/queue" component={QueuePage} />
+      {/* Schedule: Calendar, Board, Social, Queue and Briefs as views of one
+          page with a shared campaign filter. The five old pages redirect and
+          keep their query, so deep links (?post=, ?date=, ?campaignId=…) work. */}
+      <Route path="/app/marketing/schedule" component={SchedulePage} />
+      <Route path="/app/marketing/pipeline">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "board" }} />}</Route>
+      <Route path="/app/marketing/queue">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "queue" }} />}</Route>
       <Route path="/app/marketing/gtm-plan"><Redirect to={companyWorkspaceHref("gtm-plan")} /></Route>
       <Route path="/app/marketing/messaging-framework"><Redirect to={companyWorkspaceHref("messaging")} /></Route>
       <Route path="/app/marketing/social-posts"><Redirect to="/app/marketing/campaigns" /></Route>
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
       <Route path="/app/marketing/subscription-types">{() => <PageFeatureGate featureKey="directEmailDelivery" label="Email Subscriptions" description="Manage subscription types and recipient preferences. Upgrade to unlock this feature."><SubscriptionTypesPage /></PageFeatureGate>}</Route>
-      <Route path="/app/marketing/editorial-calendar" component={EditorialCalendarPage} />
-      <Route path="/app/marketing/marketing-calendar">{() => <PageFeatureGate featureKey="editorialCalendar" label="Content Calendar" description="One calendar for all your social posts, emails, and content. Upgrade to unlock this feature."><MarketingCalendarPage /></PageFeatureGate>}</Route>
+      <Route path="/app/marketing/editorial-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "briefs" }} />}</Route>
+      <Route path="/app/marketing/marketing-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "calendar" }} />}</Route>
       <Route path="/app/marketing/performance" component={MarketingPerformancePage} />
       <Route path="/app/marketing/content-library">{() => <PageFeatureGate featureKey="contentLibrary" label="Digital/Web Assets" description="Manage URLs, articles, and web-based content assets. Upgrade to unlock this feature."><ContentLibraryPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/brand-library">{() => <PageFeatureGate featureKey="brandLibrary" label="Visual/Brand Assets" description="Manage approved images, logos, and visual brand identity. Upgrade to unlock this feature."><BrandLibraryPage /></PageFeatureGate>}</Route>
@@ -235,7 +235,7 @@ function Router() {
       <Route path="/app/marketing/conferences/:id">{() => <PageFeatureGate featureKey="conferencePromotion" label="Event Promotion" description="Drive coordinated social promotion for an event: anchor posts plus a matched post and graphic for every session. Upgrade to unlock this feature."><ConferenceDetailPage /></PageFeatureGate>}</Route>
       <Route path="/app/marketing/social-accounts" component={SocialAccountsPage} />
       <Route path="/app/marketing/composer" component={ComposerPage} />
-      <Route path="/app/marketing/calendar" component={CalendarPage} />
+      <Route path="/app/marketing/calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "social" }} />}</Route>
       <Route path="/app/marketing/sends">{() => <SendsPage />}</Route>
       <Route path="/app/marketing/browser-extension" component={BrowserExtensionPage} />
       <Route path="/app/marketing/personas">{() => <PageFeatureGate featureKey="personaBuilder" label="Persona & ICP Builder" description="Define buyer personas and inject audience context. Upgrade to unlock this feature."><PersonasPage /></PageFeatureGate>}</Route>

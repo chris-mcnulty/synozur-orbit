@@ -1745,7 +1745,7 @@ export default function CampaignInterviewPage() {
               <div className="flex items-center justify-between">
                 <div className="flex gap-2">
                   <Button asChild variant="outline">
-                    <Link href="/app/marketing/marketing-calendar">Open marketing calendar</Link>
+                    <Link href="/app/marketing/schedule">Open marketing calendar</Link>
                   </Button>
                   <Button asChild variant="outline">
                     <Link href={`/app/marketing/campaigns/${result.campaign.id}`}>Open campaign</Link>

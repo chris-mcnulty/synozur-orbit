@@ -19,9 +19,7 @@ import {
   FolderOpen,
   Telescope,
   Megaphone,
-  ListChecks,
   CalendarRange,
-  Share2,
   MessageCircle,
   UserCircle,
   Layers,
@@ -37,7 +35,6 @@ import {
   Swords,
   FileText,
   Send,
-  Zap,
   Gauge,
   Grid3x3,
   Code,
@@ -172,14 +169,10 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       inHeader: true,
       items: [
         { label: "Marketing Home", icon: Megaphone, href: "/app/marketing" },
-        // Calendar: one cluster for the ways to see scheduled work — the
-        // cross-channel Calendar (default), the drag-and-drop Board, the
-        // social-only view, and the Orbit Posting Queue. Each page also shows
-        // a shared view switcher.
-        { label: "Content Calendar", icon: CalendarRange, href: "/app/marketing/marketing-calendar", enterprise: true, section: "Calendar", description: "Cross-channel overview of every scheduled social post, email, and content piece." },
-        { label: "Pipeline Board", icon: ListChecks, href: "/app/marketing/pipeline", enterprise: true, section: "Calendar", indent: true, description: "Every in-flight post, email, and brief on one board, draggable between stages." },
-        { label: "Social Calendar", icon: Share2, href: "/app/marketing/calendar", enterprise: true, section: "Calendar", indent: true, description: "Social-only view to schedule, reschedule, and add graphics to posts." },
-        { label: "Posting Queue", icon: Zap, href: "/app/marketing/queue", enterprise: true, section: "Calendar", indent: true, description: "Everything Orbit is publishing across campaigns, sorted by send time, failures first." },
+        // Schedule: one page whose views (Calendar, Board, Social, Queue,
+        // Briefs) replace the four separate scheduling pages; the campaign
+        // filter carries across views. Old URLs redirect.
+        { label: "Schedule", icon: CalendarRange, href: "/app/marketing/schedule", enterprise: true, section: "Calendar", description: "Every scheduled post, email and brief: Calendar, Board, Social, Queue and Briefs views with one campaign filter." },
         // GTM Plan and Messaging Framework live as tabs in the company
         // workspace (Research → Company Profile); these are shortcuts to them.
         { label: "Messaging Framework", icon: MessageCircle, href: companyWorkspaceHref("messaging"), section: "Plan", description: "AI-generated messaging and positioning built from your competitive gaps. Opens in the company workspace." },
@@ -193,7 +186,7 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
           ? [{ label: "Marketing Projects", icon: Gem, href: "/app/marketing/projects", enterprise: true, section: "Plan", description: "Strategic, multi-activity marketing plans across 14 categories." }]
           : []),
         { label: "Campaigns", icon: LayoutList, href: "/app/marketing/campaigns", enterprise: true, section: "Create", description: "Coordinate multi-channel campaigns and generate their content." },
-        { label: "Content Briefs", icon: FileText, href: "/app/marketing/editorial-calendar", enterprise: true, section: "Create", indent: true, description: "Browse and manage all content briefs across calendars, including LinkedIn Digest briefs." },
+        { label: "Content Briefs", icon: FileText, href: "/app/marketing/schedule?view=briefs", enterprise: true, section: "Create", indent: true, description: "Browse and manage all content briefs across calendars, including LinkedIn Digest briefs. Opens the Schedule's Briefs view." },
         { label: "Composer", icon: PencilLine, href: "/app/marketing/composer", enterprise: true, section: "Create", description: "Draft and refine individual social posts with AI assistance." },
         { label: "Email Newsletters", icon: Mail, href: "/app/marketing/email-newsletters", enterprise: true, section: "Create", description: "AI-generated newsletter content grounded in your intelligence." },
         { label: "Email Sends", icon: Send, href: "/app/marketing/sends", enterprise: true, section: "Create", indent: true, description: "Delivery tracking: recipient lists, send status, and suppressions." },
