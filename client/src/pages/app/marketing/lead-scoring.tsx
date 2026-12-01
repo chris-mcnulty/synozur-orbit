@@ -120,6 +120,7 @@ const EVENT_TYPES = [
   { value: "email_click", label: "Email click" },
   { value: "link_click", label: "Link click" },
   { value: "social_engage", label: "Social engagement" },
+  { value: "asset_open", label: "Opened shared collateral" },
 ];
 
 function describeCondition(rule: ScoringRule): string {

@@ -84,6 +84,11 @@ vi.mock("../outreach-context-service", () => ({
   validateOutreachContext: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("../outreach-asset-links-service", () => ({
+  getOrCreateAssetLink: vi.fn(),
+  prospectAssetOpens: vi.fn().mockResolvedValue([]),
+}));
+
 vi.mock("../strategic-context", () => ({
   loadStrategicContext: vi.fn().mockResolvedValue({}),
   formatStrategicContextForPrompt: vi.fn().mockReturnValue(""),
@@ -107,6 +112,7 @@ import { getProspectWithContact } from "../prospect-contact-service";
 import { completeForFeature } from "../ai-provider";
 import { scanCompliance } from "../compliance-core";
 import { buildComposePrompt } from "../outreach-composer-core";
+import { getOrCreateAssetLink, prospectAssetOpens } from "../outreach-asset-links-service";
 
 // ── Shared fixtures ───────────────────────────────────────────────────────────
 
@@ -363,18 +369,28 @@ describe("composeTouch — collateral pack", () => {
     } as any);
   });
 
-  it("features the next item this person hasn't been sent, and records it on the draft", async () => {
+  it("features the next item this person hasn't been sent, with their own link, and records it on the draft", async () => {
+    vi.mocked(getOrCreateAssetLink).mockResolvedValue({ token: "T".repeat(32) } as any);
+    vi.mocked(prospectAssetOpens).mockResolvedValue([{ title: "The AI FinOps playbook", openCount: 2, firstOpenedAt: new Date(), lastOpenedAt: new Date("2026-11-28") }]);
     pushDb(CAMPAIGN);
     pushDb(...PACK);
     pushDb({ resourceId: "res-1" }); // already approved/sent to this person
     pushDb(); // suppressions
     pushDb(TOUCH_ROW);
     pushDb(UPDATED_PROSPECT);
-    await composeTouch("acme.com", "prospect-1", { channel: "linkedin", stepNumber: 2 });
-    expect(vi.mocked(buildComposePrompt).mock.calls[0][0].collateral).toMatchObject({
-      id: "res-2", title: "Measuring AI ROI", link: "https://example.com/ai-roi", keyPoints: ["ROI needs a baseline."],
+    await composeTouch("acme.com", "prospect-1", { channel: "linkedin", stepNumber: 2, publicBaseUrl: "https://orbit.example.com" });
+    const input = vi.mocked(buildComposePrompt).mock.calls[0][0];
+    expect(input.collateral).toMatchObject({
+      id: "res-2", title: "Measuring AI ROI", link: `https://orbit.example.com/d/${"T".repeat(32)}`,
+      sourceUrl: "https://example.com/ai-roi", keyPoints: ["ROI needs a baseline."],
     });
+    expect(getOrCreateAssetLink).toHaveBeenCalledWith({ tenantDomain: "acme.com", campaignId: "camp-1", prospectId: "prospect-1", resourceId: "res-2", contentAssetId: undefined });
+    expect(input.collateralOpens).toEqual([expect.objectContaining({ title: "The AI FinOps playbook" })]);
     expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ resourceId: "res-2", status: "draft_pending_approval" }));
+    // The generated body lacks the person's link, so the draft carries an advisory flag.
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({
+      complianceFlags: expect.objectContaining({ flags: expect.arrayContaining([expect.objectContaining({ kind: "collateral_link" })]) }),
+    }));
   });
 
   it("features nothing when the seller chooses none, without loading the pack", async () => {

@@ -310,7 +310,7 @@ interface MarketingTouch {
 }
 
 interface ComplianceFlag {
-  kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam";
+  kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link";
   detail: string;
 }
 interface Compliance {

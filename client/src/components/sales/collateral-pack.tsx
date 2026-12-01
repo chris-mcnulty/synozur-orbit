@@ -18,10 +18,14 @@ export interface CollateralItemDto {
   keyPoints: string[];
   asset: { id: string; title: string; url: string | null; isExternal: boolean; assetType: string } | null;
   link: string | null;
+  /** An uploaded file, sent through each person's own Orbit link. */
+  hosted?: boolean;
+  /** People it went to (approved or sent), and how many opened it. */
+  opens?: { sent: number; opened: number };
 }
 interface Candidate {
   id: string; title: string; url: string | null; isExternal: boolean; assetType: string;
-  summary: string | null; topics: string[]; shareable: boolean; inPack: boolean;
+  summary: string | null; topics: string[]; shareable: boolean; hosted?: boolean; inPack: boolean;
 }
 
 const collateralPath = (campaignId: string) => `/api/sales-outreach/campaigns/${encodeURIComponent(campaignId)}/collateral`;
@@ -85,7 +89,7 @@ function AddFromLibraryDialog({ campaignId, open, onOpenChange, onAdd, adding }:
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Add collateral from your library</DialogTitle>
-          <DialogDescription>White papers, articles and case studies from Digital/Web Assets. Only assets with a public link can be sent.</DialogDescription>
+          <DialogDescription>White papers, articles and case studies from Digital/Web Assets. Each person gets their own link; uploaded files are sent that way without being made public.</DialogDescription>
         </DialogHeader>
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -108,7 +112,8 @@ function AddFromLibraryDialog({ campaignId, open, onOpenChange, onAdd, adding }:
                     {c.topics.slice(0, 3).map((t) => <Badge key={t} variant="secondary" className="text-[10px]">{t}</Badge>)}
                   </div>
                   {c.summary && <p className="text-xs text-muted-foreground line-clamp-2">{c.summary}</p>}
-                  {!c.shareable && <p className="text-xs text-amber-700 dark:text-amber-400">No public link: uploaded files can't be sent yet.</p>}
+                  {c.hosted && <p className="text-xs text-muted-foreground">Uploaded file: sent as each person's private Orbit link, not published.</p>}
+                  {!c.shareable && <p className="text-xs text-amber-700 dark:text-amber-400">No web address or file to send.</p>}
                 </div>
                 <Button
                   size="sm"
@@ -176,7 +181,7 @@ export function CollateralPackCard({ campaignId, canEdit }: { campaignId: string
           <div>
             <CardTitle className="text-base flex items-center gap-2"><Library className="h-4 w-4" /> Collateral</CardTitle>
             <p className="text-xs text-muted-foreground mt-1">
-              Each draft features the next item here, as a link, skipping anything that person already received. Drafts cite only the key points you keep. Pin an item to put it on a specific cadence step.
+              Each draft features the next item here, as that person's own link, skipping anything they already received. Drafts cite only the key points you keep. Pin an item to put it on a specific cadence step. Opens are counted per person; automated link checkers can occasionally count as opens.
             </p>
           </div>
           {canEdit && <Button size="sm" variant="outline" onClick={() => setAddOpen(true)} data-testid="button-add-collateral"><Plus className="h-3.5 w-3.5 mr-1" />Add from library</Button>}
@@ -204,7 +209,14 @@ export function CollateralPackCard({ campaignId, canEdit }: { campaignId: string
                       {item.asset?.isExternal && <Badge variant="outline" className="text-[10px]">External, credited</Badge>}
                       {item.link
                         ? <a href={item.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground underline underline-offset-2">Open link <ExternalLink className="h-3 w-3" /></a>
-                        : <span className="text-amber-700 dark:text-amber-400">No public link: drafts will name it only.</span>}
+                        : item.hosted
+                          ? <span className="text-muted-foreground">Uploaded file, sent as each person's private link</span>
+                          : <span className="text-amber-700 dark:text-amber-400">Nothing to link: drafts will name it only.</span>}
+                      {!!item.opens?.sent && (
+                        <span className="text-muted-foreground" data-testid={`text-collateral-opens-${item.id}`}>
+                          · Opened by {item.opens.opened} of {item.opens.sent} {item.opens.sent === 1 ? "person" : "people"}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">

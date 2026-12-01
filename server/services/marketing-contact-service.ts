@@ -82,7 +82,9 @@ export type ContactEventType =
   | "email_click"
   | "link_click"
   | "social_engage"
-  | "unsubscribe";
+  | "unsubscribe"
+  // Opened collateral sent through a sales outreach per-person link.
+  | "asset_open";
 
 export interface IngestEventPayload {
   tenantDomain: string;

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CollateralPackCard } from "../collateral-pack";
-import { SellerNoteField } from "../outreach-contact-context";
+import { CollateralOpens, SellerNoteField } from "../outreach-contact-context";
 
 const item = (id: string, title: string, over: Record<string, unknown> = {}) => ({
   id, label: null, injectAtStep: null, sortOrder: 0, keyPoints: [`${title} point`],
@@ -29,7 +29,8 @@ beforeEach(() => {
     let data: unknown = pack;
     if (url.includes("/candidates")) data = [
       { id: "asset-c", title: "Cost of inference", url: "https://example.com/c", isExternal: false, assetType: "whitepaper", summary: "Inference dominates.", topics: ["AI FinOps"], shareable: true, inPack: false },
-      { id: "asset-d", title: "Unpublished paper", url: null, isExternal: false, assetType: "whitepaper", summary: null, topics: [], shareable: false, inPack: false },
+      { id: "asset-d", title: "Unpublished paper", url: null, isExternal: false, assetType: "whitepaper", summary: null, topics: [], shareable: true, hosted: true, inPack: false },
+      { id: "asset-e", title: "Draft with nothing attached", url: null, isExternal: false, assetType: "other", summary: null, topics: [], shareable: false, inPack: false },
     ];
     else if (method === "POST") { pack = [...pack, item("c", "Cost of inference")]; data = pack; }
     else if (method === "PUT") { pack = body.itemIds.map((id: string) => pack.find((p) => p.id === id)); data = pack; }
@@ -47,10 +48,12 @@ describe("CollateralPackCard", () => {
     expect(within(items[1]).getByText("External, credited")).toBeTruthy();
   });
 
-  it("adds only shareable library assets", async () => {
+  it("adds sendable assets, including uploaded files sent as private links", async () => {
     mount();
     fireEvent.click(await screen.findByTestId("button-add-collateral"));
-    expect(((await screen.findByTestId("button-add-collateral-asset-d")) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await screen.findByTestId("button-add-collateral-asset-e")) as HTMLButtonElement).disabled).toBe(true);
+    expect(((screen.getByTestId("button-add-collateral-asset-d")) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText(/sent as each person's private Orbit link, not published/)).toBeTruthy();
     fireEvent.click(screen.getByTestId("button-add-collateral-asset-c"));
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.method === "POST")!.body).toEqual({ contentAssetId: "asset-c" });
@@ -74,6 +77,27 @@ describe("CollateralPackCard", () => {
     expect(screen.queryByTestId("button-add-collateral")).toBeNull();
     expect(screen.queryByTestId("textarea-key-points-a")).toBeNull();
     expect(screen.getByText("AI FinOps playbook point")).toBeTruthy();
+  });
+});
+
+describe("engagement", () => {
+  it("shows how many people opened each item and marks hosted files", async () => {
+    pack = [
+      item("a", "AI FinOps playbook", { opens: { sent: 3, opened: 2 } }),
+      item("h", "Unpublished paper", { link: null, hosted: true, asset: { id: "asset-h", title: "Unpublished paper", url: null, isExternal: false, assetType: "whitepaper" } }),
+    ];
+    mount();
+    expect((await screen.findByTestId("text-collateral-opens-a")).textContent).toContain("Opened by 2 of 3 people");
+    expect(screen.queryByTestId("text-collateral-opens-h")).toBeNull();
+    expect(within(screen.getByTestId("collateral-item-h")).getByText("Uploaded file, sent as each person's private link")).toBeTruthy();
+  });
+
+  it("lists what a person opened, without implying drafts will mention it", () => {
+    render(<CollateralOpens opens={[{ title: "AI FinOps playbook", openCount: 3, firstOpenedAt: "2026-11-20T10:00:00Z", lastOpenedAt: "2026-11-28T10:00:00Z" }]} />);
+    const list = screen.getByTestId("list-collateral-opens");
+    expect(list.textContent).toContain("AI FinOps playbook");
+    expect(list.textContent).toContain("3 times");
+    expect(list.textContent).toContain("never mention that opens are seen");
   });
 });
 
