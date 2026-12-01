@@ -33,7 +33,7 @@ export function BrandColorsCard() {
   const { user } = useUser();
   const queryClient = useQueryClient();
   const canEdit = user?.role === "Domain Admin" || user?.role === "Global Admin";
-  const { data: tenant, isLoading } = useQuery<TenantColors>({
+  const { data: tenant, isLoading, isError, refetch } = useQuery<TenantColors>({
     queryKey: ["/api/tenant/settings"],
     queryFn: async () => {
       const res = await fetch("/api/tenant/settings", { credentials: "include" });
@@ -82,6 +82,12 @@ export function BrandColorsCard() {
       <CardContent>
         {isLoading ? (
           <div className="h-24 animate-pulse rounded bg-muted" aria-label="Loading brand colors" />
+        ) : isError || !tenant ? (
+          // Never offer to save over colors that didn't load.
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive" data-testid="brand-colors-load-error">
+            Brand colors couldn't load.
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+          </div>
         ) : (
           <div className="grid grid-cols-2 gap-4">
             {COLORS.map((c) => (
@@ -109,7 +115,7 @@ export function BrandColorsCard() {
             ))}
           </div>
         )}
-        {invalid.length > 0 && (
+        {!!tenant && invalid.length > 0 && (
           <p className="text-xs text-destructive mt-2" role="alert">
             Use a hex color like #810FFB for {invalid.map((c) => c.label.toLowerCase()).join(", ")}.
           </p>
@@ -117,7 +123,7 @@ export function BrandColorsCard() {
       </CardContent>
       {canEdit ? (
         <CardFooter className="border-t border-border px-6 py-4">
-          <Button onClick={() => save.mutate()} disabled={save.isPending || isLoading || invalid.length > 0} data-testid="button-save-brand-colors">
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !tenant || isError || invalid.length > 0} data-testid="button-save-brand-colors">
             {save.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
             Save colors
           </Button>
