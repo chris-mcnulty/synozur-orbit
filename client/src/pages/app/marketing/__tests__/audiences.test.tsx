@@ -12,7 +12,7 @@ vi.mock("@/components/layout/AppLayout", async () => {
     NestedLayoutProvider: ({ children }: any) => <Nested.Provider value={true}>{children}</Nested.Provider>,
   };
 });
-vi.mock("@/components/UpgradePrompt", () => ({ PageFeatureGate: ({ children }: any) => <>{children}</> }));
+vi.mock("@/components/UpgradePrompt", () => ({ PageFeatureGate: ({ children, featureKey }: any) => <div data-testid={`gate-${featureKey}`}>{children}</div> }));
 vi.mock("@/components/marketing/AudienceMembersPanel", () => ({
   default: ({ legacyGroupsManager }: any) => <div data-testid="audience-members">{legacyGroupsManager}</div>,
 }));
@@ -60,6 +60,22 @@ describe("Audiences & Consent", () => {
   it("shows suppressions from Email Sends", () => {
     window.history.replaceState(null, "", "/app/marketing/audiences?tab=suppressions");
     render(<AudiencesPage />);
+    expect(screen.getByTestId("sends-suppressions")).toBeTruthy();
+  });
+
+  it("gates each tab on its own feature, not the whole page on Marketing Contacts", () => {
+    render(<AudiencesPage />);
+    expect(screen.getByTestId("gate-marketingContacts").contains(screen.getByTestId("audience-members"))).toBe(true);
+    cleanup();
+    window.history.replaceState(null, "", "/app/marketing/audiences?tab=subscriptions");
+    render(<AudiencesPage />);
+    expect(screen.queryByTestId("gate-marketingContacts")).toBeNull();
+    expect(screen.getByTestId("gate-directEmailDelivery").contains(screen.getByTestId("subscription-types"))).toBe(true);
+    cleanup();
+    window.history.replaceState(null, "", "/app/marketing/audiences?tab=suppressions");
+    render(<AudiencesPage />);
+    // Email Sends shows its own email-delivery upgrade card.
+    expect(screen.queryByTestId("gate-marketingContacts")).toBeNull();
     expect(screen.getByTestId("sends-suppressions")).toBeTruthy();
   });
 

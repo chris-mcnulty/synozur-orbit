@@ -241,7 +241,9 @@ function Router() {
       <Route path="/app/marketing/email-newsletters" component={EmailNewslettersPage} />
       {/* Audiences & Consent: audiences, subscriptions and suppressions, which were
           split across Contacts, Email Sends, Subscription Types and Settings. */}
-      <Route path="/app/marketing/audiences">{() => <PageFeatureGate featureKey="marketingContacts" label="Audiences & Consent" description="Audiences, subscription preferences and suppressions in one place. Upgrade to unlock this feature."><AudiencesPage /></PageFeatureGate>}</Route>
+      {/* Gated per tab: audiences need Marketing Contacts; subscriptions and
+          suppressions need only email delivery, as before. */}
+      <Route path="/app/marketing/audiences" component={AudiencesPage} />
       <Route path="/app/marketing/subscription-types">{() => <RedirectKeepingQuery to={AUDIENCES_PATH} set={{ tab: "subscriptions" }} />}</Route>
       <Route path="/app/marketing/editorial-calendar">{() => <RedirectKeepingQuery to="/app/marketing/schedule" set={{ view: "briefs" }} />}</Route>
       {/* Calendar is Schedule's default view, and this page's own ?view=calendar|backlog
