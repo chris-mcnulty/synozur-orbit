@@ -79,6 +79,21 @@ export function nextDueStep(
   return null;
 }
 
+/** Touch statuses that finish a step: it went out, or the seller skipped it. Pending drafts don't. */
+export const STEP_DONE_TOUCH_STATUSES = ["approved", "sent", "replied", "bounced", "skipped"] as const;
+
+/**
+ * The cadence step a new draft is for: the lowest template step not yet done;
+ * past the end of the template (or without one), the step after the last done.
+ * A pending draft doesn't finish its step, so redrafting stays on that step.
+ */
+export function nextComposeStep(templateStepNumbers: readonly number[], doneStepNumbers: readonly number[]): number {
+  const done = new Set(doneStepNumbers);
+  const open = [...new Set(templateStepNumbers)].sort((a, b) => a - b).find((n) => !done.has(n));
+  if (open !== undefined) return open;
+  return doneStepNumbers.length ? Math.max(...doneStepNumbers) + 1 : 1;
+}
+
 /** True when every step is completed (sequence exhausted). */
 export function isExhausted(steps: CadenceStepLike[], completedStepNumbers: number[]): boolean {
   const done = new Set(completedStepNumbers);

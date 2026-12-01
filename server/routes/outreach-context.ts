@@ -37,7 +37,10 @@ export function registerOutreachContextRoutes(app: Express) {
   app.get(`${base}/outreach-context`, handle(false, async (req, res, ctx) =>
     res.json(await getOutreachContext(ctx.tenantDomain, req.params.id, ctx.marketId))));
   app.patch(`${base}/outreach-context`, handle(true, async (req, res, ctx) => {
-    const body = z.object({ hold: z.boolean().optional(), messagingGroup: z.enum(messagingGroups).nullable().optional(), familiarity: z.enum(contactFamiliarities).optional() }).strict().parse(req.body);
+    const body = z.object({
+      hold: z.boolean().optional(), messagingGroup: z.enum(messagingGroups).nullable().optional(), familiarity: z.enum(contactFamiliarities).optional(),
+      sellerNote: z.string().max(2000, "Keep your note under 2000 characters").nullable().optional(),
+    }).strict().parse(req.body);
     const row = await outreachContextPerson(ctx.tenantDomain, req.params.id, ctx.marketId);
     await db.transaction(async tx => {
       if (body.hold !== undefined) {
@@ -45,6 +48,7 @@ export function registerOutreachContextRoutes(app: Express) {
       }
       if (body.messagingGroup !== undefined) await tx.update(prospects).set(messagingGroupPatch(body.messagingGroup)).where(and(eq(prospects.id, row.person.id), eq(prospects.tenantDomain, ctx.tenantDomain)));
       if (body.familiarity !== undefined) await tx.update(prospects).set({ familiarity: body.familiarity }).where(and(eq(prospects.id, row.person.id), eq(prospects.tenantDomain, ctx.tenantDomain)));
+      if (body.sellerNote !== undefined) await tx.update(prospects).set({ sellerNote: body.sellerNote?.trim() || null }).where(and(eq(prospects.id, row.person.id), eq(prospects.tenantDomain, ctx.tenantDomain)));
     });
     res.json(await getOutreachContext(ctx.tenantDomain, req.params.id, ctx.marketId));
   }));

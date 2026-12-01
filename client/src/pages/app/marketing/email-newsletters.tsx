@@ -13,7 +13,7 @@ import { EmailBlocksEditor } from "@/components/marketing/EmailBlocksEditor";
 import type { EmailBlock } from "@shared/email-blocks";
 import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
 import AudienceCleanup, { SelectedContactsEmailPreview } from "@/components/marketing/AudienceCleanup";
-import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
+import { DraftWritingPerspectiveControl, WritingPerspectiveSelect, useBrandDefaultLabel, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import {
   Mail,
   Lock,
@@ -54,6 +54,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useSearch, useLocation } from "wouter";
+import { AudienceSelect } from "@/components/marketing/AudienceSelect";
+import { audiencesHref } from "@/lib/audiences";
 import ContactRecipientPicker, { type MarketingContact } from "@/components/marketing/ContactRecipientPicker";
 import { uniqueRecipientEmails } from "@/lib/email-recipients";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
@@ -568,6 +570,7 @@ export default function EmailNewslettersPage() {
   // Generation-local choice for regenerating the open email; its saved choice
   // lives on the email itself and is loaded by DraftWritingPerspectiveControl.
   const editEmailWritingPerspective = useGenerationWritingPerspective(editingEmail?.id ?? "no-email");
+  const brandDefaultLabel = useBrandDefaultLabel();
   const [regeneratingEmailId, setRegeneratingEmailId] = useState<string | null>(null);
   const editingEmailIdRef = useRef<string | null>(null);
   editingEmailIdRef.current = editingEmail?.id ?? null;
@@ -834,15 +837,6 @@ export default function EmailNewslettersPage() {
     enabled: isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled,
   });
 
-  const { data: marketingSegments = [], isLoading: marketingSegmentsLoading, isError: marketingSegmentsError, refetch: refetchMarketingSegments } = useQuery<Array<{ id: string; name: string; memberCount: number }>>({
-    queryKey: ["/api/marketing-segments", getTabTenantId(), getTabMarketId()],
-    queryFn: async () => {
-      const r = await fetch("/api/marketing-segments", { credentials: "include" });
-      if (!r.ok) throw new Error("Could not load audiences.");
-      return r.json();
-    },
-    enabled: isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled,
-  });
 
   type HubspotAudienceList = {
     listId: string;
@@ -1815,6 +1809,7 @@ export default function EmailNewslettersPage() {
               <div className="w-full max-w-sm">
                 <WritingPerspectiveSelect
                   id="email-writing-perspective"
+                  defaultLabel={brandDefaultLabel}
                   value={emailWritingPerspective.value}
                   onChange={emailWritingPerspective.setValue}
                 />
@@ -3124,7 +3119,7 @@ export default function EmailNewslettersPage() {
                   disabled={preparingSend}
                   onClick={() => changeSendMode("segment")}
                   data-testid="button-send-mode-segment"
-                >Segment</Button>
+                >Audience</Button>
                 <Button
                   variant={sendMode === "contacts" ? "default" : "outline"}
                   size="sm"
@@ -3220,38 +3215,20 @@ export default function EmailNewslettersPage() {
                   })()}
                 </div>
               ) : sendMode === "segment" ? (
-                <div>
-                  <Label>Segment</Label>
-                  {marketingSegmentsLoading ? <div className="mt-2 h-10 animate-pulse rounded bg-muted" aria-label="Loading audiences" /> : marketingSegmentsError ? (
-                    <div className="mt-2 flex items-center justify-between rounded border border-destructive/30 p-3 text-xs">
-                      <span className="text-destructive">Audiences could not be loaded.</span>
-                      <Button type="button" size="sm" variant="outline" onClick={() => refetchMarketingSegments()}>Retry</Button>
-                    </div>
-                  ) : marketingSegments.length === 0 ? (
-                    <p className="text-xs text-muted-foreground mt-2">No segments yet. Create one in Marketing → Segments.</p>
-                  ) : (
-                    <Select value={sendSegmentId} onValueChange={setSendSegmentId}>
-                      <SelectTrigger data-testid="select-segment">
-                        <SelectValue placeholder="Choose a segment..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {marketingSegments.map(s => (
-                          <SelectItem key={s.id} value={s.id}>
-                            {s.name} ({s.memberCount} contacts)
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                  {sendSegmentId && marketingSegments.find(s => s.id === sendSegmentId)?.memberCount === 0 && (
-                    <p className="text-xs text-amber-600 mt-1">This segment has no members — the send will have zero recipients.</p>
-                  )}
-                </div>
+                <AudienceSelect
+                  value={sendSegmentId}
+                  onChange={setSendSegmentId}
+                  enabled={isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled}
+                  testId="select-segment"
+                />
               ) : (
                 <div>
                   <Label>Recipient list</Label>
                   {recipientLists.length === 0 ? (
-                    <p className="text-xs text-muted-foreground mt-2">No recipient lists yet. Create one in Sends → Recipient Lists.</p>
+                    <p className="text-xs text-muted-foreground mt-2">
+                      No recipient lists yet. Lists are kept under{" "}
+                      <a href={audiencesHref()} className="underline">Audiences &amp; Consent</a>; new groups are best made as audiences.
+                    </p>
                   ) : (
                     <Select value={sendListId} onValueChange={setSendListId}>
                       <SelectTrigger data-testid="select-recipient-list">

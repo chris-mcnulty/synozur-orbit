@@ -20,6 +20,7 @@ import {
   socialAccountVoiceProfiles,
   emailSuppressions,
   contentAssets,
+  outreachAssetLinks,
   marketingLinks,
   conferences,
   conferenceSessions,
@@ -29,16 +30,21 @@ import {
   type OutreachChannel,
   type SocialAccountVoiceProfile,
 } from "@shared/schema";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { loadStrategicContext, formatStrategicContextForPrompt } from "./strategic-context";
 import {
   buildComposePrompt,
   eventSessionsForSender,
-  type ComposeResource,
 } from "./outreach-composer-core";
+import {
+  assetLinkUrl, DELIVERED_TOUCH_STATUSES, isHostedFile, missingCollateralLinkFlag, pickCollateral, shareableLink, withAdvisory,
+  type CollateralChoice, type CollateralItem,
+} from "./outreach-collateral-core";
+import { nextComposeStep, STEP_DONE_TOUCH_STATUSES } from "./cadence-core";
+import { getOrCreateAssetLink, prospectAssetOpens } from "./outreach-asset-links-service";
 import { scanCompliance, type ComplianceResult } from "./compliance-core";
 import { generateVerifiedOutreachDraft } from "./outreach-generation-service";
-import { outreachCompositionContext, validateOutreachContext } from "./outreach-context-service";
+import { OutreachContextError, outreachCompositionContext, validateOutreachContext } from "./outreach-context-service";
 import type { LinkedInFormat, OutreachIntent } from "@shared/linkedin-outreach";
 
 export interface ComposeTouchOptions {
@@ -53,6 +59,10 @@ export interface ComposeTouchOptions {
   /** Draft intent — outreach (ask) vs engagement (warm, no ask). */
   intent?: OutreachIntent | null;
   additionalContext?: string;
+  /** Which collateral-pack item to feature: "auto" (default), "none" or an item id. */
+  collateral?: CollateralChoice;
+  /** Public base URL for the person's own collateral links (e.g. https://orbit.example.com). */
+  publicBaseUrl?: string;
 }
 
 export interface ComposeTouchResult {
@@ -84,25 +94,102 @@ function formatVoiceBlock(v: SocialAccountVoiceProfile | undefined): { block: st
   return { block: lines.join("\n"), forbidden: v.forbiddenPhrases ?? [] };
 }
 
-/** Find the resource to surface for a given step (explicit injectAtStep wins). */
-async function resolveStepResource(campaignId: string, stepNumber: number): Promise<ComposeResource | null> {
+/**
+ * The collateral-pack item this draft features (see pickCollateral), with the
+ * person's own link to it, plus what they've already opened. A pack item a
+ * person has had approved or sent isn't featured again automatically. With no
+ * pack this is one query, as before.
+ */
+async function resolveCollateral(
+  campaign: { id: string; tenantDomain: string },
+  prospectId: string,
+  stepNumber: number,
+  choice: CollateralChoice = "auto",
+  publicBaseUrl?: string,
+): Promise<{ collateral: CollateralItem | null; opens: { title: string; lastOpenedAt: Date }[] }> {
+  const none = { collateral: null, opens: [] };
+  if (choice === "none") return none;
   const rows = await db
-    .select()
+    .select({ resource: outreachCampaignResources, asset: contentAssets })
     .from(outreachCampaignResources)
-    .where(eq(outreachCampaignResources.campaignId, campaignId));
-  if (rows.length === 0) return null;
-  const match = rows.find((r) => r.injectAtStep === stepNumber) ?? null;
-  if (!match) return null;
-
-  let url: string | null = null;
-  if (match.marketingLinkId) {
-    const [link] = await db.select().from(marketingLinks).where(eq(marketingLinks.id, match.marketingLinkId));
-    url = link?.destinationUrl ?? null;
-  } else if (match.contentAssetId) {
-    const [asset] = await db.select().from(contentAssets).where(eq(contentAssets.id, match.contentAssetId));
-    url = asset?.url ?? asset?.fileUrl ?? null;
+    .leftJoin(contentAssets, eq(contentAssets.id, outreachCampaignResources.contentAssetId))
+    .where(eq(outreachCampaignResources.campaignId, campaign.id))
+    .orderBy(asc(outreachCampaignResources.sortOrder), asc(outreachCampaignResources.createdAt));
+  if (rows.length === 0) {
+    if (choice !== "auto") throw new OutreachContextError("That collateral is no longer in this campaign's pack. Choose another.", 409, "OUTREACH_COLLATERAL_MISSING");
+    return none;
   }
-  return { label: match.label, resourceType: match.resourceType, url };
+
+  // An archived asset can't be opened (its link would 404), so it's never featured.
+  const items: CollateralItem[] = rows.filter(({ asset }) => asset?.status !== "archived").map(({ resource, asset }) => ({
+    id: resource.id,
+    label: resource.label,
+    injectAtStep: resource.injectAtStep,
+    sortOrder: resource.sortOrder ?? 0,
+    keyPoints: resource.keyPoints,
+    title: asset?.title ?? resource.label ?? resource.resourceType,
+    link: shareableLink(asset?.url),
+    sourceUrl: shareableLink(asset?.url),
+    hostedFile: !!asset && isHostedFile(asset.fileUrl),
+    isExternal: asset?.isExternal ?? false,
+  }));
+  const sent = choice === "auto"
+    ? await db
+        .select({ resourceId: outreachTouches.resourceId })
+        .from(outreachTouches)
+        .where(and(
+          eq(outreachTouches.prospectId, prospectId),
+          isNotNull(outreachTouches.resourceId),
+          inArray(outreachTouches.status, [...DELIVERED_TOUCH_STATUSES]),
+        ))
+    : [];
+  const opens = await prospectAssetOpens(prospectId);
+  const picked = pickCollateral(items, { stepNumber, choice, alreadySent: sent.map((r) => r.resourceId!) });
+  if (!picked) {
+    if (choice !== "auto") throw new OutreachContextError("That collateral is no longer in this campaign's pack. Choose another.", 409, "OUTREACH_COLLATERAL_MISSING");
+    return { collateral: null, opens };
+  }
+
+  const { resource, asset } = rows.find((r) => r.resource.id === picked.id)!;
+  // An older resource with a tracked marketing link keeps sending that link.
+  if (resource.marketingLinkId) {
+    const [link] = await db.select().from(marketingLinks).where(eq(marketingLinks.id, resource.marketingLinkId));
+    return { collateral: { ...picked, link: shareableLink(link?.destinationUrl) ?? picked.link }, opens };
+  }
+  // Otherwise the person's own link, which counts their opens and can serve an
+  // uploaded file. Without a public base URL, fall back to the asset's address.
+  if (asset && publicBaseUrl) {
+    const personal = await getOrCreateAssetLink({
+      tenantDomain: campaign.tenantDomain, campaignId: campaign.id, prospectId, resourceId: resource.id, contentAssetId: asset.id,
+    });
+    return { collateral: { ...picked, link: assetLinkUrl(personal.token, publicBaseUrl) }, opens };
+  }
+  return { collateral: picked, opens };
+}
+
+/**
+ * The missing-link advisory for an edited draft: the draft still needs this
+ * person's link to the collateral it features. Matches the link's token path,
+ * so a draft written on another host isn't flagged. Null when not applicable.
+ */
+export async function collateralLinkAdvisory(
+  touch: { prospectId: string; resourceId: string | null; channel: string; linkedinFormat: string | null },
+  body: string,
+  publicBaseUrl?: string,
+) {
+  if (!touch.resourceId || (touch.channel === "linkedin" && touch.linkedinFormat === "connect_request")) return null;
+  const [row] = await db.select({ resource: outreachCampaignResources, asset: contentAssets, link: outreachAssetLinks })
+    .from(outreachCampaignResources)
+    .leftJoin(contentAssets, eq(contentAssets.id, outreachCampaignResources.contentAssetId))
+    .leftJoin(outreachAssetLinks, and(eq(outreachAssetLinks.resourceId, outreachCampaignResources.id), eq(outreachAssetLinks.prospectId, touch.prospectId)))
+    .where(eq(outreachCampaignResources.id, touch.resourceId));
+  if (!row) return null;
+  const title = row.resource.label?.trim() || row.asset?.title || "the featured collateral";
+  if (row.link) {
+    const path = `/d/${row.link.token}`;
+    return missingCollateralLinkFlag(body, publicBaseUrl ? assetLinkUrl(row.link.token, publicBaseUrl) : path, title, path);
+  }
+  return missingCollateralLinkFlag(body, shareableLink(row.asset?.url), title);
 }
 
 /**
@@ -158,20 +245,26 @@ export async function composeTouch(
   if (channel === "email" && !prospect.email) {
     throw new Error("Prospect has no email address — compose a LinkedIn touch or enrich the contact first.");
   }
-  const stepNumber = opts.stepNumber ?? 1;
   // LinkedIn shape + intent (null/ignored for email). Default to a direct
   // message; the caller (UI) picks connect-request when appropriate.
   const linkedinFormat: LinkedInFormat | null =
     channel === "linkedin" ? opts.linkedinFormat ?? "direct_message" : null;
   const intent: OutreachIntent = opts.intent ?? "outreach";
 
+  const steps = campaign.cadenceTemplateId
+    ? await db.select().from(cadenceSteps).where(eq(cadenceSteps.templateId, campaign.cadenceTemplateId))
+    : [];
+  // The step this draft is for: as given, else the person's next cadence step
+  // (so step pins, purposes and the cadence engine see the right step).
+  const stepNumber = opts.stepNumber ?? nextComposeStep(
+    steps.map((s) => s.stepNumber),
+    (await db.select({ stepNumber: outreachTouches.stepNumber }).from(outreachTouches).where(and(
+      eq(outreachTouches.prospectId, prospect.id), inArray(outreachTouches.status, [...STEP_DONE_TOUCH_STATUSES])))).map((t) => t.stepNumber),
+  );
+
   // Cadence step purpose (best-effort lookup).
   let purpose = "intro";
-  if (campaign.cadenceTemplateId) {
-    const steps = await db
-      .select()
-      .from(cadenceSteps)
-      .where(eq(cadenceSteps.templateId, campaign.cadenceTemplateId));
+  if (steps.length) {
     const step = steps.find((s) => s.stepNumber === stepNumber && s.channel === channel)
       ?? steps.find((s) => s.stepNumber === stepNumber);
     if (step) purpose = step.purpose;
@@ -196,7 +289,7 @@ export async function composeTouch(
   const strategicCtx = await loadStrategicContext(tenantDomain, campaign.marketId || undefined, opts.isDefaultMarket);
   const strategicBlock = formatStrategicContextForPrompt(strategicCtx);
 
-  const resource = await resolveStepResource(campaign.id, stepNumber);
+  const { collateral, opens: collateralOpens } = await resolveCollateral(campaign, prospect.id, stepNumber, opts.collateral, opts.publicBaseUrl);
   const meetingContext = campaign.meetingBrief?.enabled
     ? await (await import("./conference-meetings-service")).meetingCompositionContext(tenantDomain, prospectId, opts.additionalContext)
     : null;
@@ -240,7 +333,8 @@ export async function composeTouch(
     callToAction: outreachContext.brief?.ask || campaign.interview?.callToAction || null,
     strategicBlock: [strategicBlock, outreachContext.block].filter(Boolean).join("\n\n"),
     voiceBlock,
-    resource,
+    collateral,
+    collateralOpens,
     linkedinFormat,
     intent,
     eventBlock: [eventBlock, meetingContext?.block].filter(Boolean).join("\n\n") || null,
@@ -257,7 +351,7 @@ export async function composeTouch(
     .select({ email: emailSuppressions.email })
     .from(emailSuppressions)
     .where(eq(emailSuppressions.tenantDomain, tenantDomain));
-  const compliance = scanCompliance({
+  const compliance = withAdvisory(scanCompliance({
     channel,
     subject: parsed.subject,
     body,
@@ -265,7 +359,12 @@ export async function composeTouch(
     suppressedEmails: suppressions.map((s) => s.email.toLowerCase()),
     ownDomains: [tenantDomain],
     forbiddenPhrases: forbidden,
-  });
+  }),
+  // Advisory: the draft should carry the person's link exactly (a connection
+  // request can't hold one).
+  collateral && !(channel === "linkedin" && linkedinFormat === "connect_request")
+    ? missingCollateralLinkFlag(body, collateral.link, collateral.label?.trim() || collateral.title)
+    : null);
 
   // Do not persist a draft grounded in context changed while AI was running.
   await validateOutreachContext(tenantDomain, prospectId, outreachContext.snapshot);
@@ -284,6 +383,7 @@ export async function composeTouch(
       status: "draft_pending_approval",
       complianceFlags: compliance,
       voiceProfileId: campaign.voiceProfileId ?? null,
+      resourceId: collateral?.id ?? null,
       meetingContext: meetingContext?.context ?? null,
       outreachContext: outreachContext.snapshot,
     })

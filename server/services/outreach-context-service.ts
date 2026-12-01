@@ -29,6 +29,7 @@ export async function getOutreachContext(tenantDomain: string, prospectId: strin
   )).orderBy(desc(externalOutreachActivities.occurredAt), desc(externalOutreachActivities.id));
   const { messagingGroup: group, messagingGroupAutomatic } = resolvedMessagingGroup(row.person);
   const familiarity = row.person.familiarity ?? "unknown";
+  const sellerNote = row.person.sellerNote?.trim() || null;
   const briefs = row.campaign.messagingBriefs ?? [];
   const fingerprint = contextFingerprint({
     contact: row.contact.id, group, brief: briefs.find(b => b.group === group) ?? null,
@@ -36,22 +37,32 @@ export async function getOutreachContext(tenantDomain: string, prospectId: strin
       direction === "inbound" ? { ...activity, direction } : activity),
     // Preserve fingerprints issued before familiarity existed for unchanged unknown contacts.
     ...(familiarity !== "unknown" ? { familiarity } : {}),
+    // Likewise only when a note exists, so existing fingerprints stay valid.
+    ...(sellerNote ? { sellerNote } : {}),
   });
-  return { activities, removed: !!row.person.removedAt, hold: row.contact.outreachHold, messagingGroup: group, messagingGroupAutomatic, familiarity, briefs, fingerprint,
+  // Opens aren't part of the fingerprint: an open must not invalidate a draft.
+  const { prospectAssetOpens } = await import("./outreach-asset-links-service");
+  const assetOpens = await prospectAssetOpens(row.person.id);
+  return { activities, removed: !!row.person.removedAt, hold: row.contact.outreachHold, messagingGroup: group, messagingGroupAutomatic, familiarity, sellerNote, assetOpens, briefs, fingerprint,
     recentActivity: activities.some(a => a.occurredAt.getTime() >= Date.now() - 7 * 86400000) };
+}
+
+/** Context the seller must have reviewed (and the draft must match) before drafting or approval. */
+function needsConfirmation(ctx: { activities: unknown[]; messagingGroup: string | null; familiarity: string; sellerNote: string | null }) {
+  return ctx.activities.length > 0 || !!ctx.messagingGroup || ctx.familiarity !== "unknown" || !!ctx.sellerNote;
 }
 
 export async function outreachCompositionContext(tenantDomain: string, prospectId: string, confirmedFingerprint?: string) {
   const ctx = await getOutreachContext(tenantDomain, prospectId);
   if (ctx.removed) throw new OutreachContextError("This contact was removed from this campaign. History is retained; new outreach is blocked.", 409, "OUTREACH_REMOVED");
   if (ctx.hold) throw new OutreachContextError("Outreach is on hold for this contact across campaigns. Remove the hold deliberately before drafting.", 409, "OUTREACH_ON_HOLD");
-  if ((ctx.activities.length || ctx.messagingGroup || ctx.familiarity !== "unknown") && confirmedFingerprint !== ctx.fingerprint) {
+  if (needsConfirmation(ctx) && confirmedFingerprint !== ctx.fingerprint) {
     throw new OutreachContextError("Review this contact's correspondence and selected messaging group before drafting.");
   }
   return {
     snapshot: { fingerprint: ctx.fingerprint, group: ctx.messagingGroup } satisfies OutreachContextSnapshot,
     brief: ctx.briefs.find(b => b.group === ctx.messagingGroup),
-    block: buildOutreachContextBlock(ctx.messagingGroup, ctx.briefs, ctx.activities, ctx.familiarity),
+    block: buildOutreachContextBlock(ctx.messagingGroup, ctx.briefs, ctx.activities, ctx.familiarity, ctx.sellerNote),
   };
 }
 
@@ -59,7 +70,7 @@ export async function validateOutreachContext(tenantDomain: string, prospectId: 
   const current = await getOutreachContext(tenantDomain, prospectId);
   if (current.removed) throw new OutreachContextError("This contact was removed from this campaign. Approval is blocked.", 409, "OUTREACH_REMOVED");
   if (current.hold) throw new OutreachContextError("Outreach is on hold for this contact. Nothing was sent.", 409, "OUTREACH_ON_HOLD");
-  if (snapshot ? snapshot.fingerprint !== current.fingerprint : current.activities.length > 0 || !!current.messagingGroup || current.familiarity !== "unknown") {
+  if (snapshot ? snapshot.fingerprint !== current.fingerprint : needsConfirmation(current)) {
     throw new OutreachContextError("The contact's correspondence or messaging direction changed. Review the current context and generate a new draft before approval.");
   }
 }

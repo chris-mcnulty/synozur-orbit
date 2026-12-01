@@ -12,29 +12,14 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { usePersonalVoice } from "@/components/brand/PersonalVoiceCard";
+import { brandVoiceHref } from "@/lib/brand-voice";
 
-const SOUND_LIKE_ME_STARTER = `Banned words & phrases: leverage, unlock, delve, certainly, it's worth noting,
-game-changer, deep dive, at the end of the day, empower, seamlessly, groundbreaking,
-I'd be happy to, Absolutely!, robust, cutting-edge, in today's fast-paced world.
-
-Style rules:
-- Short sentences. One idea per sentence.
-- No passive voice.
-- Don't open with a rhetorical question.
-- No em dashes — use commas or periods.
-- No hashtags.
-- End on a concrete statement or CTA, never a soft landing.`;
 
 interface MailboxStatus {
   connected: boolean;
   canDraft: boolean;
   scopes: string[];
-}
-interface VoiceProfile {
-  id: string;
-  styleGuidance: string | null;
-  preferredPhrases: string[] | null;
-  soundLikeMeInstructions: string | null;
 }
 interface OutreachSettings {
   globalPause: boolean;
@@ -61,7 +46,6 @@ export default function OutreachSettingsPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [draftSettings, setDraftSettings] = useState<OutreachSettings | null>(null);
-  const [soundLikeMeText, setSoundLikeMeText] = useState<string>("");
 
   const { data: mailbox } = useQuery<MailboxStatus>({
     queryKey: ["/api/sales-outreach/mailbox/status"],
@@ -72,45 +56,7 @@ export default function OutreachSettingsPage() {
     },
   });
 
-  const { data: voice, isLoading: voiceLoading } = useQuery<VoiceProfile | null>({
-    queryKey: ["/api/sales-outreach/voice"],
-    queryFn: async () => {
-      const r = await fetch("/api/sales-outreach/voice", { credentials: "include" });
-      if (!r.ok) return null;
-      return r.json();
-    },
-  });
-
-  useEffect(() => {
-    if (voice !== undefined) {
-      setSoundLikeMeText(voice?.soundLikeMeInstructions ?? "");
-    }
-  }, [voice]);
-
-  const extractVoice = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/sales-outreach/voice/extract", {});
-      return res.json();
-    },
-    onSuccess: (data: { sampleCount: number }) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/sales-outreach/voice"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/sales-outreach/readiness"] });
-      toast({ title: "Voice extracted", description: `Analyzed ${data.sampleCount} sent emails.` });
-    },
-    onError: (err: any) => toast({ title: "Couldn't extract voice", description: err?.message, variant: "destructive" }),
-  });
-
-  const saveSoundLikeMe = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("PATCH", "/api/sales-outreach/voice", { soundLikeMeInstructions: soundLikeMeText || null });
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/sales-outreach/voice"] });
-      toast({ title: "Writing instructions saved" });
-    },
-    onError: (err: any) => toast({ title: "Save failed", description: err?.message, variant: "destructive" }),
-  });
+  const { data: voice } = usePersonalVoice();
 
   const { data: settings } = useQuery<OutreachSettings>({
     queryKey: ["/api/sales-outreach/settings"],
@@ -157,7 +103,7 @@ export default function OutreachSettingsPage() {
 
   const checklistSteps = [
     { label: "Connect your Outlook mailbox", done: mailboxDone },
-    { label: "Extract your personal voice from Sent Items", done: voiceDone },
+    { label: "Set up your personal voice (Brand & Voice)", done: voiceDone },
     { label: "Save your send caps (circuit breakers)", done: capsDone },
   ];
 
@@ -226,73 +172,22 @@ export default function OutreachSettingsPage() {
           </CardContent>
         </Card>
 
-        {/* Personal voice */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2"><Mic className="w-4 h-4" /> Your voice</CardTitle>
-            <CardDescription>Extracted from your Sent Items so drafts sound like you. Refresh anytime.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <div className="text-sm">
-                {voice ? (
-                  <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="w-4 h-4" /> Voice profile set
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">No personal voice yet</span>
-                )}
-              </div>
-              <Button
-                variant="outline"
-                onClick={() => extractVoice.mutate()}
-                disabled={extractVoice.isPending || !mailbox?.canDraft}
-                title={!mailbox?.canDraft ? "Connect your mailbox first" : undefined}
-                data-testid="button-extract-voice"
-              >
-                {extractVoice.isPending ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Mic className="w-4 h-4 mr-1" />}
-                {voice ? "Re-extract" : "Extract from Sent Items"}
-              </Button>
+        {/* Personal voice: edited in Brand & Voice with the company and account voices. */}
+        <Card data-testid="card-personal-voice-link">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="text-sm">
+              <p className="font-medium flex items-center gap-2"><Mic className="w-4 h-4" /> Your voice</p>
+              {voice ? (
+                <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 mt-1">
+                  <CheckCircle2 className="w-4 h-4" /> Voice profile set
+                </span>
+              ) : (
+                <span className="text-muted-foreground">No personal voice yet. Extract it from your Sent Items or write your own rules.</span>
+              )}
             </div>
-            {!voiceLoading && !voice && (
-              <div className="flex gap-2.5 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2.5 text-sm text-blue-800 dark:text-blue-300" data-testid="banner-no-voice-profile">
-                <Info className="w-4 h-4 mt-0.5 shrink-0" />
-                <p>No voice profile yet — you can add custom writing instructions below, or connect your mailbox and click <strong>Extract from Sent Items</strong> to analyse your sent emails automatically and enrich the profile with your real tone and style.</p>
-              </div>
-            )}
-
-            {voice?.styleGuidance && (
-              <p className="text-xs text-muted-foreground border-l-2 pl-2 leading-relaxed">{voice.styleGuidance}</p>
-            )}
-
-            {/* "Sound like me" freeform writing instructions */}
-            <div className="space-y-1 pt-2 border-t">
-              <Label className="text-xs">"Sound like me" instructions</Label>
-              <p className="text-[11px] text-muted-foreground">Paste your personal writing rules, style notes, or AI cliché list here. Markdown is fine.</p>
-              <Textarea
-                rows={6}
-                value={soundLikeMeText}
-                onChange={e => setSoundLikeMeText(e.target.value)}
-                placeholder="e.g., Short sentences. Never use 'leverage', 'unlock', or 'delve'. No passive voice. End on a concrete statement."
-                data-testid="voice-textarea-sound-like-me-outreach"
-              />
-              <details className="mt-1">
-                <summary className="text-[11px] text-muted-foreground cursor-pointer select-none hover:text-foreground transition-colors">Need a starting point?</summary>
-                <pre className="mt-2 text-[11px] bg-muted rounded p-3 whitespace-pre-wrap leading-relaxed select-all">{SOUND_LIKE_ME_STARTER}</pre>
-              </details>
-              <div className="flex justify-end pt-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => saveSoundLikeMe.mutate()}
-                  disabled={saveSoundLikeMe.isPending}
-                  data-testid="button-save-sound-like-me"
-                >
-                  {saveSoundLikeMe.isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : null}
-                  Save instructions
-                </Button>
-              </div>
-            </div>
+            <Button asChild variant="outline" size="sm">
+              <Link href={brandVoiceHref("personal")} data-testid="link-edit-personal-voice">{voice ? "Edit in Brand & Voice" : "Set up in Brand & Voice"}</Link>
+            </Button>
           </CardContent>
         </Card>
 

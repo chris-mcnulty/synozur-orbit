@@ -1,5 +1,5 @@
 import { useState } from "react";
-import AppLayout from "@/components/layout/AppLayout";
+import AppLayout, { useIsNestedLayout } from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +46,8 @@ const EMPTY_FORM: TypeForm = {
 };
 
 export default function SubscriptionTypesPage() {
+  // Inside Audiences & Consent the tab panel already has the page padding.
+  const isNested = useIsNestedLayout();
   const { user } = useUser();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -164,7 +166,7 @@ export default function SubscriptionTypesPage() {
 
   return (
     <AppLayout>
-      <div className="max-w-3xl mx-auto px-4 py-8 space-y-6">
+      <div className={isNested ? "space-y-6" : "max-w-3xl mx-auto px-4 py-8 space-y-6"}>
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold">Subscription Types</h1>
@@ -188,7 +190,7 @@ export default function SubscriptionTypesPage() {
             </CardTitle>
             <CardDescription>
               During rollout, each campaign should use one explicit marketing category. A contact’s preference must be known for that category before commercial email; importing or linking a contact is not permission. Transactional types (receipts, security) are separate.
-              HubSpot mapping readiness is verified in Settings → HubSpot mappings. The legacy HubSpot type ID shown below does not establish mapping readiness.
+              HubSpot mapping readiness is set in HubSpot subscription sync on this tab. The legacy HubSpot type ID shown below does not establish mapping readiness.
             </CardDescription>
           </CardHeader>
           <CardContent>

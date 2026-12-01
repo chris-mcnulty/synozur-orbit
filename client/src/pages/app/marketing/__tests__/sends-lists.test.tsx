@@ -30,9 +30,10 @@ const list = { id: "list-1", name: "April invitees", description: null, recipien
 const response = (payload: unknown) => new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
 
 function mount() {
-  window.history.replaceState({}, "", "/?tab=lists");
+  // Recipient lists are shown inside Audiences & Consent, which embeds this tab.
+  window.history.replaceState({}, "", "/app/marketing/audiences");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><SendsPage /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><SendsPage embeddedTab="lists" /></QueryClientProvider>);
 }
 
 describe("recipient list management", () => {

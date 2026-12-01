@@ -10,7 +10,7 @@ export function matchesAssignedMessagingGroup(contact: { messagingGroup?: Messag
 export function matchesContactFamiliarity(contact: { familiarity?: ContactFamiliarity | null }, filter: string) {
   return filter === "all" || (contact.familiarity ?? "unknown") === filter;
 }
-export type OutreachSettingsPatch = { messagingGroup?: MessagingGroup | null; familiarity?: ContactFamiliarity };
+export type OutreachSettingsPatch = { messagingGroup?: MessagingGroup | null; familiarity?: ContactFamiliarity; sellerNote?: string | null };
 export function bulkOutreachInput(prospectIds: string[], patch: OutreachSettingsPatch) {
   if (!prospectIds.length || prospectIds.length > 200 || new Set(prospectIds).size !== prospectIds.length || prospectIds.some(id => !id.trim())) {
     throw new Error("Select between 1 and 200 unique contacts.");
@@ -26,6 +26,10 @@ export interface ExternalActivity extends Omit<ExternalActivityInput, "direction
 }
 export interface OutreachContext {
   activities: ExternalActivity[]; hold: boolean; messagingGroup: MessagingGroup | null; messagingGroupAutomatic?: boolean; familiarity: ContactFamiliarity;
+  /** The seller's own note on why they're reaching out (this campaign). */
+  sellerNote?: string | null;
+  /** Collateral this person opened through their own links, most recent first. */
+  assetOpens?: { title: string; openCount: number; firstOpenedAt: string; lastOpenedAt: string }[];
   briefs: SegmentBrief[]; fingerprint: string; recentActivity: boolean;
 }
 export const outreachPath = (id: string) => `/api/sales-outreach/prospects/${encodeURIComponent(id)}/outreach-context`;

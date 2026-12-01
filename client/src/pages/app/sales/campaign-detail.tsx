@@ -116,7 +116,10 @@ import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
+import { CollateralPackCard, collateralTitle, useCollateralPack } from "@/components/sales/collateral-pack";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { getTabMarketId, getTabTenantId } from "@/lib/tabContext";
@@ -307,7 +310,7 @@ interface MarketingTouch {
 }
 
 interface ComplianceFlag {
-  kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam";
+  kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link";
   detail: string;
 }
 interface Compliance {
@@ -325,6 +328,8 @@ export interface Touch {
   body: string | null;
   status: string;
   complianceFlags: Compliance | null;
+  /** The collateral-pack item this draft features, if any. */
+  resourceId?: string | null;
 }
 
 interface DiscoveryCandidate {
@@ -597,11 +602,22 @@ export default function OutreachCampaignDetailPage() {
     const query = p.email?.trim() || p.lastName?.trim() || p.firstName?.trim() || p.name?.trim().split(/\s+/)[0];
     return marketingContactsEnabled && query ? `/app/marketing/contacts?search=${encodeURIComponent(query)}` : undefined;
   };
+  // Which collateral-pack item the next draft features ("auto" = next in pack).
+  const collateralQuery = useCollateralPack(id);
+  const collateralPack = collateralQuery.data ?? [];
+  const [composeCollateral, setComposeCollateral] = useState("auto");
+  useEffect(() => {
+    // A chosen item that left the pack falls back to the next in pack.
+    if (composeCollateral !== "auto" && composeCollateral !== "none" && collateralQuery.data && !collateralQuery.data.some((item) => item.id === composeCollateral)) {
+      setComposeCollateral("auto");
+    }
+  }, [collateralQuery.data, composeCollateral]);
+  const featuredCollateral = (resourceId?: string | null) => resourceId ? collateralPack.find((item) => item.id === resourceId) ?? null : null;
   const [draftSubject, setDraftSubject] = useState("");
   const [draftBody, setDraftBody] = useState("");
   const [sharpenResult, setSharpenResult] = useState<{ body: string; subject: string | null; changelog: string[] } | null>(null);
   const [sharpenOriginal, setSharpenOriginal] = useState<{ body: string; subject: string }>({ body: "", subject: "" });
-  type ComposeVars = { prospect: Prospect; channel?: "email" | "linkedin"; linkedinFormat?: LinkedInFormat; intent?: OutreachIntent; additionalContext?: string; contextFingerprint?: string };
+  type ComposeVars = { prospect: Prospect; channel?: "email" | "linkedin"; linkedinFormat?: LinkedInFormat; intent?: OutreachIntent; additionalContext?: string; contextFingerprint?: string; collateral?: string };
   const composeScope = JSON.stringify([getTabTenantId(), user?.id, id]);
   useCampaignSnapshotInvalidation(id, composeScope);
   useEffect(() => { setEditingProspect(null); }, [composeScope, canEditOutreach]);
@@ -1096,6 +1112,7 @@ export default function OutreachCampaignDetailPage() {
             linkedinFormat: vars.linkedinFormat,
             intent: vars.intent,
             contextFingerprint: vars.contextFingerprint,
+            ...(vars.collateral && vars.collateral !== "auto" ? { collateral: vars.collateral } : {}),
             ...(vars.additionalContext !== undefined ? { additionalContext: vars.additionalContext } : {}),
           });
           return await res.json();
@@ -1693,6 +1710,7 @@ export default function OutreachCampaignDetailPage() {
           <Button variant="outline" size="sm" onClick={openEdit} data-testid="button-edit-campaign"><Pencil className="mr-1.5 h-4 w-4" />Edit campaign configuration</Button>
         </div>}
         <CampaignMessagingBriefs campaignId={campaign.id} canEdit={canEditOutreach} />
+        <CollateralPackCard campaignId={campaign.id} canEdit={canEditOutreach} />
         {!campaign.conferenceId && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed bg-muted/30 px-4 py-3 text-sm">
             <p className="text-muted-foreground">Link an event to this campaign to prepare shared presence, relationship notes, and meeting briefs here.</p>
@@ -2030,24 +2048,37 @@ export default function OutreachCampaignDetailPage() {
                                 <ChevronDown className="w-3 h-3 ml-1 opacity-60" />
                               </Button>
                             </DropdownMenuSubTrigger>
-                            <DropdownMenuSubContent className="w-60">
+                            <DropdownMenuSubContent className="w-64">
+                              {collateralPack.length > 0 && (
+                                <>
+                                  <DropdownMenuLabel className="text-xs text-muted-foreground">Collateral to feature</DropdownMenuLabel>
+                                  <DropdownMenuRadioGroup value={composeCollateral} onValueChange={setComposeCollateral}>
+                                    <DropdownMenuRadioItem value="auto" onSelect={(e) => e.preventDefault()} data-testid={`compose-${p.id}-collateral-auto`}>Next in pack</DropdownMenuRadioItem>
+                                    {collateralPack.map((item) => (
+                                      <DropdownMenuRadioItem key={item.id} value={item.id} onSelect={(e) => e.preventDefault()} className="truncate">{collateralTitle(item)}</DropdownMenuRadioItem>
+                                    ))}
+                                    <DropdownMenuRadioItem value="none" onSelect={(e) => e.preventDefault()}>None</DropdownMenuRadioItem>
+                                  </DropdownMenuRadioGroup>
+                                  <DropdownMenuSeparator />
+                                </>
+                              )}
                               {composeChannels.includes("email") && (
                                 <>
                                   <DropdownMenuLabel className="flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" /> Email</DropdownMenuLabel>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, channel: "email", intent: "outreach" })} data-testid={`compose-${p.id}-email-outreach`}>Outreach</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, channel: "email", intent: "engagement" })}>Engagement</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "email", intent: "outreach" })} data-testid={`compose-${p.id}-email-outreach`}>Outreach</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "email", intent: "engagement" })}>Engagement</DropdownMenuItem>
                                 </>
                               )}
                               {composeChannels.includes("linkedin") && (
                                 <>
                                   {composeChannels.includes("email") && <DropdownMenuSeparator />}
                                   <DropdownMenuLabel className="flex items-center gap-1.5"><Linkedin className="w-3.5 h-3.5" /> Connect request</DropdownMenuLabel>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, channel: "linkedin", linkedinFormat: "connect_request", intent: "outreach" })} data-testid={`compose-${p.id}-connect-outreach`}>Outreach</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, channel: "linkedin", linkedinFormat: "connect_request", intent: "engagement" })}>Engagement</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "connect_request", intent: "outreach" })} data-testid={`compose-${p.id}-connect-outreach`}>Outreach</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "connect_request", intent: "engagement" })}>Engagement</DropdownMenuItem>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuLabel className="flex items-center gap-1.5"><Linkedin className="w-3.5 h-3.5" /> Direct message</DropdownMenuLabel>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, channel: "linkedin", linkedinFormat: "direct_message", intent: "outreach" })} data-testid={`compose-${p.id}-dm-outreach`}>Outreach</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, channel: "linkedin", linkedinFormat: "direct_message", intent: "engagement" })}>Engagement</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "direct_message", intent: "outreach" })} data-testid={`compose-${p.id}-dm-outreach`}>Outreach</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "direct_message", intent: "engagement" })}>Engagement</DropdownMenuItem>
                                 </>
                               )}
                             </DropdownMenuSubContent>
@@ -3200,6 +3231,11 @@ export default function OutreachCampaignDetailPage() {
             </DialogDescription>
           </DialogHeader>
 
+          {featuredCollateral(draft?.resourceId) && (
+            <p className="text-xs text-muted-foreground" data-testid="text-draft-collateral">
+              Features <strong className="font-medium text-foreground">{collateralTitle(featuredCollateral(draft?.resourceId)!)}</strong>, as a link. Check that what the draft says about it matches the key points.
+            </p>
+          )}
           {draftOutreachContext.data?.hold && <div role="alert" className="rounded-lg border border-amber-400/60 bg-amber-500/10 p-3 text-sm">This contact is on hold across all campaigns. Approval is blocked until the hold is released.</div>}
           {draftOutreachContext.isError && <div role="alert" className="text-sm text-destructive">Contact hold could not be checked. <Button size="sm" variant="outline" onClick={() => draftOutreachContext.refetch()}>Retry context</Button></div>}
           {draft?.channel === "email" && (

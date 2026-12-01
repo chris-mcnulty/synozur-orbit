@@ -2,6 +2,8 @@ import type { Express } from "express";
 import { registerRoughContactImportRoutes } from "./rough-contact-import";
 import { registerApolloRevealRoutes } from "./apollo-reveal";
 import { registerCampaignClassificationRoutes } from "./campaign-classification";
+import { registerOutreachCollateralRoutes } from "./outreach-collateral";
+import { requestPublicBaseUrl } from "./outreach-asset-links";
 import { registerOutreachContextRoutes } from "./outreach-context";
 import { registerOutreachWorkspaceRoutes } from "./outreach-workspace";
 import { registerEmailThreadRoutes } from "./email-thread";
@@ -50,7 +52,8 @@ import {
   getDiscoveryBackends,
 } from "../services/discovery-service";
 import type { DiscoveryCandidate } from "../services/discovery-provider-core";
-import { composeTouch, loadComplianceContext } from "../services/outreach-composer-service";
+import { collateralLinkAdvisory, composeTouch, loadComplianceContext } from "../services/outreach-composer-service";
+import { withAdvisory } from "../services/outreach-collateral-core";
 import { OutreachComposeError, assertOutreachDraftContent } from "../services/outreach-draft-outcome";
 import { MeetingError, validateMeetingApproval } from "../services/conference-meetings-service";
 import { sharpenContent } from "../services/copywriter-service";
@@ -174,6 +177,7 @@ const NUMERIC_CAPS: { key: keyof typeof DEFAULT_SETTINGS; min: number; max: numb
 
 export function registerSalesOutreachRoutes(app: Express) {
   registerOutreachContextRoutes(app);
+  registerOutreachCollateralRoutes(app);
   registerCampaignClassificationRoutes(app);
   registerOutreachWorkspaceRoutes(app);
   registerEmailThreadRoutes(app);
@@ -912,6 +916,8 @@ export function registerSalesOutreachRoutes(app: Express) {
       const stepNumber = Number.isInteger(req.body?.stepNumber) ? req.body.stepNumber : undefined;
       const linkedinFormat = isLinkedInFormat(req.body?.linkedinFormat) ? req.body.linkedinFormat : undefined;
       const intent = isOutreachIntent(req.body?.intent) ? req.body.intent : undefined;
+      // Which collateral-pack item to feature: "auto" (default), "none" or an item id.
+      const collateral = z.string().trim().min(1).max(100).optional().parse(req.body?.collateral);
 
       const result = await composeTouch(ctx.tenantDomain, req.params.id, {
         userId: ctx.userId,
@@ -922,6 +928,8 @@ export function registerSalesOutreachRoutes(app: Express) {
         intent,
         additionalContext: clarification.data,
         isDefaultMarket: ctx.isDefaultMarket,
+        collateral,
+        publicBaseUrl: requestPublicBaseUrl(req),
       });
       await logAiUsage(
         { tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, userId: ctx.userId },
@@ -981,7 +989,8 @@ export function registerSalesOutreachRoutes(app: Express) {
 
       const prospect = await getProspectWithContact(touch.prospectId);
       const cc = await loadComplianceContext(ctx.tenantDomain, touch.voiceProfileId);
-      const compliance = scanCompliance({
+      // Same checks as when the draft was written, including the collateral link.
+      const compliance = withAdvisory(scanCompliance({
         channel: touch.channel as OutreachChannel,
         subject,
         body: body ?? "",
@@ -989,7 +998,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         suppressedEmails: cc.suppressedEmails,
         ownDomains: cc.ownDomains,
         forbiddenPhrases: cc.forbidden,
-      });
+      }), await collateralLinkAdvisory(touch, body ?? "", requestPublicBaseUrl(req)));
 
       const [updated] = await db
         .update(outreachTouches)

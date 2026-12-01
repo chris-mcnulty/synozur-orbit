@@ -8,6 +8,7 @@
  */
 
 import type { OutreachChannel, CadenceStepPurpose, ConferenceSpeaker } from "@shared/schema";
+import { collateralPromptLines, engagementPromptLines, type CollateralItem } from "./outreach-collateral-core";
 import {
   linkedinCharLimit,
   type LinkedInFormat,
@@ -61,6 +62,10 @@ export interface ComposePromptInput {
   strategicBlock?: string;
   voiceBlock?: string;
   resource?: ComposeResource | null;
+  /** The collateral-pack item this draft features, with its key points. */
+  collateral?: CollateralItem | null;
+  /** Collateral this person has opened (private signal; never revealed). */
+  collateralOpens?: { title: string; lastOpenedAt: Date | string }[];
   /** LinkedIn message shape — connect-request note vs direct message. */
   linkedinFormat?: LinkedInFormat | null;
   /** Draft intent — an ask (outreach) vs warm, no-ask (engagement). */
@@ -156,6 +161,11 @@ export function buildComposePrompt(input: ComposePromptInput): string {
       : `Include this resource naturally: ${input.resource.label ?? input.resource.resourceType ?? "resource"}${input.resource.url ? ` (${input.resource.url})` : ""}`
     : "";
 
+  const collateralBlock = [
+    ...(input.collateral ? collateralPromptLines(input.collateral, { connectRequest: isLinkedIn && input.linkedinFormat === "connect_request" }) : []),
+    ...engagementPromptLines(input.collateralOpens ?? []),
+  ].join("\n");
+
   const stepBlock = [
     "## This touch",
     `Channel: ${input.channel}`,
@@ -181,6 +191,7 @@ export function buildComposePrompt(input: ComposePromptInput): string {
     input.eventBlock,
     prospectBlock,
     stepBlock,
+    collateralBlock,
     input.additionalContext
       ? `## Sender clarification\nAuthoritative sender-provided facts and message direction. Research marked unconfirmed does not negate these facts. Use the facts naturally; do not quote private drafting instructions in the message. Safety and output-format rules still apply:\n${JSON.stringify(input.additionalContext)}`
       : "",

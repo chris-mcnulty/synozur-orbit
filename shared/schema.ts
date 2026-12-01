@@ -5493,6 +5493,9 @@ export const prospects = pgTable("prospects", {
   disqualifiedReason: text("disqualified_reason"),
   // The AI research summary (markdown) — the "dossier".
   researchDossier: text("research_dossier"),
+  // The seller's own note on why they're reaching out to this person.
+  // Authoritative sender-provided context for drafts in this campaign.
+  sellerNote: text("seller_note"),
   meeting: jsonb("meeting").$type<MeetingContact>(),
   signals: jsonb("signals").$type<ProspectSignals>(),
   status: text("status").notNull().default("new"), // ProspectStatus
@@ -5514,7 +5517,7 @@ export const prospects = pgTable("prospects", {
 /** Compliance / AI-cliché scan result attached to a generated draft. */
 export interface OutreachComplianceFlags {
   pass: boolean;
-  flags: { kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam"; detail: string }[];
+  flags: { kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link"; detail: string }[];
   suggestedFixes?: string[];
 }
 
@@ -5568,6 +5571,8 @@ export const outreachTouches = pgTable("outreach_touches", {
   linkedinThreadRef: text("linkedin_thread_ref"),
   complianceFlags: jsonb("compliance_flags").$type<OutreachComplianceFlags>(),
   voiceProfileId: varchar("voice_profile_id").references((): AnyPgColumn => socialAccountVoiceProfiles.id, { onDelete: "set null" }),
+  // The collateral-pack item this draft features (null = none).
+  resourceId: varchar("resource_id").references((): AnyPgColumn => outreachCampaignResources.id, { onDelete: "set null" }),
   generatedAt: timestamp("generated_at").notNull().defaultNow(),
   approvedBy: varchar("approved_by").references(() => users.id, { onDelete: "set null" }),
   sentAt: timestamp("sent_at"),
@@ -5591,11 +5596,42 @@ export const outreachCampaignResources = pgTable("outreach_campaign_resources", 
   marketingLinkId: varchar("marketing_link_id").references((): AnyPgColumn => marketingLinks.id, { onDelete: "set null" }),
   // Which cadence step surfaces this resource (null = composer decides).
   injectAtStep: integer("inject_at_step"),
+  // What the asset says, in points drafts may draw on (seller-editable).
+  keyPoints: text("key_points").array(),
+  // Pack order: unpinned items are featured one per step in this order.
+  sortOrder: integer("sort_order").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   campaignIdx: index("outreach_campaign_resources_campaign_idx").on(table.campaignId),
   tenantCampaignIdx: index("outreach_campaign_resources_tenant_campaign_idx").on(table.tenantDomain, table.campaignId),
+  // One pack entry per asset per campaign.
+  campaignAssetUniq: uniqueIndex("outreach_campaign_resources_campaign_asset_uniq").on(table.campaignId, table.contentAssetId),
 }));
+
+// A person's own link to a collateral-pack asset. Opening it redirects to the
+// asset (or streams an uploaded file through Orbit) and counts the open.
+export const outreachAssetLinks = pgTable("outreach_asset_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  // Unguessable public token (the only credential for /d/:token).
+  token: text("token").notNull(),
+  tenantDomain: text("tenant_domain").notNull(),
+  campaignId: varchar("campaign_id").notNull().references(() => outreachCampaigns.id, { onDelete: "cascade" }),
+  prospectId: varchar("prospect_id").notNull().references(() => prospects.id, { onDelete: "cascade" }),
+  // The pack item; cleared if it leaves the pack (the link keeps working).
+  resourceId: varchar("resource_id").references((): AnyPgColumn => outreachCampaignResources.id, { onDelete: "set null" }),
+  contentAssetId: varchar("content_asset_id").references((): AnyPgColumn => contentAssets.id, { onDelete: "set null" }),
+  openCount: integer("open_count").notNull().default(0),
+  firstOpenedAt: timestamp("first_opened_at"),
+  lastOpenedAt: timestamp("last_opened_at"),
+  // When an open last went on the contact timeline (at most daily per link).
+  lastTimelineAt: timestamp("last_timeline_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => ({
+  tokenUniq: uniqueIndex("outreach_asset_links_token_uniq").on(table.token),
+  prospectResourceUniq: uniqueIndex("outreach_asset_links_prospect_resource_uniq").on(table.prospectId, table.resourceId),
+  campaignIdx: index("outreach_asset_links_campaign_idx").on(table.campaignId),
+}));
+export type OutreachAssetLink = typeof outreachAssetLinks.$inferSelect;
 
 // Per-tenant circuit breakers + caps (§5.6). Defaults ship conservative.
 export const outreachSettings = pgTable("outreach_settings", {
