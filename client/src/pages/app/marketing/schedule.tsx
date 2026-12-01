@@ -94,7 +94,9 @@ export default function SchedulePage() {
           <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2" data-testid="text-schedule-title">
             <CalendarDays className="h-7 w-7 text-primary" /> Schedule
           </h1>
-          <p className="text-muted-foreground mt-1">{VIEW_META[view].description}</p>
+          <p className="text-muted-foreground mt-1">
+            Every scheduled post, email and brief in five views that share one campaign filter.
+          </p>
         </div>
 
         <Tabs value={view} onValueChange={setView}>
@@ -102,7 +104,7 @@ export default function SchedulePage() {
             {SCHEDULE_VIEWS.map((id) => {
               const { label, icon: Icon } = VIEW_META[id];
               return (
-                <TabsTrigger key={id} value={id} className="flex items-center gap-1" data-testid={`schedule-tab-${id}`}>
+                <TabsTrigger key={id} value={id} title={VIEW_META[id].description} className="flex items-center gap-1" data-testid={`schedule-tab-${id}`}>
                   <Icon className="h-4 w-4" />
                   {label}
                 </TabsTrigger>

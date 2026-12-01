@@ -24,7 +24,7 @@ import {
 } from "date-fns";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
-import AppLayout from "@/components/layout/AppLayout";
+import AppLayout, { useIsNestedLayout } from "@/components/layout/AppLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -68,6 +68,8 @@ const STATUS_DOT: Record<string, string> = {
 };
 
 export default function CalendarPage() {
+  // Inside Schedule the page sits in a tab panel that already has the page padding.
+  const isNested = useIsNestedLayout();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -270,7 +272,7 @@ export default function CalendarPage() {
   if (!isAllowed) {
     return (
       <AppLayout>
-        <div className="p-6 max-w-7xl mx-auto flex items-center justify-center min-h-[60vh]">
+        <div className={isNested ? "flex items-center justify-center min-h-[60vh]" : "p-6 max-w-7xl mx-auto flex items-center justify-center min-h-[60vh]"}>
           <Card className="max-w-md text-center">
             <CardHeader>
               <div className="mx-auto mb-4 p-4 bg-primary/10 rounded-full w-fit">
@@ -292,7 +294,7 @@ export default function CalendarPage() {
 
   return (
     <AppLayout>
-      <div className="p-6 max-w-7xl mx-auto space-y-4">
+      <div className={isNested ? "space-y-4" : "p-6 max-w-7xl mx-auto space-y-4"}>
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">

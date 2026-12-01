@@ -49,7 +49,9 @@ export default function SourcesPage() {
           <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2" data-testid="text-sources-title">
             <Activity className="h-7 w-7 text-primary" /> Sources &amp; Freshness
           </h1>
-          <p className="text-muted-foreground mt-1">{TAB_META[tab].description}</p>
+          <p className="text-muted-foreground mt-1">
+            What feeds your intelligence, how fresh it is, and the jobs that keep it current.
+          </p>
         </div>
 
         <Tabs value={tab} onValueChange={setTab}>
@@ -57,7 +59,7 @@ export default function SourcesPage() {
             {SOURCES_TABS.map((id) => {
               const { label, icon: Icon } = TAB_META[id];
               return (
-                <TabsTrigger key={id} value={id} className="flex items-center gap-1" data-testid={`sources-tab-${id}`}>
+                <TabsTrigger key={id} value={id} title={TAB_META[id].description} className="flex items-center gap-1" data-testid={`sources-tab-${id}`}>
                   <Icon className="h-4 w-4" />
                   {label}
                 </TabsTrigger>

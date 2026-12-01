@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const state = vi.hoisted(() => ({ rows: [] as any[], cancelled: [] as string[][], toast: vi.fn() }));
-vi.mock("@/components/layout/AppLayout", () => ({ default: ({ children }: any) => <div>{children}</div> }));
+vi.mock("@/components/layout/AppLayout", () => ({ default: ({ children }: any) => <div>{children}</div>, useIsNestedLayout: () => false }));
 vi.mock("@/components/marketing/SocialPostEditor", () => ({ default: () => <div data-testid="opened-editor" /> }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: state.toast }) }));
 vi.mock("@/lib/tabContext", () => ({ getTabMarketId: () => "market", getTabTenantId: () => "tenant" }));
