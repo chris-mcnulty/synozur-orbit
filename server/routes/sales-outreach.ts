@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { registerRoughContactImportRoutes } from "./rough-contact-import";
 import { registerApolloRevealRoutes } from "./apollo-reveal";
 import { registerCampaignClassificationRoutes } from "./campaign-classification";
+import { registerOutreachCollateralRoutes } from "./outreach-collateral";
 import { registerOutreachContextRoutes } from "./outreach-context";
 import { registerOutreachWorkspaceRoutes } from "./outreach-workspace";
 import { registerEmailThreadRoutes } from "./email-thread";
@@ -174,6 +175,7 @@ const NUMERIC_CAPS: { key: keyof typeof DEFAULT_SETTINGS; min: number; max: numb
 
 export function registerSalesOutreachRoutes(app: Express) {
   registerOutreachContextRoutes(app);
+  registerOutreachCollateralRoutes(app);
   registerCampaignClassificationRoutes(app);
   registerOutreachWorkspaceRoutes(app);
   registerEmailThreadRoutes(app);
@@ -912,6 +914,8 @@ export function registerSalesOutreachRoutes(app: Express) {
       const stepNumber = Number.isInteger(req.body?.stepNumber) ? req.body.stepNumber : undefined;
       const linkedinFormat = isLinkedInFormat(req.body?.linkedinFormat) ? req.body.linkedinFormat : undefined;
       const intent = isOutreachIntent(req.body?.intent) ? req.body.intent : undefined;
+      // Which collateral-pack item to feature: "auto" (default), "none" or an item id.
+      const collateral = z.string().trim().min(1).max(100).optional().parse(req.body?.collateral);
 
       const result = await composeTouch(ctx.tenantDomain, req.params.id, {
         userId: ctx.userId,
@@ -922,6 +926,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         intent,
         additionalContext: clarification.data,
         isDefaultMarket: ctx.isDefaultMarket,
+        collateral,
       });
       await logAiUsage(
         { tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, userId: ctx.userId },

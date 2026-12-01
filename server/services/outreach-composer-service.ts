@@ -29,16 +29,16 @@ import {
   type OutreachChannel,
   type SocialAccountVoiceProfile,
 } from "@shared/schema";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { loadStrategicContext, formatStrategicContextForPrompt } from "./strategic-context";
 import {
   buildComposePrompt,
   eventSessionsForSender,
-  type ComposeResource,
 } from "./outreach-composer-core";
+import { pickCollateral, shareableLink, type CollateralChoice, type CollateralItem } from "./outreach-collateral-core";
 import { scanCompliance, type ComplianceResult } from "./compliance-core";
 import { generateVerifiedOutreachDraft } from "./outreach-generation-service";
-import { outreachCompositionContext, validateOutreachContext } from "./outreach-context-service";
+import { OutreachContextError, outreachCompositionContext, validateOutreachContext } from "./outreach-context-service";
 import type { LinkedInFormat, OutreachIntent } from "@shared/linkedin-outreach";
 
 export interface ComposeTouchOptions {
@@ -53,6 +53,8 @@ export interface ComposeTouchOptions {
   /** Draft intent — outreach (ask) vs engagement (warm, no ask). */
   intent?: OutreachIntent | null;
   additionalContext?: string;
+  /** Which collateral-pack item to feature: "auto" (default), "none" or an item id. */
+  collateral?: CollateralChoice;
 }
 
 export interface ComposeTouchResult {
@@ -84,25 +86,62 @@ function formatVoiceBlock(v: SocialAccountVoiceProfile | undefined): { block: st
   return { block: lines.join("\n"), forbidden: v.forbiddenPhrases ?? [] };
 }
 
-/** Find the resource to surface for a given step (explicit injectAtStep wins). */
-async function resolveStepResource(campaignId: string, stepNumber: number): Promise<ComposeResource | null> {
+/**
+ * The collateral-pack item this draft features (see pickCollateral). A pack
+ * item a person has had approved or sent isn't featured again automatically.
+ * With no pack this is one query, as before.
+ */
+async function resolveCollateral(
+  campaignId: string,
+  prospectId: string,
+  stepNumber: number,
+  choice: CollateralChoice = "auto",
+): Promise<CollateralItem | null> {
+  if (choice === "none") return null;
   const rows = await db
-    .select()
+    .select({ resource: outreachCampaignResources, asset: contentAssets })
     .from(outreachCampaignResources)
-    .where(eq(outreachCampaignResources.campaignId, campaignId));
-  if (rows.length === 0) return null;
-  const match = rows.find((r) => r.injectAtStep === stepNumber) ?? null;
-  if (!match) return null;
-
-  let url: string | null = null;
-  if (match.marketingLinkId) {
-    const [link] = await db.select().from(marketingLinks).where(eq(marketingLinks.id, match.marketingLinkId));
-    url = link?.destinationUrl ?? null;
-  } else if (match.contentAssetId) {
-    const [asset] = await db.select().from(contentAssets).where(eq(contentAssets.id, match.contentAssetId));
-    url = asset?.url ?? asset?.fileUrl ?? null;
+    .leftJoin(contentAssets, eq(contentAssets.id, outreachCampaignResources.contentAssetId))
+    .where(eq(outreachCampaignResources.campaignId, campaignId))
+    .orderBy(asc(outreachCampaignResources.sortOrder), asc(outreachCampaignResources.createdAt));
+  if (rows.length === 0) {
+    if (choice !== "auto") throw new OutreachContextError("That collateral is no longer in this campaign's pack. Choose another.", 409, "OUTREACH_COLLATERAL_MISSING");
+    return null;
   }
-  return { label: match.label, resourceType: match.resourceType, url };
+
+  const items: CollateralItem[] = rows.map(({ resource, asset }) => ({
+    id: resource.id,
+    label: resource.label,
+    injectAtStep: resource.injectAtStep,
+    sortOrder: resource.sortOrder ?? 0,
+    keyPoints: resource.keyPoints,
+    title: asset?.title ?? resource.label ?? resource.resourceType,
+    link: shareableLink(asset?.url),
+    isExternal: asset?.isExternal ?? false,
+  }));
+  const sent = choice === "auto"
+    ? await db
+        .select({ resourceId: outreachTouches.resourceId })
+        .from(outreachTouches)
+        .where(and(
+          eq(outreachTouches.prospectId, prospectId),
+          isNotNull(outreachTouches.resourceId),
+          inArray(outreachTouches.status, ["approved", "sent", "replied", "bounced"]),
+        ))
+    : [];
+  const picked = pickCollateral(items, { stepNumber, choice, alreadySent: sent.map((r) => r.resourceId!) });
+  if (!picked) {
+    if (choice !== "auto") throw new OutreachContextError("That collateral is no longer in this campaign's pack. Choose another.", 409, "OUTREACH_COLLATERAL_MISSING");
+    return null;
+  }
+
+  // A tracked marketing link, when the item has one, is the link to send.
+  const resource = rows.find((r) => r.resource.id === picked.id)!.resource;
+  if (resource.marketingLinkId) {
+    const [link] = await db.select().from(marketingLinks).where(eq(marketingLinks.id, resource.marketingLinkId));
+    return { ...picked, link: shareableLink(link?.destinationUrl) ?? picked.link };
+  }
+  return picked;
 }
 
 /**
@@ -196,7 +235,7 @@ export async function composeTouch(
   const strategicCtx = await loadStrategicContext(tenantDomain, campaign.marketId || undefined, opts.isDefaultMarket);
   const strategicBlock = formatStrategicContextForPrompt(strategicCtx);
 
-  const resource = await resolveStepResource(campaign.id, stepNumber);
+  const collateral = await resolveCollateral(campaign.id, prospect.id, stepNumber, opts.collateral);
   const meetingContext = campaign.meetingBrief?.enabled
     ? await (await import("./conference-meetings-service")).meetingCompositionContext(tenantDomain, prospectId, opts.additionalContext)
     : null;
@@ -240,7 +279,7 @@ export async function composeTouch(
     callToAction: outreachContext.brief?.ask || campaign.interview?.callToAction || null,
     strategicBlock: [strategicBlock, outreachContext.block].filter(Boolean).join("\n\n"),
     voiceBlock,
-    resource,
+    collateral,
     linkedinFormat,
     intent,
     eventBlock: [eventBlock, meetingContext?.block].filter(Boolean).join("\n\n") || null,
@@ -284,6 +323,7 @@ export async function composeTouch(
       status: "draft_pending_approval",
       complianceFlags: compliance,
       voiceProfileId: campaign.voiceProfileId ?? null,
+      resourceId: collateral?.id ?? null,
       meetingContext: meetingContext?.context ?? null,
       outreachContext: outreachContext.snapshot,
     })
