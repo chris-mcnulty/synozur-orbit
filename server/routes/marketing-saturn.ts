@@ -113,7 +113,7 @@ import { storeArtifact } from "../services/artifact-storage-helper";
 import { buildSocialAccountSettingsPatch } from "../services/social-account-settings";
 import { enforceMinimumFontSize, normalizeFontFamily, wrapResponsiveDocument, prepareEmailImages, hardenCtaButtons, CURATED_EMAIL_FONTS, buildFontStack, buildFontHeadCss, getFontWarning } from "../services/email-campaign-sender";
 import { emailBlocksSchema, emailBlockTemplateInputSchema, emailBlockTemplateRenameSchema } from "@shared/email-blocks";
-import { renderEmailSections, appendSectionsToBody, reRenderSectionsHtml, resolveEmailBlocks, stripDuplicateAboutSection, type SectionEvent, type SectionPost } from "../services/email-sections-renderer";
+import { renderEmailSections, renderSectionsPreviewHtml, appendSectionsToBody, reRenderSectionsHtml, resolveEmailBlocks, stripDuplicateAboutSection, type SectionEvent, type SectionPost } from "../services/email-sections-renderer";
 import * as websiteMcp from "../services/website-mcp-client";
 import {
   SOCIAL_POST_NO_SLOP_RULES,
@@ -5925,6 +5925,118 @@ Structure your response using these exact delimiters:
     }
   });
 
+  class EmailImagePreparationError extends Error {}
+
+  /**
+   * Full responsive document for a saved email: main body + the given sections
+   * HTML, with the same About dedup, font, CTA and image treatment as Orbit's
+   * own sends. Shared by the export and the unsaved-sections preview so the
+   * preview never drifts from what is actually exported.
+   */
+  async function buildEmailDocument(
+    req: any,
+    ctx: { tenantDomain: string; marketId: string },
+    email: typeof generatedEmails.$inferSelect,
+    sectionsHtml: string | null,
+    generalInfo: { aboutTitle?: string | null; aboutText?: string | null } | null | undefined,
+    logLabel: string,
+  ) {
+    // If the configured sections include an About block, drop any AI-written
+    // "About …" section from the main body so the export never shows two.
+    let mainBody = email.htmlBody || "";
+    if (generalInfo?.aboutTitle || generalInfo?.aboutText) {
+      const [exportTenant] = await db.select({ name: tenants.name })
+        .from(tenants).where(eq(tenants.domain, ctx.tenantDomain)).limit(1);
+      mainBody = stripDuplicateAboutSection(mainBody, generalInfo.aboutTitle, exportTenant?.name);
+    }
+    let body = appendSectionsToBody(mainBody, sectionsHtml);
+    const exportBaseUrl = `${req.protocol}://${req.get("host")}`;
+    const emailFontFamily = (email as any).fontFamily as string | null | undefined;
+    const fontStack = buildFontStack(emailFontFamily);
+    const fontWarning = getFontWarning(emailFontFamily);
+    body = enforceMinimumFontSize(body);
+    body = normalizeFontFamily(body, fontStack);
+    body = hardenCtaButtons(body);
+    // Exports are pasted into external editors (HubSpot/Wix) whose readers
+    // fetch images from the public internet: publish private images and
+    // absolutize relative srcs, then harden CTA button backgrounds — same
+    // treatment the SendGrid send path applies.
+    try {
+      body = await prepareEmailImages(body, exportBaseUrl, ctx.tenantDomain, true);
+    } catch (err) {
+      console.warn(`[${logLabel}] image preparation failed:`, err);
+      throw new EmailImagePreparationError("image preparation failed");
+    }
+    // Build @font-face / @import CSS for the chosen body font so the full
+    // document export renders in Apple Mail, iOS Mail, etc. The font URLs must
+    // be absolute so email clients can fetch them from outside the app.
+    const fontHeadCss = buildFontHeadCss(emailFontFamily, exportBaseUrl);
+    // HubSpot's HTML module rejects <html>/<head>/<body>, <style> blocks, and
+    // even the tags inside MSO conditional comments (it flags a "missing </td>").
+    // hubspotFragment is the paste-safe variant: bare fragment, inline styles
+    // only, conditionals stripped.
+    const hubspotFragment = body
+      .replace(/<!--\[if [^\]]*\]>[\s\S]*?<!\[endif\]-->/gi, "")
+      .replace(/<style[\s\S]*?<\/style>/gi, "")
+      .trim();
+    return { html: wrapResponsiveDocument(body, fontHeadCss), fragment: body, hubspotFragment, fontWarning };
+  }
+
+  // Live preview of UNSAVED section edits (including content blocks) inside
+  // the saved email. Nothing is persisted; archived/deleted block assets are
+  // shown as visible placeholders so editors know they will be dropped.
+  app.post("/api/email/saved/:id/sections/preview", async (req, res) => {
+    if (!await guardFeature(req, res, "emailNewsletters")) return;
+    const ctx = await getRequestContext(req);
+    const parsedBlocks = emailBlocksSchema.safeParse(req.body?.blocks ?? []);
+    if (!parsedBlocks.success) {
+      return res.status(400).json({ error: parsedBlocks.error.issues.map(i => i.message).join("; ") });
+    }
+    const body = (req.body ?? {}) as Record<string, any>;
+    const str = (v: unknown, max: number) => typeof v === "string" ? v.trim().slice(0, max) || null : null;
+    const isHttpUrl = (u: string) => { try { const p = new URL(u); return p.protocol === "http:" || p.protocol === "https:"; } catch { return false; } };
+    const eventsCalendarUrl = str(body.eventsCalendarUrl, 2000);
+    const blogIndexUrl = str(body.blogIndexUrl, 2000);
+    for (const [label, val] of [["eventsCalendarUrl", eventsCalendarUrl], ["blogIndexUrl", blogIndexUrl]] as const) {
+      if (val && !isHttpUrl(val)) return res.status(400).json({ error: `${label} must be an absolute http(s) URL` });
+    }
+    const ids = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x).slice(0, 200) : [];
+    const gi = body.generalInfo && typeof body.generalInfo === "object" ? body.generalInfo : null;
+    const generalInfo = gi ? {
+      senderSignoff: str(gi.senderSignoff, 200), senderName: str(gi.senderName, 200), senderTitle: str(gi.senderTitle, 200),
+      aboutTitle: str(gi.aboutTitle, 200), aboutText: str(gi.aboutText, 4000), aboutImageUrl: str(gi.aboutImageUrl, 2000),
+    } : null;
+
+    const [email] = await db.select().from(generatedEmails)
+      .where(and(
+        eq(generatedEmails.id, req.params.id),
+        eq(generatedEmails.tenantDomain, ctx.tenantDomain),
+        eq(generatedEmails.marketId, ctx.marketId),
+      ));
+    if (!email) return res.status(404).json({ error: "Not found" });
+
+    const config = {
+      caseStudyAssetId: typeof body.caseStudyAssetId === "string" && body.caseStudyAssetId ? body.caseStudyAssetId : null,
+      eventIds: ids(body.eventIds),
+      blogAssetIds: ids(body.blogAssetIds),
+      eventsCalendarUrl,
+      blogIndexUrl,
+      blogSectionTitle: str(body.blogSectionTitle, 120),
+      blogIntro: str(body.blogIntro, 500),
+      generalInfo,
+      blocks: parsedBlocks.data,
+    };
+    // Same renderer as send/export; the preview-only flag only adds markers.
+    const sectionsHtml = await renderSectionsPreviewHtml(config, ctx);
+    try {
+      const doc = await buildEmailDocument(req, ctx, email, sectionsHtml, generalInfo, "sections-preview");
+      res.json({ html: doc.html, fontWarning: doc.fontWarning });
+    } catch (err) {
+      if (!(err instanceof EmailImagePreparationError)) throw err;
+      return res.status(422).json({ error: "An embedded image could not be prepared for the preview. Check that it belongs to this tenant, is an image under 10 MB, and is still available." });
+    }
+  });
+
   app.get("/api/email/saved/:id/export-html", async (req, res) => {
     if (!await guardFeature(req, res, "emailNewsletters")) return;
     const ctx = await getRequestContext(req);
@@ -5950,46 +6062,12 @@ Structure your response using these exact delimiters:
         console.warn("[export-html] sections re-render failed; using stored HTML:", err);
       }
     }
-    // If the configured sections include an About block, drop any AI-written
-    // "About …" section from the main body so the export never shows two.
-    let mainBody = email.htmlBody || "";
-    const exportGeneralInfo = (email.sections as any)?.generalInfo;
-    if (exportGeneralInfo?.aboutTitle || exportGeneralInfo?.aboutText) {
-      const [exportTenant] = await db.select({ name: tenants.name })
-        .from(tenants).where(eq(tenants.domain, ctx.tenantDomain)).limit(1);
-      mainBody = stripDuplicateAboutSection(mainBody, exportGeneralInfo.aboutTitle, exportTenant?.name);
-    }
-    let body = appendSectionsToBody(mainBody, freshSectionsHtml);
-    const exportBaseUrl = `${req.protocol}://${req.get("host")}`;
-    const emailFontFamily = (email as any).fontFamily as string | null | undefined;
-    const fontStack = buildFontStack(emailFontFamily);
-    const fontWarning = getFontWarning(emailFontFamily);
-    body = enforceMinimumFontSize(body);
-    body = normalizeFontFamily(body, fontStack);
-    body = hardenCtaButtons(body);
-    // Exports are pasted into external editors (HubSpot/Wix) whose readers
-    // fetch images from the public internet: publish private images and
-    // absolutize relative srcs, then harden CTA button backgrounds — same
-    // treatment the SendGrid send path applies.
     try {
-      body = await prepareEmailImages(body, exportBaseUrl, ctx.tenantDomain, true);
+      res.json(await buildEmailDocument(req, ctx, email, freshSectionsHtml, (email.sections as any)?.generalInfo, "export-html"));
     } catch (err) {
-      console.warn("[export-html] image preparation failed:", err);
+      if (!(err instanceof EmailImagePreparationError)) throw err;
       return res.status(422).json({ error: "An embedded image could not be prepared. Check that it belongs to this tenant, is an image under 10 MB, and is still available." });
     }
-    // Build @font-face / @import CSS for the chosen body font so the full
-    // document export renders in Apple Mail, iOS Mail, etc. The font URLs must
-    // be absolute so email clients can fetch them from outside the app.
-    const fontHeadCss = buildFontHeadCss(emailFontFamily, exportBaseUrl);
-    // HubSpot's HTML module rejects <html>/<head>/<body>, <style> blocks, and
-    // even the tags inside MSO conditional comments (it flags a "missing </td>").
-    // hubspotFragment is the paste-safe variant: bare fragment, inline styles
-    // only, conditionals stripped.
-    const hubspotFragment = body
-      .replace(/<!--\[if [^\]]*\]>[\s\S]*?<!\[endif\]-->/gi, "")
-      .replace(/<style[\s\S]*?<\/style>/gi, "")
-      .trim();
-    res.json({ html: wrapResponsiveDocument(body, fontHeadCss), fragment: body, hubspotFragment, fontWarning });
   });
 
   app.delete("/api/email/saved/:id", async (req, res) => {
