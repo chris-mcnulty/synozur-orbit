@@ -5604,6 +5604,8 @@ export const outreachCampaignResources = pgTable("outreach_campaign_resources", 
 }, (table) => ({
   campaignIdx: index("outreach_campaign_resources_campaign_idx").on(table.campaignId),
   tenantCampaignIdx: index("outreach_campaign_resources_tenant_campaign_idx").on(table.tenantDomain, table.campaignId),
+  // One pack entry per asset per campaign.
+  campaignAssetUniq: uniqueIndex("outreach_campaign_resources_campaign_asset_uniq").on(table.campaignId, table.contentAssetId),
 }));
 
 // A person's own link to a collateral-pack asset. Opening it redirects to the
@@ -5621,6 +5623,8 @@ export const outreachAssetLinks = pgTable("outreach_asset_links", {
   openCount: integer("open_count").notNull().default(0),
   firstOpenedAt: timestamp("first_opened_at"),
   lastOpenedAt: timestamp("last_opened_at"),
+  // When an open last went on the contact timeline (at most daily per link).
+  lastTimelineAt: timestamp("last_timeline_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   tokenUniq: uniqueIndex("outreach_asset_links_token_uniq").on(table.token),

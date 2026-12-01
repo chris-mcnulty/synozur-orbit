@@ -87,25 +87,52 @@ export async function listPackCandidates(scope: PackScope, q?: string) {
   }));
 }
 
+/** A unique-constraint violation (Postgres 23505). */
+const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === "23505";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** One pin per cadence step: pinning an item to a step moves any earlier pin there off it. */
+async function clearStepPin(tx: Tx, campaignId: string, step: number | null | undefined, keepItemId?: string) {
+  if (step == null) return;
+  await tx.update(outreachCampaignResources).set({ injectAtStep: null }).where(and(
+    eq(outreachCampaignResources.campaignId, campaignId), eq(outreachCampaignResources.injectAtStep, step),
+    ...(keepItemId ? [ne(outreachCampaignResources.id, keepItemId)] : [])));
+}
+
+/**
+ * Add an asset. Additions to one campaign are serialized (its row is locked),
+ * so concurrent editors can't both pass the duplicate or size checks; the
+ * database's unique campaign/asset index backs the duplicate rule.
+ */
 export async function addToPack(scope: PackScope, input: { contentAssetId: string; label?: string | null; keyPoints?: string[]; injectAtStep?: number | null }) {
   const campaign = await campaignFor(scope);
   const [asset] = await db.select().from(contentAssets).where(and(
     eq(contentAssets.id, input.contentAssetId), eq(contentAssets.tenantDomain, scope.tenantDomain),
     ...(campaign.assetMarketId ? [eq(contentAssets.marketId, campaign.assetMarketId)] : [])));
-  const existing = await db.select({ assetId: outreachCampaignResources.contentAssetId, sortOrder: outreachCampaignResources.sortOrder })
-    .from(outreachCampaignResources).where(eq(outreachCampaignResources.campaignId, campaign.id));
-  const problem = packAddProblem(asset, existing.map((r) => r.assetId));
-  if (problem) throw new CollateralError(problem.message, problem.status);
-  await db.insert(outreachCampaignResources).values({
-    campaignId: campaign.id,
-    tenantDomain: scope.tenantDomain,
-    resourceType: asset.assetType === "case_study" ? "case_study" : "other",
-    label: input.label?.trim() || null,
-    contentAssetId: asset.id,
-    injectAtStep: input.injectAtStep ?? null,
-    keyPoints: input.keyPoints ? normalizeKeyPoints(input.keyPoints) : suggestKeyPoints(asset.aiSummary),
-    sortOrder: existing.reduce((max, r) => Math.max(max, r.sortOrder), -1) + 1,
-  });
+  try {
+    await db.transaction(async (tx) => {
+      await tx.select({ id: outreachCampaigns.id }).from(outreachCampaigns).where(eq(outreachCampaigns.id, campaign.id)).for("update");
+      const existing = await tx.select({ assetId: outreachCampaignResources.contentAssetId, sortOrder: outreachCampaignResources.sortOrder })
+        .from(outreachCampaignResources).where(eq(outreachCampaignResources.campaignId, campaign.id));
+      const problem = packAddProblem(asset, existing.map((r) => r.assetId));
+      if (problem) throw new CollateralError(problem.message, problem.status);
+      await clearStepPin(tx, campaign.id, input.injectAtStep);
+      await tx.insert(outreachCampaignResources).values({
+        campaignId: campaign.id,
+        tenantDomain: scope.tenantDomain,
+        resourceType: asset.assetType === "case_study" ? "case_study" : "other",
+        label: input.label?.trim() || null,
+        contentAssetId: asset.id,
+        injectAtStep: input.injectAtStep ?? null,
+        keyPoints: input.keyPoints ? normalizeKeyPoints(input.keyPoints) : suggestKeyPoints(asset.aiSummary),
+        sortOrder: existing.reduce((max, r) => Math.max(max, r.sortOrder), -1) + 1,
+      });
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new CollateralError("That asset is already in this pack.");
+    throw err;
+  }
   return loadPack(campaign.id);
 }
 
@@ -116,7 +143,12 @@ export async function updatePackItem(scope: PackScope, itemId: string, patch: { 
   if (patch.label !== undefined) update.label = patch.label?.trim() || null;
   if (patch.keyPoints !== undefined) update.keyPoints = normalizeKeyPoints(patch.keyPoints);
   if (patch.injectAtStep !== undefined) update.injectAtStep = patch.injectAtStep;
-  if (Object.keys(update).length) await db.update(outreachCampaignResources).set(update).where(eq(outreachCampaignResources.id, item.id));
+  if (Object.keys(update).length) {
+    await db.transaction(async (tx) => {
+      if (patch.injectAtStep !== undefined) await clearStepPin(tx, campaign.id, patch.injectAtStep, item.id);
+      await tx.update(outreachCampaignResources).set(update).where(eq(outreachCampaignResources.id, item.id));
+    });
+  }
   return loadPack(campaign.id);
 }
 

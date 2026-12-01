@@ -2,7 +2,7 @@ import { randomBytes } from "crypto";
 import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { contentAssets, outreachAssetLinks, outreachCampaigns, outreachTouches, prospects, type OutreachAssetLink } from "@shared/schema";
 import { db } from "../db";
-import { shouldRecordTimelineOpen } from "./outreach-collateral-core";
+import { DELIVERED_TOUCH_STATUSES, shouldRecordTimelineOpen } from "./outreach-collateral-core";
 
 /** 24 random bytes as base64url: 32 unguessable URL-safe characters. */
 export function newAssetLinkToken(): string {
@@ -35,17 +35,27 @@ export async function resolveAssetLink(token: string) {
 }
 
 /**
- * Count an open (bots excluded by the caller) and, on the first open and then
- * at most daily, add it to the contact's timeline.
+ * Count an open (bots excluded by the caller). Under a row lock, so concurrent
+ * opens can't double-count the timeline or move the first-open time. The first
+ * open, then at most one a day per link, goes on the contact's timeline, which
+ * then rescores the contact (asset-open scoring rules), off the request path.
  */
 export async function recordAssetOpen(resolved: NonNullable<Awaited<ReturnType<typeof resolveAssetLink>>>, now = new Date()) {
   const { link, asset } = resolved;
-  await db.update(outreachAssetLinks).set({
-    openCount: sql`${outreachAssetLinks.openCount} + 1`,
-    firstOpenedAt: link.firstOpenedAt ?? now,
-    lastOpenedAt: now,
-  }).where(eq(outreachAssetLinks.id, link.id));
-  if (!shouldRecordTimelineOpen(link.lastOpenedAt, now)) return;
+  const claimedTimeline = await db.transaction(async (tx) => {
+    const [current] = await tx.select({ lastTimelineAt: outreachAssetLinks.lastTimelineAt })
+      .from(outreachAssetLinks).where(eq(outreachAssetLinks.id, link.id)).for("update");
+    if (!current) return false;
+    const claim = shouldRecordTimelineOpen(current.lastTimelineAt, now);
+    await tx.update(outreachAssetLinks).set({
+      openCount: sql`${outreachAssetLinks.openCount} + 1`,
+      firstOpenedAt: sql`coalesce(${outreachAssetLinks.firstOpenedAt}, ${now})`,
+      lastOpenedAt: now,
+      ...(claim ? { lastTimelineAt: now } : {}),
+    }).where(eq(outreachAssetLinks.id, link.id));
+    return claim;
+  });
+  if (!claimedTimeline) return;
   const { appendContactEvent } = await import("./marketing-contact-service");
   await appendContactEvent({
     contactId: resolved.contactId,
@@ -54,6 +64,11 @@ export async function recordAssetOpen(resolved: NonNullable<Awaited<ReturnType<t
     source: "sales_outreach",
     occurredAt: now,
     metadata: { assetTitle: asset?.title ?? "Shared collateral", campaignId: link.campaignId, campaignName: resolved.campaignName },
+  });
+  setImmediate(() => {
+    import("./lead-scoring-service")
+      .then(({ recomputeScore }) => recomputeScore(resolved.contactId))
+      .catch((err: any) => console.error("[outreach-asset-link] recomputeScore failed:", err?.message));
   });
 }
 
@@ -71,30 +86,26 @@ export async function prospectAssetOpens(prospectId: string) {
 
 /**
  * Per pack item: how many people it went to (a draft featuring it was approved
- * or sent; links are created at drafting, so they'd overcount), and how many
- * people opened it.
+ * or sent; links are created at drafting, so counting links would overcount),
+ * and how many of those same people opened it.
  */
 export async function packOpenCounts(campaignId: string): Promise<Map<string, { sent: number; opened: number }>> {
+  const delivered = and(
+    eq(outreachTouches.campaignId, campaignId), isNotNull(outreachTouches.resourceId),
+    inArray(outreachTouches.status, [...DELIVERED_TOUCH_STATUSES]),
+  );
   const sentRows = await db.select({
     resourceId: outreachTouches.resourceId,
     people: sql<number>`count(distinct ${outreachTouches.prospectId})::int`,
-  }).from(outreachTouches)
-    .where(and(eq(outreachTouches.campaignId, campaignId), isNotNull(outreachTouches.resourceId),
-      inArray(outreachTouches.status, ["approved", "sent", "replied", "bounced"])))
-    .groupBy(outreachTouches.resourceId);
+  }).from(outreachTouches).where(delivered).groupBy(outreachTouches.resourceId);
   const openedRows = await db.select({
     resourceId: outreachAssetLinks.resourceId,
-    people: sql<number>`count(*)::int`,
+    people: sql<number>`count(distinct ${outreachAssetLinks.prospectId})::int`,
   }).from(outreachAssetLinks)
-    .where(and(eq(outreachAssetLinks.campaignId, campaignId), isNotNull(outreachAssetLinks.resourceId), gt(outreachAssetLinks.openCount, 0)))
+    .innerJoin(outreachTouches, and(
+      eq(outreachTouches.prospectId, outreachAssetLinks.prospectId), eq(outreachTouches.resourceId, outreachAssetLinks.resourceId), delivered))
+    .where(and(eq(outreachAssetLinks.campaignId, campaignId), gt(outreachAssetLinks.openCount, 0)))
     .groupBy(outreachAssetLinks.resourceId);
-  const counts = new Map<string, { sent: number; opened: number }>();
-  for (const r of sentRows) counts.set(r.resourceId!, { sent: Number(r.people), opened: 0 });
-  for (const r of openedRows) {
-    const current = counts.get(r.resourceId!) ?? { sent: 0, opened: 0 };
-    // A link can be opened before its draft's status catches up (e.g. sent by
-    // hand from Outlook), so never show more openers than recipients.
-    counts.set(r.resourceId!, { sent: Math.max(current.sent, Number(r.people)), opened: Number(r.people) });
-  }
-  return counts;
+  const opened = new Map(openedRows.map((r) => [r.resourceId!, Number(r.people)]));
+  return new Map(sentRows.map((r) => [r.resourceId!, { sent: Number(r.people), opened: opened.get(r.resourceId!) ?? 0 }]));
 }

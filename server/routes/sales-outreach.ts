@@ -52,7 +52,8 @@ import {
   getDiscoveryBackends,
 } from "../services/discovery-service";
 import type { DiscoveryCandidate } from "../services/discovery-provider-core";
-import { composeTouch, loadComplianceContext } from "../services/outreach-composer-service";
+import { collateralLinkAdvisory, composeTouch, loadComplianceContext } from "../services/outreach-composer-service";
+import { withAdvisory } from "../services/outreach-collateral-core";
 import { OutreachComposeError, assertOutreachDraftContent } from "../services/outreach-draft-outcome";
 import { MeetingError, validateMeetingApproval } from "../services/conference-meetings-service";
 import { sharpenContent } from "../services/copywriter-service";
@@ -988,7 +989,8 @@ export function registerSalesOutreachRoutes(app: Express) {
 
       const prospect = await getProspectWithContact(touch.prospectId);
       const cc = await loadComplianceContext(ctx.tenantDomain, touch.voiceProfileId);
-      const compliance = scanCompliance({
+      // Same checks as when the draft was written, including the collateral link.
+      const compliance = withAdvisory(scanCompliance({
         channel: touch.channel as OutreachChannel,
         subject,
         body: body ?? "",
@@ -996,7 +998,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         suppressedEmails: cc.suppressedEmails,
         ownDomains: cc.ownDomains,
         forbiddenPhrases: cc.forbidden,
-      });
+      }), await collateralLinkAdvisory(touch, body ?? "", requestPublicBaseUrl(req)));
 
       const [updated] = await db
         .update(outreachTouches)

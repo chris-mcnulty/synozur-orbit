@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   assetLinkUrl, collateralPromptLines, engagementPromptLines, isAssetLinkToken, isCompleteReorder, isHostedFile, missingCollateralLinkFlag,
-  normalizeKeyPoints, packAddProblem, pickCollateral, shareableLink, shouldRecordTimelineOpen, suggestKeyPoints, type CollateralItem,
+  normalizeKeyPoints, packAddProblem, pickCollateral, shareableLink, shouldRecordTimelineOpen, suggestKeyPoints, withAdvisory, type CollateralItem,
 } from "../outreach-collateral-core";
 import { buildOutreachContextBlock } from "../outreach-context-core";
+import { nextComposeStep } from "../cadence-core";
 
 const item = (over: Partial<CollateralItem>): CollateralItem => ({
   id: "i", label: null, injectAtStep: null, sortOrder: 0, keyPoints: [], title: "Paper", link: "https://example.com/p", isExternal: false, ...over,
@@ -136,9 +137,31 @@ describe("per-person links", () => {
   });
   it("flags a draft missing the person's exact link", () => {
     expect(missingCollateralLinkFlag("See https://o.example/d/tok", "https://o.example/d/tok", "Paper")).toBeNull();
+    // The review shows flag details, so the link to add is in the detail itself.
     expect(missingCollateralLinkFlag("See https://o.example/d/to", "https://o.example/d/tok", "Paper")).toMatchObject({
-      flag: { kind: "collateral_link" }, fix: "Add the link before approving: https://o.example/d/tok",
+      flag: { kind: "collateral_link", detail: 'The draft doesn\'t include this person\'s link to "Paper". Add it before approving: https://o.example/d/tok' },
+      fix: "Add it before approving: https://o.example/d/tok",
     });
     expect(missingCollateralLinkFlag("No link", null, "Paper")).toBeNull();
+    // On edits it matches the token path, so a draft written on another host passes.
+    expect(missingCollateralLinkFlag("See https://old.example/d/tok", "https://new.example/d/tok", "Paper", "/d/tok")).toBeNull();
+    expect(withAdvisory({ pass: true, flags: [], suggestedFixes: [] }, null)).toEqual({ pass: true, flags: [], suggestedFixes: [] });
+    const base = { pass: true, flags: [], suggestedFixes: [] as string[] };
+    const merged = withAdvisory(base, missingCollateralLinkFlag("x", "https://o.example/d/tok", "Paper"));
+    expect(merged.flags).toHaveLength(1);
+    expect(base.flags).toHaveLength(0);
+  });
+});
+
+describe("nextComposeStep", () => {
+  it("drafts the lowest template step not yet done, and stays on a step while its draft is pending", () => {
+    expect(nextComposeStep([1, 2, 3], [])).toBe(1);
+    expect(nextComposeStep([1, 2, 3], [1])).toBe(2);
+    expect(nextComposeStep([1, 2, 3], [1, 3])).toBe(2);
+  });
+  it("continues past the template, or counts up without one", () => {
+    expect(nextComposeStep([1, 2], [1, 2])).toBe(3);
+    expect(nextComposeStep([], [1, 2])).toBe(3);
+    expect(nextComposeStep([], [])).toBe(1);
   });
 });
