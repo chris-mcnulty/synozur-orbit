@@ -403,11 +403,7 @@ export default function Settings() {
   // gated on outcomeMetrics; keep that gate now that it lives in Connections.
   const websiteFlag = useFeatureFlagWithLoading("outcomeMetrics");
   const canWebsite = !websiteFlag.isLoading && websiteFlag.enabled;
-  
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("Standard User");
-  const [inviteOpen, setInviteOpen] = useState(false);
-  
+
   const [brandingName, setBrandingName] = useState("");
   const [brandingPrimary, setBrandingPrimary] = useState("");
   const [brandingSecondary, setBrandingSecondary] = useState("");
@@ -616,77 +612,6 @@ export default function Settings() {
       setAssignmentEmailEnabled(user.assignmentEmailEnabled ?? true);
     }
   }, [user]);
-
-  async function sendInviteRequest() {
-    const res = await fetch("/api/team/invites", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-    });
-    if (!res.ok) {
-      const data = await res.json();
-      const err: any = new Error(data.error || "Failed to send invite");
-      err.status = res.status;
-      throw err;
-    }
-    return res.json();
-  }
-
-  const sendInviteMutation = useMutation({
-    mutationFn: async () => {
-      try {
-        return await sendInviteRequest();
-      } catch (err: any) {
-        // If we hit the Stripe seat limit, ask the admin to buy an additional
-        // seat and re-try the invite automatically.
-        if (
-          typeof err?.message === "string" &&
-          err.message.toLowerCase().includes("seat limit reached")
-        ) {
-          if (
-            window.confirm(
-              `${err.message}\n\nWould you like to add 1 seat to your subscription now and re-send this invite?`,
-            )
-          ) {
-            const statusRes = await fetch("/api/billing/status", {
-              credentials: "include",
-            });
-            const status = statusRes.ok ? await statusRes.json() : null;
-            const newSeats = (status?.seatCount ?? 1) + 1;
-            const seatRes = await fetch("/api/billing/update-seats", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify({ seats: newSeats }),
-            });
-            if (!seatRes.ok) {
-              const seatErr = await seatRes.json();
-              throw new Error(
-                seatErr.error || "Failed to add seat to your subscription",
-              );
-            }
-            // Stripe webhook will refresh seat_count; small delay so the
-            // server-side check sees the new quantity.
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-            return await sendInviteRequest();
-          }
-        }
-        throw err;
-      }
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/team/invites"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/billing/status"] });
-      setInviteEmail("");
-      setInviteRole("Standard User");
-      setInviteOpen(false);
-      toast.success("Invite sent successfully");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-  });
 
   const revokeInviteMutation = useMutation({
     mutationFn: async (id: string) => {
