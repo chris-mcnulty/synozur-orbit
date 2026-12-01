@@ -36,7 +36,6 @@ import CompetitorDetail from "@/pages/app/competitor-detail";
 import Documents from "@/pages/app/documents";
 import Assessments from "@/pages/app/assessments";
 import Settings from "@/pages/app/settings";
-import UsersPage from "@/pages/app/users";
 import AdminPage from "@/pages/app/admin";
 import ProductsPage from "@/pages/app/products";
 import ProductCollateralPage from "@/pages/app/products/collateral";
@@ -91,7 +90,6 @@ import PublicFeedbackPage from "@/pages/feedback-public";
 import SeoDashboard from "@/pages/app/seo-dashboard";
 import InsightsOutcomesPage from "@/pages/app/insights-outcomes";
 import InsightsVisualizationsPage from "@/pages/app/insights-visualizations";
-import SettingsIntegrationsPage from "@/pages/app/settings-integrations";
 import OAuthClientsAdminPage from "@/pages/app/admin/oauth-clients";
 import GlobalPlatformCredentialsPage from "@/pages/app/admin/platform-credentials";
 import DeveloperPortalPage from "@/pages/app/developer";
@@ -175,8 +173,10 @@ function Router() {
       <Route path="/app/documents" component={Documents} />
       <Route path="/app/assessments" component={Assessments} />
       <Route path="/app/settings" component={Settings} />
-      <Route path="/app/settings/integrations">{() => <PageFeatureGate featureKey="outcomeMetrics" label="Integrations" description="Connect Google Analytics and other services to enrich your outcomes data."><SettingsIntegrationsPage /></PageFeatureGate>}</Route>
-      <Route path="/app/users" component={UsersPage} />
+      {/* Settings is tabbed: Integrations and User Management are its
+          Connections and Team tabs now (query kept, e.g. ?ga=connected). */}
+      <Route path="/app/settings/integrations">{() => <RedirectKeepingQuery to="/app/settings" set={{ tab: "connections" }} />}</Route>
+      <Route path="/app/users">{() => <RedirectKeepingQuery to="/app/settings" set={{ tab: "team" }} />}</Route>
       <Route path="/app/admin/organizations" component={AdminOrganizationsPage} />
       <Route path="/app/admin/ai-settings" component={AISettingsPage} />
       <Route path="/app/admin/spe-storage" component={SpeStoragePage} />

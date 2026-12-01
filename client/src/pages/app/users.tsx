@@ -132,6 +132,7 @@ export default function UsersPage() {
       return data;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/team/invites"] });
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
       queryClient.invalidateQueries({ queryKey: ["/api/team/seat-usage"] });
       setInviteEmail("");

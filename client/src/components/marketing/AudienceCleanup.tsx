@@ -70,7 +70,7 @@ function Cleanup({ kind, id, context, previewOnly, categories }: { kind: string;
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         <DialogHeader><DialogTitle>Clean “{preview.name}”</DialogTitle><DialogDescription>Review {unusable.length} currently unusable recipients out of {preview.total} members. Deselect any exceptions. Confirming removes membership from this audience only, never contacts, consent restrictions or delivery history. Rule-based audiences retain exclusions across refresh.</DialogDescription></DialogHeader>
-        {preview.managed && <p className="text-sm">This is a read-only HubSpot mirror. Manage membership in HubSpot; no local changes will be made. <a className="underline text-primary" href="/app/settings/integrations">Open connection settings</a></p>}
+        {preview.managed && <p className="text-sm">This is a read-only HubSpot mirror. Manage membership in HubSpot; no local changes will be made. <a className="underline text-primary" href="/app/settings?tab=connections">Open connection settings</a></p>}
         {!unusable.length ? <p>No currently unusable recipients found.</p> :
           <div className="space-y-2">{unusable.map(person => <label key={person.id} className="flex gap-3 rounded border p-3">
             {!preview.managed && <Checkbox checked={selected.includes(person.id)} onCheckedChange={checked => setSelected(old => checked ? [...old, person.id] : old.filter(i => i !== person.id))} />}

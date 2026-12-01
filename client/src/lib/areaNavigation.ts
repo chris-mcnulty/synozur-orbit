@@ -224,14 +224,17 @@ export function buildAreas({ isEnterprise, isAdminUser, isGlobalAdmin }: BuildAr
       inHeader: false,
       items: [
         { label: "Settings", icon: Settings, href: "/app/settings" },
-        { label: "Integrations", icon: Plug, href: "/app/settings/integrations" },
+        // Integrations and User Management are Settings tabs (old URLs redirect).
+        ...(isAdminUser
+          ? [{ label: "Connections", icon: Plug, href: "/app/settings?tab=connections", description: "Every integration in one place: analytics, website, HubSpot, webhooks and more." }]
+          : []),
         { label: "Developer Portal", icon: Code, href: "/app/developer", description: "OAuth 2.0 Partner API for third-party integrations." },
         // One-time setup surfaces moved out of the daily-work Marketing menu.
         { label: "Social Accounts", icon: AtSign, href: "/app/marketing/social-accounts", section: "Connections" },
         { label: "Browser Extension", icon: Puzzle, href: "/app/marketing/browser-extension", section: "Connections" },
         ...(isAdminUser
           ? [
-              { label: "User Management", icon: Users, href: "/app/users", section: "Administration" },
+              { label: "Team & sign-in", icon: Users, href: "/app/settings?tab=team", section: "Administration", description: "Members, roles, invitations and single sign-on." },
               { label: "Usage & Traffic", icon: LineChart, href: "/app/usage", section: "Administration" },
               { label: "Company Roster", icon: Building2, href: "/app/company-roster", section: "Administration" },
               { label: "Document Storage", icon: HardDrive, href: "/app/admin/spe-storage", section: "Administration" },
