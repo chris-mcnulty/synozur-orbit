@@ -44,9 +44,14 @@ export function SellerNoteField({ value, disabled = false, onSave }: {
   const id = useId();
   const saved = value ?? "";
   const [text, setText] = useState(saved);
-  const [editedFrom, setEditedFrom] = useState(saved);
-  // Follow the saved note when it changes elsewhere, unless the seller is mid-edit.
-  if (saved !== editedFrom && text === editedFrom) { setText(saved); setEditedFrom(saved); }
+  // The saved note this field last synced to. It only moves when the saved
+  // value does, so a failed save keeps the seller's text and its Save button.
+  const [baseline, setBaseline] = useState(saved);
+  if (saved !== baseline) {
+    // Take the new saved note unless the seller is mid-edit on something else.
+    if (text.trim() === baseline.trim() || text.trim() === saved.trim()) setText(saved);
+    setBaseline(saved);
+  }
   const dirty = text.trim() !== saved.trim();
   return <div className="space-y-1.5">
     <label htmlFor={id} className="block text-sm font-medium">Why you're reaching out</label>
@@ -55,7 +60,7 @@ export function SellerNoteField({ value, disabled = false, onSave }: {
       data-testid="textarea-seller-note" />
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground">Drafts for this campaign use it as fact from you. It's never quoted to the person.</span>
-      {dirty && !disabled && <Button size="sm" variant="outline" onClick={() => { setEditedFrom(text.trim()); onSave(text.trim() || null); }} data-testid="button-save-seller-note">Save note</Button>}
+      {dirty && !disabled && <Button size="sm" variant="outline" onClick={() => onSave(text.trim() || null)} data-testid="button-save-seller-note">Save note</Button>}
     </div>
   </div>;
 }
