@@ -21,9 +21,11 @@ import { describe, it, beforeEach, vi, expect } from "vitest";
 // .values() is reached, so tests can pre-load results in call order with
 // pushDb(...rows).
 
-const { dbQ, makeMockDb, writes } = vi.hoisted(() => {
+const { dbQ, makeMockDb, writes, inserted } = vi.hoisted(() => {
   const dbQ: any[][] = [];
   const writes = vi.fn();
+  // The values passed to insert().values(), for assertions on what was saved.
+  const inserted = vi.fn();
 
   function terminal(): any {
     const val = dbQ.shift() ?? [];
@@ -47,7 +49,7 @@ const { dbQ, makeMockDb, writes } = vi.hoisted(() => {
       leftJoin: () => mkChain(),
       where: terminal,
       set: () => mkChain(),
-      values: terminal,
+      values: (value: unknown) => { inserted(value); return terminal(); },
       orderBy: () => Promise.resolve(dbQ.shift() ?? []),
       returning: () => Promise.resolve(dbQ.shift() ?? []),
       onConflictDoUpdate: () => ({ returning: () => Promise.resolve(dbQ.shift() ?? []) }),
@@ -63,7 +65,7 @@ const { dbQ, makeMockDb, writes } = vi.hoisted(() => {
     };
   }
 
-  return { dbQ, makeMockDb, writes };
+  return { dbQ, makeMockDb, writes, inserted };
 });
 
 // ── Mock all I/O dependencies ─────────────────────────────────────────────────
@@ -342,5 +344,46 @@ describe("composeTouch — recipient guard", () => {
     expect(result.touch).toMatchObject({ id: "touch-1", channel: "linkedin" });
     // AI was invoked, proving the full pipeline ran for the LinkedIn path.
     expect(completeForFeature).toHaveBeenCalledOnce();
+  });
+});
+
+describe("composeTouch — collateral pack", () => {
+  const PACK = [
+    { resource: { id: "res-1", label: null, injectAtStep: null, sortOrder: 0, keyPoints: ["Most AI budgets miss inference costs."], resourceType: "other", marketingLinkId: null },
+      asset: { title: "The AI FinOps playbook", url: "https://example.com/ai-finops", isExternal: false } },
+    { resource: { id: "res-2", label: null, injectAtStep: null, sortOrder: 1, keyPoints: ["ROI needs a baseline."], resourceType: "other", marketingLinkId: null },
+      asset: { title: "Measuring AI ROI", url: "https://example.com/ai-roi", isExternal: false } },
+  ];
+  beforeEach(() => {
+    dbQ.length = 0;
+    vi.clearAllMocks();
+    vi.mocked(getProspectWithContact).mockResolvedValue(PROSPECT_NO_EMAIL as any);
+    vi.mocked(completeForFeature).mockResolvedValue({
+      text: "===BODY===\nHi Jane, sharing a playbook.", usage: { inputTokens: 1, outputTokens: 1 }, model: "m", provider: "p",
+    } as any);
+  });
+
+  it("features the next item this person hasn't been sent, and records it on the draft", async () => {
+    pushDb(CAMPAIGN);
+    pushDb(...PACK);
+    pushDb({ resourceId: "res-1" }); // already approved/sent to this person
+    pushDb(); // suppressions
+    pushDb(TOUCH_ROW);
+    pushDb(UPDATED_PROSPECT);
+    await composeTouch("acme.com", "prospect-1", { channel: "linkedin", stepNumber: 2 });
+    expect(vi.mocked(buildComposePrompt).mock.calls[0][0].collateral).toMatchObject({
+      id: "res-2", title: "Measuring AI ROI", link: "https://example.com/ai-roi", keyPoints: ["ROI needs a baseline."],
+    });
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ resourceId: "res-2", status: "draft_pending_approval" }));
+  });
+
+  it("features nothing when the seller chooses none, without loading the pack", async () => {
+    pushDb(CAMPAIGN);
+    pushDb(); // suppressions
+    pushDb(TOUCH_ROW);
+    pushDb(UPDATED_PROSPECT);
+    await composeTouch("acme.com", "prospect-1", { channel: "linkedin", collateral: "none" });
+    expect(vi.mocked(buildComposePrompt).mock.calls[0][0].collateral).toBeNull();
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ resourceId: null }));
   });
 });

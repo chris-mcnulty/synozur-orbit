@@ -75,6 +75,17 @@ describe("outreach-composer-core", () => {
     assert.ok(p.includes("https://x.co/rsvp"));
   });
 
+  it("features a collateral-pack item, without its link in a connection request", () => {
+    const collateral = { id: "i", label: null, injectAtStep: null, sortOrder: 0, keyPoints: ["Inference dominates AI cost."], title: "AI FinOps", link: "https://example.com/p", isExternal: false };
+    const email = buildComposePrompt({ channel: "email", stepNumber: 1, purpose: "value", prospect: { name: "Jane" }, collateral });
+    assert.ok(email.includes("## Collateral to feature"));
+    assert.ok(email.includes("Link: https://example.com/p"));
+    assert.ok(email.includes("- Inference dominates AI cost."));
+    const connect = buildComposePrompt({ channel: "linkedin", linkedinFormat: "connect_request", stepNumber: 1, purpose: "intro", prospect: { name: "Jane" }, collateral });
+    assert.ok(connect.includes("Mention it by name only"));
+    assert.equal(connect.includes("https://example.com/p"), false);
+  });
+
   it("parseComposeResponse splits subject/body for email", () => {
     const r = parseComposeResponse("===SUBJECT===\nQuick question\n===BODY===\nHi Jane — worth a call?", "email");
     assert.equal(r.subject, "Quick question");

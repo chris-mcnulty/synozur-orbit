@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { PauseOutreachChoice } from "./pause-outreach-choice";
 import { History, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { messagingGroups, messagingGroupLabels, contactFamiliarities, familiarityLabels, externalActivitySchema, type ContactFamiliarity, type ExternalActivityInput } from "@shared/outreach-context";
@@ -36,6 +36,28 @@ export function FamiliaritySelect({ value, onChange, disabled = false }: {
     </select>
     <span className="block text-xs font-normal text-muted-foreground">Specific to this campaign’s sender, not a global person trait. Unknown is the default. Neither familiarity nor messaging group implies consent or communication status.</span>
   </label>;
+}
+/** The seller's note on why they're reaching out; drafts treat it as authoritative context. */
+export function SellerNoteField({ value, disabled = false, onSave }: {
+  value?: string | null; disabled?: boolean; onSave: (note: string | null) => void;
+}) {
+  const id = useId();
+  const saved = value ?? "";
+  const [text, setText] = useState(saved);
+  const [editedFrom, setEditedFrom] = useState(saved);
+  // Follow the saved note when it changes elsewhere, unless the seller is mid-edit.
+  if (saved !== editedFrom && text === editedFrom) { setText(saved); setEditedFrom(saved); }
+  const dirty = text.trim() !== saved.trim();
+  return <div className="space-y-1.5">
+    <label htmlFor={id} className="block text-sm font-medium">Why you're reaching out</label>
+    <Textarea id={id} rows={3} maxLength={2000} value={text} disabled={disabled} onChange={(e) => setText(e.target.value)}
+      placeholder="e.g. Met at Money20/20; worried about GPU spend. Wants a way to show AI ROI to the CFO."
+      data-testid="textarea-seller-note" />
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs text-muted-foreground">Drafts for this campaign use it as fact from you. It's never quoted to the person.</span>
+      {dirty && !disabled && <Button size="sm" variant="outline" onClick={() => { setEditedFrom(text.trim()); onSave(text.trim() || null); }} data-testid="button-save-seller-note">Save note</Button>}
+    </div>
+  </div>;
 }
 export function OutreachHistory({ context, onEdit, onDelete }: {
   context: OutreachContext; onEdit?: (activity: ExternalActivity) => void; onDelete?: (activity: ExternalActivity) => void;
@@ -114,6 +136,7 @@ export function OutreachContextPanel({ prospectId, canEdit, onEditContact }: { p
       <MessagingGroupSelect value={context.messagingGroup} disabled={!canEdit || busy} onChange={(messagingGroup) => { setError(""); settings.mutate({ messagingGroup }, { onError: (e) => setError(outreachError(e)) }); }} />
       <FamiliaritySelect value={context.familiarity} disabled={!canEdit || busy} onChange={(familiarity) => { setError(""); settings.mutate({ familiarity }, { onError: e => setError(outreachError(e)) }); }} />
     </>}
+    <SellerNoteField value={context.sellerNote} disabled={!canEdit || busy} onSave={(sellerNote) => { setError(""); settings.mutate({ sellerNote }, { onError: e => setError(outreachError(e)) }); }} />
     <label className={`flex items-start gap-3 rounded-lg border p-3 ${context.hold ? "border-amber-400/60 bg-amber-500/10" : ""}`}>
       <input type="checkbox" className="mt-1" checked={context.hold} disabled={!canEdit || busy} onChange={(e) => { setError(""); settings.mutate({ hold: e.target.checked }, { onError: (err) => setError(outreachError(err)) }); }} />
       <span className="text-sm font-medium">Hold outreach across all campaigns<span className="mt-1 block text-xs font-normal text-muted-foreground">Blocks new drafts and approval. Existing history is kept.</span></span>

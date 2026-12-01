@@ -52,6 +52,8 @@ beforeEach(() => {
     else if (url === "/api/sales-outreach/campaigns") data = [campaign];
     else if (url.startsWith("/api/campaigns?")) data = { items: [campaign], total: 1, page: 1, pageSize: 24, hasMore: false };
     else if (url.includes("readiness")) data = null;
+    // The real endpoint always returns an object with items.
+    else if (url.endsWith("/next-steps")) data = { items: [] };
     return Response.json(data);
   }));
 });
