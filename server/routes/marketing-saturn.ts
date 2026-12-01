@@ -6043,6 +6043,32 @@ Structure your response using these exact delimiters:
       }
       previewEmail = { ...email, htmlBody: body.htmlBody };
     }
+    if (body.fontFamily !== undefined) {
+      const fontFamily = body.fontFamily;
+      let allowed = fontFamily === null || (
+        typeof fontFamily === "string" && (
+          CURATED_EMAIL_FONTS.some(f => f.value === fontFamily) ||
+          (!!fontFamily && fontFamily === email.fontFamily)
+        )
+      );
+      // Match the custom brand option exposed by /api/email/font-options.
+      // Trust only server-owned values, never arbitrary client-supplied CSS.
+      if (!allowed && typeof fontFamily === "string" && fontFamily) {
+        const [bodyFont] = await db.select({ fontFamily: tenantFonts.fontFamily })
+          .from(tenantFonts)
+          .where(and(
+            eq(tenantFonts.tenantDomain, ctx.tenantDomain),
+            eq(tenantFonts.fontUsage, "body"),
+          ))
+          .orderBy(tenantFonts.sortOrder)
+          .limit(1);
+        allowed = fontFamily === bodyFont?.fontFamily;
+      }
+      if (!allowed) {
+        return res.status(400).json({ error: "fontFamily must be a curated email font, tenant body font, saved font, or null" });
+      }
+      previewEmail = { ...previewEmail, fontFamily };
+    }
 
     const config = {
       caseStudyAssetId: typeof body.caseStudyAssetId === "string" && body.caseStudyAssetId ? body.caseStudyAssetId : null,
