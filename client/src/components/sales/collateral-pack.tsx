@@ -98,7 +98,7 @@ function AddFromLibraryDialog({ campaignId, open, onOpenChange, onAdd, adding }:
         {candidates.isLoading ? (
           <div className="h-24 animate-pulse rounded bg-muted" aria-label="Loading library assets" />
         ) : candidates.isError ? (
-          <p role="alert" className="text-sm text-destructive">The library couldn't load. <Button variant="link" className="h-auto p-0" onClick={() => candidates.refetch()}>Retry</Button></p>
+          <p role="alert" className="text-sm text-destructive">The library couldn't load{candidates.error instanceof Error && candidates.error.message ? `: ${candidates.error.message}` : "."} <Button variant="link" className="h-auto p-0" onClick={() => candidates.refetch()}>Retry</Button></p>
         ) : !candidates.data?.length ? (
           <p className="text-sm text-muted-foreground" data-testid="text-no-candidates">No matching assets. Add papers and articles in Digital/Web Assets first.</p>
         ) : (

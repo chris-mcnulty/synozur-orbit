@@ -29,11 +29,15 @@ function itemDto(resource: OutreachCampaignResource, asset: ContentAsset | null,
 }
 export type CollateralItemDto = ReturnType<typeof itemDto>;
 
-/** The campaign, if it's in this workspace and the active market. */
+/**
+ * The campaign, if it's in this workspace. Like the campaign page, the pack
+ * follows the campaign's own market rather than the active one; library
+ * assets come from that market (or the active market when it has none).
+ */
 async function campaignFor(scope: PackScope) {
   const [campaign] = await db.select().from(outreachCampaigns)
     .where(and(eq(outreachCampaigns.id, scope.campaignId), eq(outreachCampaigns.tenantDomain, scope.tenantDomain)));
-  if (!campaign || (scope.marketId && campaign.marketId && campaign.marketId !== scope.marketId)) throw new CollateralError("Campaign not found.", 404);
+  if (!campaign) throw new CollateralError("Campaign not found.", 404);
   return { ...campaign, assetMarketId: campaign.marketId ?? scope.marketId };
 }
 

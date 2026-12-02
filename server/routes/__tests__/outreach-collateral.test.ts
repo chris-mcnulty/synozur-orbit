@@ -67,6 +67,23 @@ describe("collateral pack routes", () => {
     expect(res.body.error).toBe("This asset has no public link");
   });
 
+  it("passes the active market along without blocking campaigns from other markets", async () => {
+    mocks.context.mockResolvedValue({ tenantDomain: "acme.com", marketId: "default", userRole: "Analyst" });
+    mocks.listPackCandidates.mockResolvedValue([{ id: "asset-vega" }]);
+    const res = await request(app).get(`${base}/candidates`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([{ id: "asset-vega" }]);
+    expect(mocks.listPackCandidates).toHaveBeenCalledWith({ ...scope, marketId: "default" }, undefined);
+    expect((await request(app).post(base).send({ contentAssetId: "asset-vega" })).status).toBe(201);
+  });
+
+  it("returns not found for a campaign outside the workspace", async () => {
+    mocks.listPackCandidates.mockRejectedValue(new CollateralError("Campaign not found.", 404));
+    const res = await request(app).get(`${base}/candidates`);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe("Campaign not found.");
+  });
+
   it("does nothing when the plan lacks Sales Outreach", async () => {
     // Like guardFeature: it answers the request itself, then returns false.
     mocks.feature.mockImplementation(async (_req: unknown, res: any) => { res.status(403).json({ upgradeRequired: true }); return false; });
