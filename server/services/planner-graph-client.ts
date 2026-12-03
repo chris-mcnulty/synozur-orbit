@@ -10,6 +10,7 @@
 
 import { storage } from "../storage";
 import type { User } from "@shared/schema";
+import { encryptSecret, tryDecryptSecret } from "../utils/encryption";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
@@ -157,6 +158,23 @@ class GraphHttpError extends Error {
 }
 
 /**
+ * Microsoft Graph tokens are encrypted at rest like every other integration
+ * credential. Rows written before encryption hold the raw token; those are
+ * read as-is and encrypted by `encryptLegacyGraphTokens` (or the next write).
+ * A stored value that fails to decrypt is treated as absent, so the user is
+ * asked to reconnect rather than sending garbage to Microsoft.
+ */
+export function sealGraphToken(token: string | null | undefined): string | null {
+  return token ? encryptSecret(token) : null;
+}
+
+export function openGraphToken(stored: string | null | undefined): string | null {
+  if (!stored) return null;
+  if (!stored.startsWith("v1:")) return stored; // legacy plaintext
+  return tryDecryptSecret(stored);
+}
+
+/**
  * Acquire a fresh Graph token for the user, refreshing the stored token if it
  * has expired. Returns null if the user has not granted Planner consent or the
  * refresh failed (caller should prompt re-consent).
@@ -169,8 +187,9 @@ export async function getValidGraphToken(userId: string): Promise<string | null>
   const expiresAt = user.graphTokenExpiresAt ? new Date(user.graphTokenExpiresAt).getTime() : 0;
 
   // 60s safety window
-  if (user.graphAccessToken && expiresAt > now + 60_000) {
-    return user.graphAccessToken;
+  const accessToken = openGraphToken(user.graphAccessToken);
+  if (accessToken && expiresAt > now + 60_000) {
+    return accessToken;
   }
 
   const refreshed = await refreshGraphToken(user);
@@ -180,7 +199,8 @@ export async function getValidGraphToken(userId: string): Promise<string | null>
 async function refreshGraphToken(user: User): Promise<string | null> {
   const clientId = process.env.ENTRA_CLIENT_ID;
   const clientSecret = process.env.ENTRA_CLIENT_SECRET;
-  if (!clientId || !clientSecret || !user.graphRefreshToken) return null;
+  const storedRefreshToken = openGraphToken(user.graphRefreshToken);
+  if (!clientId || !clientSecret || !storedRefreshToken) return null;
 
   // Use "common" so users from any tenant can refresh their own token
   const tenant = process.env.ENTRA_TENANT_ID || "common";
@@ -198,7 +218,7 @@ async function refreshGraphToken(user: User): Promise<string | null> {
     client_id: clientId,
     client_secret: clientSecret,
     grant_type: "refresh_token",
-    refresh_token: user.graphRefreshToken,
+    refresh_token: storedRefreshToken,
     scope: refreshScopes.join(" "),
   });
 
@@ -223,13 +243,13 @@ async function refreshGraphToken(user: User): Promise<string | null> {
     }
     const data = await res.json();
     const accessToken: string = data.access_token;
-    const refreshToken: string = data.refresh_token || user.graphRefreshToken;
+    const refreshToken: string = data.refresh_token || storedRefreshToken;
     const expiresIn: number = data.expires_in || 3600;
     const scope: string = data.scope || "";
 
     await storage.updateUser(user.id, {
-      graphAccessToken: accessToken,
-      graphRefreshToken: refreshToken,
+      graphAccessToken: sealGraphToken(accessToken),
+      graphRefreshToken: sealGraphToken(refreshToken),
       graphTokenExpiresAt: new Date(Date.now() + expiresIn * 1000),
       graphScopes: scope,
     });
@@ -504,8 +524,8 @@ export async function exchangeCodeForGraphTokens(opts: {
     }
     const data = await res.json();
     await storage.updateUser(opts.userId, {
-      graphAccessToken: data.access_token,
-      graphRefreshToken: data.refresh_token,
+      graphAccessToken: sealGraphToken(data.access_token),
+      graphRefreshToken: sealGraphToken(data.refresh_token),
       graphTokenExpiresAt: new Date(Date.now() + (data.expires_in || 3600) * 1000),
       graphScopes: data.scope || "",
     });
@@ -603,3 +623,29 @@ export async function deleteGraphSubscription(
 }
 
 export { GraphHttpError };
+
+/**
+ * One-time, idempotent upgrade: encrypt Microsoft Graph tokens that were
+ * stored as plain text before encryption at rest. Each row is only rewritten
+ * if its tokens are unchanged since they were read, so a concurrent refresh
+ * is never overwritten. Returns how many users were upgraded.
+ */
+export async function encryptLegacyGraphTokens(): Promise<number> {
+  const { db } = await import("../db");
+  const { users } = await import("@shared/schema");
+  const { and, eq, isNull, or, sql } = await import("drizzle-orm");
+  const plain = (col: typeof users.graphAccessToken | typeof users.graphRefreshToken) => and(sql`${col} IS NOT NULL`, sql`${col} NOT LIKE 'v1:%'`);
+  const rows = await db.select({ id: users.id, access: users.graphAccessToken, refresh: users.graphRefreshToken })
+    .from(users).where(or(plain(users.graphAccessToken), plain(users.graphRefreshToken)));
+  let upgraded = 0;
+  for (const row of rows) {
+    const seal = (v: string | null) => (v && !v.startsWith("v1:") ? encryptSecret(v) : v);
+    const same = (col: typeof users.graphAccessToken | typeof users.graphRefreshToken, v: string | null) => (v === null ? isNull(col) : eq(col, v));
+    const result = await db.update(users)
+      .set({ graphAccessToken: seal(row.access), graphRefreshToken: seal(row.refresh) })
+      .where(and(eq(users.id, row.id), same(users.graphAccessToken, row.access), same(users.graphRefreshToken, row.refresh)))
+      .returning({ id: users.id });
+    upgraded += result.length;
+  }
+  return upgraded;
+}

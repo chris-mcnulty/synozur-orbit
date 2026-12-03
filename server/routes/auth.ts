@@ -12,6 +12,7 @@ import { verifyRecaptcha, checkSignupRateLimit, getClientIp, logAuditEvent, isRe
 import { consumeRateLimit, GLOBAL_TENANT, PASSWORD_RESET_RATE_LIMIT_PER_HOUR } from "../services/rate-limiter";
 import { createHash } from "crypto";
 import { providerAllowedForTenant } from "../auth/auth-policy";
+import { toPublicUser } from "../utils/public-user";
 
 export function registerAuthRoutes(app: Express) {
   
@@ -152,8 +153,7 @@ export function registerAuthRoutes(app: Express) {
       req.session.userId = user.id;
 
       // Don't send password back
-      const { password: _, ...userWithoutPassword } = user;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(user));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -191,8 +191,7 @@ export function registerAuthRoutes(app: Express) {
 
       req.session.userId = user.id;
 
-      const { password: _, ...userWithoutPassword } = user;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(user));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -400,8 +399,7 @@ export function registerAuthRoutes(app: Express) {
       return res.status(404).json({ error: "User not found" });
     }
 
-    const { password: _, ...userWithoutPassword } = user;
-    res.json(userWithoutPassword);
+    res.json(toPublicUser(user));
   });
 
   // Update user demographics (for SSO profile completion)
@@ -429,8 +427,7 @@ export function registerAuthRoutes(app: Express) {
         return res.status(404).json({ error: "User not found" });
       }
 
-      const { password: _, ...userWithoutPassword } = updatedUser;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(updatedUser));
     } catch (error: any) {
       console.error("Error updating user demographics:", error);
       res.status(500).json({ error: "Failed to update profile" });
@@ -491,8 +488,7 @@ export function registerAuthRoutes(app: Express) {
         return res.status(404).json({ error: "User not found" });
       }
 
-      const { password: _, ...userWithoutPassword } = updatedUser;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(updatedUser));
     } catch (error: any) {
       console.error("Error updating notification preferences:", error);
       res.status(500).json({ error: "Failed to update notification preferences" });

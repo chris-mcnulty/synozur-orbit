@@ -10,6 +10,7 @@ import { getManualActionUsageSummary, grantManualActionBonus } from "../services
 import { isLinkedInDirectPublishEnabled } from "../services/platform-credentials-service";
 import { normalizeToCanonicalDomain } from "../utils/url-normalization";
 import { REDIRECT_URI } from "../auth/msal-config";
+import { toPublicUser } from "../utils/public-user";
 
 export function registerTenantAdminRoutes(app: Express) {
   const resolveEntraConsentTenant = async (req: any, currentUser: any) => {
@@ -52,10 +53,7 @@ export function registerTenantAdminRoutes(app: Express) {
       const domain = user.email.split("@")[1];
       const members = await storage.getUsersByDomain(domain);
       
-      res.json(members.map(u => {
-        const { password: _, ...userWithoutPassword } = u;
-        return userWithoutPassword;
-      }));
+      res.json(members.map(u => toPublicUser(u)));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -154,8 +152,7 @@ export function registerTenantAdminRoutes(app: Express) {
       }
 
       const updated = await storage.updateUser(req.params.userId, { role });
-      const { password: _, ...userWithoutPassword } = updated;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(updated));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -201,8 +198,7 @@ export function registerTenantAdminRoutes(app: Express) {
       }
 
       const updated = await storage.updateUser(req.params.userId, { emailVerified });
-      const { password: _, ...userWithoutPassword } = updated;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(updated));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -523,8 +519,7 @@ export function registerTenantAdminRoutes(app: Express) {
         );
       }
 
-      const { password: _, ...userWithoutPassword } = newUser;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(newUser));
     } catch (error: any) {
       console.error("Entra provision error:", error);
       res.status(500).json({ error: error.message });
@@ -874,8 +869,7 @@ export function registerTenantAdminRoutes(app: Express) {
       // Set session
       req.session.userId = newUser.id;
 
-      const { password: _, ...userWithoutPassword } = newUser;
-      res.json(userWithoutPassword);
+      res.json(toPublicUser(newUser));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

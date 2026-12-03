@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { parseCSV } from "../client/src/lib/csv-export";
 import { classifyContactImport, initialContactImportMapping, summarizeContactImport } from "./contact-import";
 
@@ -68,9 +68,12 @@ describe("CSV protection parsing", () => {
     expect(()=>parseCSV(text)).toThrow();
   });
 });
-describe("original Wix export, aggregate-only reconciliation", () => {
+// The real customer export is deliberately never stored in the project (no
+// contact data in Git); this check runs only when someone supplies it locally.
+const WIX_EXPORT = "attached_assets/contacts_1793477821933.csv";
+describe.skipIf(!existsSync(WIX_EXPORT))("original Wix export, aggregate-only reconciliation", () => {
   it("reconciles 346 rows, the 266/80 historical split and all 37 subscribed validation risks", () => {
-    const rows=parseCSV(readFileSync("attached_assets/contacts_1793477821933.csv","utf8"));
+    const rows=parseCSV(readFileSync(WIX_EXPORT,"utf8"));
     const decisions=classifyContactImport({rows,mapping:initialContactImportMapping(Object.keys(rows[0]))});
     const buckets = { ready:0, unsubscribed:0, never:0, abuse:0, spamtrap:0, global:0, role:0, catchAll:0 };
     let datedRisk=0, subscribedRisk=0, catchAllBounces=0;

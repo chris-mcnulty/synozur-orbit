@@ -7,3 +7,6 @@ The user requires that database dumps, backups and import/export data files (CSV
 **Why:** two full production database dumps and a production CSV snapshot had been committed and synced to GitHub.
 
 **How to apply:** write generated data files only to ignored locations and delete them when done. Never use git add -f on them. Old pull-request refs on GitHub can still expose purged commits until GitHub Support removes them.
+
+Git LFS objects survive history rewrites: the August production `.sql` dump went through LFS, so GitHub keeps it until GitHub Support deletes the LFS object. Check `.gitattributes` for LFS rules before assuming a rewrite purged a large file.
+Credentials never reach the browser: user payloads go through the public-user helper, which drops the password and Microsoft Graph tokens; Graph tokens are encrypted at rest like other integration credentials.

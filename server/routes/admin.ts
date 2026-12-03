@@ -21,6 +21,7 @@ import { invalidateMarketStatusCache } from "../services/scheduled-jobs";
 import { validateCompetitorUrl, validateBlogUrl } from "../utils/url-validator";
 import { calculateBaselineScore, getCurrentWeeklyPeriod } from "../services/scoring-service";
 import { PUBLIC_TENANT_RATE_LIMIT_MAX } from "./product-feedback";
+import { toPublicUser } from "../utils/public-user";
 
 export function registerAdminRoutes(app: Express) {
   // ==================== GLOBAL SOCIAL OAUTH CREDENTIALS ====================
@@ -132,8 +133,7 @@ export function registerAdminRoutes(app: Express) {
         users = await storage.getUsersByDomain(tenantDomain);
       }
       
-      const usersWithoutPasswords = users.map(({ password, ...user }) => user);
-      res.json(usersWithoutPasswords);
+      res.json(users.map(u => toPublicUser(u)));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -1877,7 +1877,7 @@ export function registerAdminRoutes(app: Express) {
       }
 
       const users = await storage.getUsersByDomain(tenant.domain);
-      res.json({ ...tenant, users });
+      res.json({ ...tenant, users: users.map(u => toPublicUser(u)) });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -2054,10 +2054,7 @@ export function registerAdminRoutes(app: Express) {
       }
 
       const users = await storage.getUsersByDomain(tenant.domain);
-      res.json(users.map(u => {
-        const { password: _, ...userWithoutPassword } = u;
-        return userWithoutPassword;
-      }));
+      res.json(users.map(u => toPublicUser(u)));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

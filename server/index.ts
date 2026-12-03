@@ -325,6 +325,14 @@ app.use((req, res, next) => {
   // Backfill organizations for existing competitors/baselines
   if (!verificationStartup) storage.backfillOrganizations().catch(err => console.error("[Startup] Organization backfill error:", err));
   
+  // Encrypt any Microsoft Graph tokens still stored as plain text.
+  if (!verificationStartup) {
+    import("./services/planner-graph-client")
+      .then(({ encryptLegacyGraphTokens }) => encryptLegacyGraphTokens())
+      .then((n) => { if (n > 0) console.log(`[Startup] Encrypted Microsoft Graph tokens for ${n} user(s)`); })
+      .catch(err => console.error("[Startup] Graph token encryption error:", err));
+  }
+
   // Recover stuck "generating" briefings from previous server restarts
   if (!verificationStartup) storage.recoverStuckBriefings().catch(err => console.error("[Startup] Briefing recovery error:", err));
 
