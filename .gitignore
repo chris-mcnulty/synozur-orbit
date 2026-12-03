@@ -10,3 +10,21 @@ playwright-report/
 backups/
 recovery-private/
 /generated-artifacts/
+
+# Never commit database dumps, backups or data import/export files.
+*_database_dump_*
+*.dump
+*.pgdump
+*.bak
+*.backup
+*.sql.gz
+*.sql.zip
+/*.sql
+*.csv
+*.tsv
+*.xlsx
+*.xls
+prod-snapshot*/
+*-export*.json
+*_export*.json
+attached_assets/
