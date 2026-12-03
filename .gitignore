@@ -28,3 +28,9 @@ prod-snapshot*/
 *-export*.json
 *_export*.json
 attached_assets/
+*.pg_dump
+*.dump.gz
+*.sql.bz2
+*.sql.xz
+*.sql.zst
+prod-snapshot*.zip
