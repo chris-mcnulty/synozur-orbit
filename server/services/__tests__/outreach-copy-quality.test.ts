@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../ai-provider", () => ({ completeForFeature: vi.fn() }));
 import { completeForFeature } from "../ai-provider";
-import { ensureOutreachCopyQuality } from "../outreach-copy-quality";
+import { ensureOutreachCopyQuality, repairFactProblem } from "../outreach-copy-quality";
 import { COMPOSER_SYSTEM_PROMPT } from "../outreach-composer-core";
 import { findOutreachWritingViolations } from "../outreach-writing-rules";
 
@@ -38,14 +38,25 @@ describe("outreach generation writing gate", () => {
     ["malformed output", { text: "Try again", usage: {} }],
     ["overlong subject", response("x".repeat(81), clean.body)],
     ["overlong body", response(clean.subject, clean.body + "x".repeat(1501))],
-  ])("rejects %s without another attempt", async (_, reply) => {
+  ])("keeps the original draft with review warnings when the repair is unusable: %s", async (_, reply) => {
     vi.mocked(completeForFeature).mockResolvedValue(reply as any);
-    await expect(ensureOutreachCopyQuality({ ...options, draft: dirty })).rejects.toThrow("Nothing was saved or sent");
+    const result = await ensureOutreachCopyQuality({ ...options, draft: dirty });
+    expect(result.draft).toEqual({ subject: "Tuesday, meeting", body: dirty.body });
+    expect(result.warnings).toEqual(["generic outreach opener"]);
+    expect(result.overLength).toBe(false);
     expect(completeForFeature).toHaveBeenCalledOnce();
   });
-  it("fails explicitly when repair is unavailable", async () => {
+  it("keeps the original draft with review warnings when repair is unavailable", async () => {
     vi.mocked(completeForFeature).mockRejectedValue(new Error("offline"));
-    await expect(ensureOutreachCopyQuality({ ...options, draft: dirty })).rejects.toMatchObject({ code: "OUTREACH_INVALID_DRAFT" });
+    const result = await ensureOutreachCopyQuality({ ...options, draft: dirty });
+    expect(result.draft.body).toBe(dirty.body);
+    expect(result.warnings).toEqual(["generic outreach opener"]);
+  });
+  it("reports length as a review warning when it can't be fixed", async () => {
+    vi.mocked(completeForFeature).mockRejectedValue(new Error("offline"));
+    const result = await ensureOutreachCopyQuality({ ...options, draft: { ...clean, body: clean.body + "x".repeat(1501) } });
+    expect(result.overLength).toBe(true);
+    expect(result.warnings).toEqual([expect.stringMatching(/^body is \d+ characters; the email limit is 1500$/)]);
   });
   it("can compress an overlong email and remove repeated facts without changing their values", async () => {
     vi.mocked(completeForFeature).mockResolvedValue(response(clean.subject, clean.body));
@@ -60,9 +71,27 @@ describe("outreach generation writing gate", () => {
     expect(findOutreachWritingViolations("Hi Ben,\nWhat if I told you this changes everything?")).toContain("what-if opener");
     expect(findOutreachWritingViolations("Hi Ben,\nWe discussed robust regression. Are you free Tuesday?")).toEqual([]);
   });
-  it("rejects a changed URL", async () => {
+  it("discards a repair that changes a URL", async () => {
     vi.mocked(completeForFeature).mockResolvedValue(response(clean.subject, clean.body + "\nhttps://wrong.example"));
-    await expect(ensureOutreachCopyQuality({ ...options, draft: { ...dirty, body: dirty.body + "\nhttps://right.example" } })).rejects.toThrow();
+    const result = await ensureOutreachCopyQuality({ ...options, draft: { ...dirty, body: dirty.body + "\nhttps://right.example" } });
+    expect(result.draft.body).toContain("https://right.example");
+    expect(result.draft.body).not.toContain("https://wrong.example");
+  });
+  it("lets a repair drop a minor figure but never a date, time or link, or add a figure", () => {
+    const original = { subject: "Tuesday", body: "Hi Ben, we cut onboarding time 40% for a 300-person firm. Free at 10 on Tuesday, March 3? https://x.example/a" };
+    const dropped = { subject: "Tuesday", body: "Hi Ben, we cut onboarding time sharply for a mid-size firm. Free at 10 on Tuesday, March 3? https://x.example/a" };
+    expect(repairFactProblem(original, dropped)).toBeNull();
+    expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("March 3", "March 4") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("at 10 on ", "") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("https://x.example/a", "") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("sharply", "by 45%") })).toMatch(/introduced or changed/);
+    expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("sharply", "by 4%") })).toMatch(/introduced or changed/);
+  });
+  it("treats a link or quotation whose letter case changed as changed, but not a weekday or am/pm", () => {
+    const original = { subject: "Tuesday", body: `Hi Ben, "Data Is A Team Sport" is here: https://x.example/AbC?token=XyZ. Free Tuesday at 3 PM?` };
+    expect(repairFactProblem(original, { ...original, body: original.body.replace("AbC?token=XyZ", "abc?token=xyz") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...original, body: original.body.replace("Data Is A Team Sport", "data is a team sport") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...original, body: original.body.replace("Tuesday at 3 PM", "tuesday at 3 pm") })).toBeNull();
   });
   it("supports LinkedIn without introducing a subject or CTA", async () => {
     vi.mocked(completeForFeature).mockResolvedValue({

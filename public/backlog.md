@@ -703,6 +703,17 @@ These candidates are logged for consideration and are not committed to a quarter
 - [ ] Review pending drafts one company at a time
 **Effort**: Medium-High
 
+#### Outreach Drafting at Volume
+**Status**: First release implemented; follow-ups proposed (not committed to a date)
+**Why**: Sellers often send the same message to many people and want each version to sound personal. Drafting one person at a time took too many clicks and stopped on harmless style issues.
+- [x] Fewer failed drafts: ordinary sales phrasing ("I can't help but notice…") is no longer read as an AI refusal; style and length issues become review flags on the best draft instead of failing it; a repair is discarded if it drops or changes a link, date, time, figure or quote
+- [x] The context review only opens when there is history or a hold to review
+- [x] One message, many people (Prospects tab): write a base message once and draft a personal version for up to 50 selected people, each through the normal checks (holds, opt-outs, suppression, context review, monthly allowance); people with correspondence are reviewed before they're included
+- [x] Batch review: base message beside each version, edit in place, approve selected into Outlook drafts (never sent automatically), and draft the people who failed again
+- [ ] Pre-draft the next due follow-up for people who haven't replied
+- [ ] Log approved outreach to HubSpot as an email engagement on the contact, not only a note
+**Effort**: Medium
+
 ### Website Integration
 
 #### Published-Content Round-Trip from Website MCP

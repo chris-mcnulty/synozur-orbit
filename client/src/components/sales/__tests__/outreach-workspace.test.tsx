@@ -26,9 +26,9 @@ function setup(element: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(<QueryClientProvider client={qc}>{element}</QueryClientProvider>);
 }
-function Gate({ fingerprint }: { fingerprint?: string }) {
+function Gate({ fingerprint, forceReview }: { fingerprint?: string; forceReview?: boolean }) {
   const gate = useOutreachPreflight("scope");
-  return <><button onClick={() => { void gate.confirm({ id: "person-1", name: "Maya Chen" }, fingerprint).then(generated).catch(() => {}); }}>Compose</button>{gate.dialog(true)}</>;
+  return <><button onClick={() => { void gate.confirm({ id: "person-1", name: "Maya Chen" }, fingerprint, { forceReview }).then(generated).catch(() => {}); }}>Compose</button>{gate.dialog(true)}</>;
 }
 beforeEach(() => {
   current = context();
@@ -54,6 +54,27 @@ describe("relationship-aware outreach workspace", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
     fireEvent.click(confirm);
     await waitFor(() => expect(generated).toHaveBeenCalledWith("version-1"));
+  });
+  it("confirms a contact with no history or hold without opening review", async () => {
+    current = { ...context(), activities: [], recentActivity: false, messagingGroup: "customer", fingerprint: "quiet-1" };
+    setup(<Gate />);
+    fireEvent.click(screen.getByText("Compose"));
+    await waitFor(() => expect(generated).toHaveBeenCalledWith("quiet-1"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("still opens review for a held contact with no history", async () => {
+    current = { ...context(), activities: [], recentActivity: false, hold: true };
+    setup(<Gate />);
+    fireEvent.click(screen.getByText("Compose"));
+    await screen.findByText("Outreach is on hold.");
+    expect(generated).not.toHaveBeenCalled();
+  });
+  it("opens review when explicitly forced, even with nothing recorded", async () => {
+    current = { ...context(), activities: [], recentActivity: false, fingerprint: "quiet-2" };
+    setup(<Gate forceReview />);
+    fireEvent.click(screen.getByText("Compose"));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm & generate draft" }));
+    await waitFor(() => expect(generated).toHaveBeenCalledWith("quiet-2"));
   });
   it("blocks held contacts even with an earlier supplied fingerprint", async () => {
     current.hold = true;

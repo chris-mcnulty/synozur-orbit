@@ -10,7 +10,7 @@ describe("bounded outreach generation", () => {
     const confirm = vi.fn().mockResolvedValueOnce("initial").mockResolvedValueOnce("refreshed");
     const generate = vi.fn().mockRejectedValueOnce(conflict()).mockResolvedValueOnce("draft");
     await expect(generateWithOutreachReview({ confirm, generate, fingerprint: "previous" })).resolves.toBe("draft");
-    expect(confirm.mock.calls).toEqual([["previous"], []]);
+    expect(confirm.mock.calls).toEqual([["previous"], [undefined, { forceReview: true }]]);
     expect(generate.mock.calls).toEqual([["initial"], ["refreshed"]]);
   });
   it("stops after a repeated conflict instead of creating an infinite review/retry loop", async () => {

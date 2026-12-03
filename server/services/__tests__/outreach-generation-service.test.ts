@@ -51,16 +51,52 @@ describe("bounded fresh outreach generation", () => {
     expect((await generateVerifiedOutreachDraft(opts)).draft.body).toBe(body);
     expect(completeForFeature).toHaveBeenCalledTimes(3);
   });
-  it("fails closed at its attempt limit with a diagnostic reference, not a missing-facts request", async () => {
+  it("returns the best draft with a length warning at its attempt limit instead of failing", async () => {
     const overlong = completion(`===SUBJECT===\nMeet Tuesday?\n===BODY===\n${body}\n${"Too much filler. ".repeat(150)}`);
     vi.mocked(completeForFeature).mockResolvedValue(overlong);
+    const result = await generateVerifiedOutreachDraft(opts);
+    expect(result.draft.body).toContain(body);
+    expect(result.warnings).toEqual([expect.stringMatching(/^body is \d+ characters; the email limit is 1500$/)]);
+    expect(completeForFeature).toHaveBeenCalledTimes(3);
+  });
+  it("keeps the best draft, with its length warning, when the optional fresh attempt fails", async () => {
+    const overlong = completion(`===SUBJECT===\nMeet Tuesday?\n===BODY===\n${body}\n${"Too much filler. ".repeat(150)}`);
+    vi.mocked(completeForFeature).mockResolvedValueOnce(overlong).mockResolvedValueOnce(overlong)
+      .mockRejectedValueOnce(new Error("provider timeout"));
+    const result = await generateVerifiedOutreachDraft(opts);
+    expect(result.draft.body).toContain(body);
+    expect(result.warnings).toEqual([expect.stringMatching(/the email limit is 1500$/)]);
+    expect(completeForFeature).toHaveBeenCalledTimes(3);
+  });
+  it("still reports a provider failure when there is no draft to keep", async () => {
+    vi.mocked(completeForFeature).mockRejectedValueOnce(new Error("provider timeout"));
+    await expect(generateVerifiedOutreachDraft(opts)).rejects.toThrow("provider timeout");
+  });
+  it("sends style problems the repair couldn't fix to review without regenerating", async () => {
+    const opener = completion(`===SUBJECT===\nMeet Tuesday?\n===BODY===\nI hope this finds you well.\n${body}`);
+    vi.mocked(completeForFeature).mockResolvedValue(opener);
+    const result = await generateVerifiedOutreachDraft(opts);
+    expect(result.draft.body).toBe(`I hope this finds you well.\n${body}`);
+    expect(result.warnings).toEqual(["generic outreach opener"]);
+    expect(completeForFeature).toHaveBeenCalledTimes(2);
+  });
+  it("does not mistake ordinary sales phrasing for an assistant refusal", async () => {
+    const copy = "Hi Alex,\nI can't help but notice the 4,000-seat rollout. We won't create another dashboard; we can't provide value if nobody uses it.\nChris";
+    vi.mocked(completeForFeature).mockResolvedValue(completion(`===SUBJECT===\nYour rollout\n===BODY===\n${copy}`));
+    const result = await generateVerifiedOutreachDraft(opts);
+    expect(result.draft.body).toBe(copy);
+    expect(result.warnings).toEqual([]);
+    expect(completeForFeature).toHaveBeenCalledOnce();
+  });
+  it("fails closed with a diagnostic reference when no complete draft is produced", async () => {
+    vi.mocked(completeForFeature).mockResolvedValue(completion("Missing envelope"));
     const error = await generateVerifiedOutreachDraft(opts).catch(error => error);
     expect(error.code).toBe("OUTREACH_INVALID_DRAFT");
     expect(error.questions).toEqual([]);
     expect(error.message).toContain("no additional facts are required");
     expect(error.message).toMatch(/diagnostic reference: [a-f0-9-]{36}/);
     expect(error.message).not.toContain("Add any missing facts");
-    expect(completeForFeature).toHaveBeenCalledTimes(3);
+    expect(completeForFeature).toHaveBeenCalledTimes(2);
   });
   it.each([
     "===NEEDS_INPUT===\nWhich of the two conflicting event dates is correct?",

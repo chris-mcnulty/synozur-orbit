@@ -20,13 +20,19 @@ export function useOutreachPreflight(scope: string) {
     pending.current = null;
     setRequest(null);
   }, [scope]);
-  async function confirm(contact: Contact, suppliedFingerprint?: string): Promise<string> {
+  async function confirm(contact: Contact, suppliedFingerprint?: string, options: { forceReview?: boolean } = {}): Promise<string> {
     const requestScope = currentScope.current;
-    // Retries may reuse an acknowledged snapshot, but only after checking it is current.
-    if (suppliedFingerprint) {
-      const context = await fetchOutreachContext(contact.id);
+    // Retries may reuse an acknowledged snapshot, but only after checking it is
+    // current. A contact with no hold and no recorded history has nothing to
+    // review, so its current snapshot is confirmed without opening the dialog.
+    // A forced review (after a context conflict) and any failure to load the
+    // context always fall through to the dialog.
+    if (!options.forceReview) {
+      const context = await fetchOutreachContext(contact.id).catch(() => null);
       if (requestScope !== currentScope.current) throw new OutreachPreflightCancelled();
-      if (context.fingerprint === suppliedFingerprint && !context.hold) return suppliedFingerprint;
+      if (context && !context.hold) {
+        if (suppliedFingerprint ? context.fingerprint === suppliedFingerprint : context.activities.length === 0) return context.fingerprint;
+      }
     }
     return new Promise((resolve, reject) => {
       if (requestScope !== currentScope.current) { reject(new OutreachPreflightCancelled()); return; }
