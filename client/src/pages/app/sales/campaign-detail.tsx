@@ -50,6 +50,7 @@ import NewProspectDialog from "@/components/sales/new-prospect-dialog";
 import QuickCommunicationLog, { ExternalCommunicationBadge, type ExternalActivitySummary } from "@/components/sales/quick-communication-log";
 import BulkMessagingEditor from "@/components/sales/bulk-messaging-editor";
 import BulkCampaignRemoval from "@/components/sales/bulk-campaign-removal";
+import BatchCompose from "@/components/sales/batch-compose";
 import RemovedCampaignContacts from "@/components/sales/removed-campaign-contacts";
 import CampaignMessagingBriefs from "@/components/sales/campaign-messaging-briefs";
 import { OutreachPreflightCancelled, useOutreachPreflight } from "@/components/sales/outreach-preflight";
@@ -310,7 +311,7 @@ interface MarketingTouch {
 }
 
 interface ComplianceFlag {
-  kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link";
+  kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link" | "writing";
   detail: string;
 }
 interface Compliance {
@@ -1104,7 +1105,7 @@ export default function OutreachCampaignDetailPage() {
       setOutreachBlocked(null);
       return generateWithOutreachReview({
         fingerprint: vars.contextFingerprint,
-        confirm: (fingerprint) => outreachPreflight.confirm(vars.prospect, fingerprint),
+        confirm: (fingerprint, options) => outreachPreflight.confirm(vars.prospect, fingerprint, options),
         generate: async (fingerprint) => {
           vars.contextFingerprint = fingerprint;
           const res = await apiRequest("POST", `/api/sales-outreach/prospects/${vars.prospect.id}/compose`, {
@@ -1883,6 +1884,8 @@ export default function OutreachCampaignDetailPage() {
                 }}
                 onClear={clearPeopleFilters} uniqueCount={classification.filteredPeople.length}
                 membershipCount={classification.membershipCount} />
+              {canEditOutreach && <BatchCompose key={composeScope} campaignId={id} selectedIds={classification.selectedIds}
+                channels={composeChannels} canEdit={canEditOutreach} onChanged={() => queryClient.invalidateQueries({ queryKey: prospectsKey })} />}
               {classification.canEdit && <BulkMessagingEditor key={JSON.stringify([classification.selectionScope, classification.selectedIds])}
                 campaignId={id} selectedIds={classification.selectedIds} canEdit={classification.canEdit} onSaved={classification.clearSelection} />}
               <BulkCampaignRemoval campaignId={id} selectedIds={classification.selectedIds}

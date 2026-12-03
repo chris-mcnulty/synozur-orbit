@@ -5540,7 +5540,7 @@ export const prospects = pgTable("prospects", {
 /** Compliance / AI-cliché scan result attached to a generated draft. */
 export interface OutreachComplianceFlags {
   pass: boolean;
-  flags: { kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link"; detail: string }[];
+  flags: { kind: "cliche" | "banned_phrase" | "suppression" | "self_email" | "can_spam" | "collateral_link" | "writing"; detail: string }[];
   suggestedFixes?: string[];
 }
 
@@ -5599,11 +5599,51 @@ export const outreachTouches = pgTable("outreach_touches", {
   generatedAt: timestamp("generated_at").notNull().defaultNow(),
   approvedBy: varchar("approved_by").references(() => users.id, { onDelete: "set null" }),
   sentAt: timestamp("sent_at"),
+  // The batch this draft was written in, from one base message (null = single draft).
+  batchId: varchar("batch_id").references((): AnyPgColumn => outreachBatches.id, { onDelete: "set null" }),
 }, (table) => ({
   prospectIdx: index("outreach_touches_prospect_idx").on(table.prospectId),
+  batchIdx: index("outreach_touches_batch_idx").on(table.batchId),
   campaignStatusIdx: index("outreach_touches_campaign_status_idx").on(table.campaignId, table.status),
   tenantCampaignStatusIdx: index("outreach_touches_tenant_campaign_status_idx").on(table.tenantDomain, table.campaignId, table.status),
 }));
+
+// One base message adapted for several people in a campaign. Each person's
+// version is an ordinary pending draft (outreach_touches.batch_id); nothing is
+// approved or sent by the batch itself.
+export type OutreachBatchItemStatus = "queued" | "drafting" | "drafted" | "failed" | "skipped";
+export interface OutreachBatchItem {
+  prospectId: string;
+  name: string;
+  status: OutreachBatchItemStatus;
+  /** The context snapshot the seller confirmed for this person, if any. */
+  contextFingerprint?: string | null;
+  touchId?: string | null;
+  /** Why the person wasn't drafted; for the seller only, never a recipient draft. */
+  error?: string | null;
+  code?: string | null;
+}
+export const outreachBatches = pgTable("outreach_batches", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  campaignId: varchar("campaign_id").notNull().references(() => outreachCampaigns.id, { onDelete: "cascade" }),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  channel: text("channel").notNull().default("email"), // OutreachChannel
+  linkedinFormat: text("linkedin_format"), // LinkedInFormat | null
+  intent: text("intent"), // OutreachIntent | null
+  baseSubject: text("base_subject"),
+  baseBody: text("base_body").notNull(),
+  // Optional seller direction on how much and what to personalize.
+  guidance: text("guidance"),
+  items: jsonb("items").$type<OutreachBatchItem[]>().notNull().default(sql`'[]'::jsonb`),
+  status: text("status").notNull().default("running"), // running | completed
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  completedAt: timestamp("completed_at"),
+}, (table) => ({
+  tenantCampaignIdx: index("outreach_batches_tenant_campaign_idx").on(table.tenantDomain, table.campaignId, table.createdAt),
+}));
+export type OutreachBatch = typeof outreachBatches.$inferSelect;
 
 export type OutreachResourceType = "product_info" | "scheduler" | "event_details" | "case_study" | "other";
 

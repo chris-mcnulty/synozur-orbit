@@ -57,7 +57,10 @@ import { withAdvisory } from "../services/outreach-collateral-core";
 import { OutreachComposeError, assertOutreachDraftContent } from "../services/outreach-draft-outcome";
 import { MeetingError, validateMeetingApproval } from "../services/conference-meetings-service";
 import { sharpenContent } from "../services/copywriter-service";
-import { scanCompliance } from "../services/compliance-core";
+import { scanCompliance, withWritingWarnings } from "../services/compliance-core";
+import { outreachWritingIssues } from "../services/outreach-copy-quality";
+import { MAX_BATCH_SIZE, previewBatchSchema, startBatchSchema } from "../services/outreach-batch-core";
+import { getBatch, listBatches, OutreachBatchError, previewBatch, startBatch } from "../services/outreach-batch-service";
 import { createOutlookDraft, OutlookDraftError } from "../services/outlook-draft-service";
 import { outreachEmailHtml } from "../services/outreach-email-html";
 import { buildPlannerConsentUrl, MAIL_SCOPES } from "../services/planner-graph-client";
@@ -989,8 +992,11 @@ export function registerSalesOutreachRoutes(app: Express) {
 
       const prospect = await getProspectWithContact(touch.prospectId);
       const cc = await loadComplianceContext(ctx.tenantDomain, touch.voiceProfileId);
-      // Same checks as when the draft was written, including the collateral link.
-      const compliance = withAdvisory(scanCompliance({
+      // Same checks as when the draft was written, including the collateral
+      // link and the advisory writing check, so flags match the edited text.
+      const writing = outreachWritingIssues({ subject: subject ?? null, body: body ?? "" }, touch.channel as OutreachChannel,
+        isLinkedInFormat(touch.linkedinFormat) ? touch.linkedinFormat : null);
+      const compliance = withWritingWarnings(withAdvisory(scanCompliance({
         channel: touch.channel as OutreachChannel,
         subject,
         body: body ?? "",
@@ -998,7 +1004,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         suppressedEmails: cc.suppressedEmails,
         ownDomains: cc.ownDomains,
         forbiddenPhrases: cc.forbidden,
-      }), await collateralLinkAdvisory(touch, body ?? "", requestPublicBaseUrl(req)));
+      }), await collateralLinkAdvisory(touch, body ?? "", requestPublicBaseUrl(req))), writing.warnings);
 
       const [updated] = await db
         .update(outreachTouches)
@@ -1055,31 +1061,29 @@ export function registerSalesOutreachRoutes(app: Express) {
 
   // Approve a draft → create it in the seller's Outlook Drafts (human sends).
   // LinkedIn has no send API yet, so it's marked approved as copy-assist.
-  app.post("/api/sales-outreach/touches/:id/approve", async (req, res) => {
-    try {
-      if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
-      const ctx = await getRequestContext(req);
-
-      const [touch] = await db.select().from(outreachTouches).where(eq(outreachTouches.id, req.params.id));
+  // Shared by single approval and "Approve selected", so both run every check.
+  type ApproveOutcome = { status: number; body: Record<string, any> };
+  async function approveTouch(ctx: Awaited<ReturnType<typeof getRequestContext>>, touchId: string): Promise<ApproveOutcome> {
+      const [touch] = await db.select().from(outreachTouches).where(eq(outreachTouches.id, touchId));
       if (!touch || touch.tenantDomain !== ctx.tenantDomain) {
-        return res.status(404).json({ error: "Touch not found" });
+        return { status: 404, body: { error: "Touch not found" } };
       }
       if (touch.status !== "draft_pending_approval") {
-        return res.status(409).json({ error: "Draft is not pending approval." });
+        return { status: 409, body: { error: "Draft is not pending approval." } };
       }
       // Also stop assistant notes saved by older versions before any ledger
       // claim, Outlook draft creation, or LinkedIn delivery is attempted.
       try {
         assertOutreachDraftContent(touch.body ?? "", touch.subject);
       } catch (err) {
-        if (err instanceof OutreachComposeError) return res.status(422).json({ error: err.message, code: err.code, questions: err.questions });
+        if (err instanceof OutreachComposeError) return { status: 422, body: { error: err.message, code: err.code, questions: err.questions } };
         throw err;
       }
 
       // Compliance hard blockers (suppression / self-email) cannot be approved.
       const flags = touch.complianceFlags;
       if (flags && flags.pass === false) {
-        return res.status(422).json({ error: "Resolve compliance blockers before approving.", flags });
+        return { status: 422, body: { error: "Resolve compliance blockers before approving.", flags } };
       }
 
       const prospect = await getProspectWithContact(touch.prospectId);
@@ -1090,7 +1094,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         await outreachContextPerson(ctx.tenantDomain, touch.prospectId, ctx.marketId);
         await validateOutreachContext(ctx.tenantDomain, touch.prospectId, touch.outreachContext);
       } catch (error) {
-        if (error instanceof OutreachContextError) return res.status(error.status).json({ error: error.message, code: error.code });
+        if (error instanceof OutreachContextError) return { status: error.status, body: { error: error.message, code: error.code } };
         throw error;
       }
       const meetingCampaign = prospect ? await getCampaign(ctx.tenantDomain, prospect.campaignId) : undefined;
@@ -1098,9 +1102,9 @@ export function registerSalesOutreachRoutes(app: Express) {
         try {
           await validateMeetingApproval(ctx.tenantDomain, touch.prospectId, touch.meetingContext, touch.generatedAt);
         } catch (error) {
-          return res.status(error instanceof MeetingError ? error.status : 409).json({
+          return { status: error instanceof MeetingError ? error.status : 409, body: {
             error: error instanceof Error ? error.message : "Review the meeting context before approving.",
-          });
+          } };
         }
       }
       const decision = await assertApprovalAllowed(
@@ -1109,22 +1113,22 @@ export function registerSalesOutreachRoutes(app: Express) {
         domainOf(prospect?.email),
       );
       if (!decision.allowed) {
-        return res.status(423).json({ error: decision.reason, code: "cap_reached" });
+        return { status: 423, body: { error: decision.reason, code: "cap_reached" } };
       }
 
       // Fail closed: never approve (and draft) an email touch without a
       // recipient — the contact's email may have been cleared since compose.
       if (touch.channel === "email" && !prospect?.email) {
-        return res.status(422).json({
+        return { status: 422, body: {
           error: "Prospect has no email address — add one before approving this email touch.",
           code: "missing_recipient",
-        });
+        } };
       }
       if (touch.channel === "linkedin" && !prospect?.linkedinUrl?.trim()) {
-        return res.status(422).json({
+        return { status: 422, body: {
           error: "Prospect has no LinkedIn profile URL — add one before approving this LinkedIn touch.",
           code: "missing_recipient",
-        });
+        } };
       }
 
       let outlookDraftId: string | null = null;
@@ -1144,7 +1148,7 @@ export function registerSalesOutreachRoutes(app: Express) {
           webLink = draft.webLink;
         } catch (err) {
           if (err instanceof OutlookDraftError) {
-            return res.status(409).json({ error: err.message, code: err.code });
+            return { status: 409, body: { error: err.message, code: err.code } };
           }
           throw err;
         }
@@ -1232,11 +1236,102 @@ export function registerSalesOutreachRoutes(app: Express) {
         }
       }
 
-      res.json({ touch: updated, webLink, deliveryNote });
+      return { status: 200, body: { touch: updated, webLink, deliveryNote } };
+  }
+
+  app.post("/api/sales-outreach/touches/:id/approve", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
+      const ctx = await getRequestContext(req);
+      const outcome = await approveTouch(ctx, req.params.id);
+      res.status(outcome.status).json(outcome.body);
     } catch (err: any) {
       console.error("[sales-outreach:approve]", err);
       res.status(500).json({ error: err.message || "Failed to approve draft" });
     }
+  });
+
+  // Approve several reviewed drafts in order (e.g. from a batch). Each goes
+  // through approveTouch, one at a time, so caps are counted from the ledger
+  // as each draft is approved; one failure never stops the rest.
+  app.post("/api/sales-outreach/touches/approve-batch", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
+      const ctx = await getRequestContext(req);
+      const parsed = z.object({
+        touchIds: z.array(z.string().min(1).max(100)).min(1).max(MAX_BATCH_SIZE)
+          .refine((ids) => new Set(ids).size === ids.length, "Each draft can appear only once."),
+      }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Select drafts to approve." });
+      const results: { touchId: string; ok: boolean; status: number; error?: string; code?: string; webLink?: string; deliveryNote?: string }[] = [];
+      for (const touchId of parsed.data.touchIds) {
+        try {
+          const { status, body } = await approveTouch(ctx, touchId);
+          results.push({ touchId, ok: status < 300, status, error: body.error, code: body.code, webLink: body.webLink, deliveryNote: body.deliveryNote });
+        } catch (err: any) {
+          console.error("[sales-outreach:approve-batch]", touchId, err);
+          results.push({ touchId, ok: false, status: 500, error: "Approval failed. Try this draft again." });
+        }
+      }
+      res.json({ results, approved: results.filter((r) => r.ok).length });
+    } catch (err: any) {
+      console.error("[sales-outreach:approve-batch]", err);
+      res.status(500).json({ error: err.message || "Failed to approve drafts" });
+    }
+  });
+
+  // ── Batch drafting: one base message, a version for each selected person ──
+
+  const batchError = (res: any, err: any, label: string) => {
+    if (err instanceof OutreachBatchError || err instanceof OutreachContextError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
+    if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues[0]?.message ?? "Invalid request." });
+    console.error(`[sales-outreach:${label}]`, err);
+    return res.status(500).json({ error: err?.message || "Batch drafting failed" });
+  };
+
+  // Who can be drafted, who needs their correspondence reviewed first, and who can't (and why).
+  app.post("/api/sales-outreach/campaigns/:id/batches/preview", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "outreachComposer"))) return;
+      const ctx = await getRequestContext(req);
+      const input = previewBatchSchema.parse(req.body);
+      res.json(await previewBatch(ctx, req.params.id, input.prospectIds, input.channel));
+    } catch (err) { batchError(res, err, "batch-preview"); }
+  });
+
+  // Start drafting in the background. Each draft is metered like a single compose.
+  app.post("/api/sales-outreach/campaigns/:id/batches", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "outreachComposer"))) return;
+      const ctx = await getRequestContext(req);
+      const input = startBatchSchema.parse(req.body);
+      const batch = await startBatch(ctx, req.params.id, input, {
+        publicBaseUrl: requestPublicBaseUrl(req),
+        logUsage: ({ provider, model, inputTokens, outputTokens, batchId }) => logAiUsage(
+          { tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, userId: ctx.userId }, "generateOutreachDraft", provider, model,
+          { input_tokens: inputTokens, output_tokens: outputTokens }, undefined, { batchId }),
+      });
+      res.status(202).json({ id: batch.id });
+    } catch (err) { batchError(res, err, "batch-start"); }
+  });
+
+  app.get("/api/sales-outreach/campaigns/:id/batches", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
+      const ctx = await getRequestContext(req);
+      res.json(await listBatches(ctx, req.params.id));
+    } catch (err) { batchError(res, err, "batch-list"); }
+  });
+
+  // Progress, each person's outcome, and the drafts to review.
+  app.get("/api/sales-outreach/batches/:id", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
+      const ctx = await getRequestContext(req);
+      res.json(await getBatch(ctx, req.params.id));
+    } catch (err) { batchError(res, err, "batch-get"); }
   });
 
   // LinkedIn capability status (which backend serves posting/messaging).

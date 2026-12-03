@@ -280,7 +280,7 @@ export default function ConferenceMeetings({ campaignId, selectedContactId, onSe
       if (!selectedContact) throw new Error("Choose a contact first.");
       return generateWithOutreachReview({
         fingerprint: acknowledgedContext.current?.contactId === activeId ? acknowledgedContext.current.fingerprint : undefined,
-        confirm: (fingerprint) => outreachPreflight.confirm(selectedContact, fingerprint),
+        confirm: (fingerprint, options) => outreachPreflight.confirm(selectedContact, fingerprint, options),
         generate: async (contextFingerprint) => {
           acknowledgedContext.current = { contactId: activeId, fingerprint: contextFingerprint };
           const res = await apiRequest("POST", contactPath("/draft"), { channel: draftChannel, additionalContext, contextFingerprint });

@@ -35,6 +35,7 @@ import { loadStrategicContext, formatStrategicContextForPrompt } from "./strateg
 import {
   buildComposePrompt,
   eventSessionsForSender,
+  type BaseMessage,
 } from "./outreach-composer-core";
 import {
   assetLinkUrl, DELIVERED_TOUCH_STATUSES, isHostedFile, missingCollateralLinkFlag, pickCollateral, shareableLink, withAdvisory,
@@ -42,7 +43,7 @@ import {
 } from "./outreach-collateral-core";
 import { nextComposeStep, STEP_DONE_TOUCH_STATUSES } from "./cadence-core";
 import { getOrCreateAssetLink, prospectAssetOpens } from "./outreach-asset-links-service";
-import { scanCompliance, type ComplianceResult } from "./compliance-core";
+import { scanCompliance, withWritingWarnings, type ComplianceResult } from "./compliance-core";
 import { generateVerifiedOutreachDraft } from "./outreach-generation-service";
 import { OutreachContextError, outreachCompositionContext, validateOutreachContext } from "./outreach-context-service";
 import type { LinkedInFormat, OutreachIntent } from "@shared/linkedin-outreach";
@@ -63,6 +64,20 @@ export interface ComposeTouchOptions {
   collateral?: CollateralChoice;
   /** Public base URL for the person's own collateral links (e.g. https://orbit.example.com). */
   publicBaseUrl?: string;
+  /** A seller-written message to adapt for this person (batch drafting). */
+  baseMessage?: BaseMessage | null;
+  /** The batch this draft belongs to. */
+  batchId?: string | null;
+  /** Campaign-wide lookups shared across one batch, so each is loaded once. */
+  cache?: ComposeCache;
+}
+
+/** Memo of campaign-wide compose inputs, keyed by what they depend on. */
+export type ComposeCache = Map<string, Promise<unknown>>;
+function shared<T>(cache: ComposeCache | undefined, key: string, load: () => Promise<T>): Promise<T> {
+  if (!cache) return load();
+  if (!cache.has(key)) cache.set(key, load().catch((error) => { cache.delete(key); throw error; }));
+  return cache.get(key) as Promise<T>;
 }
 
 export interface ComposeTouchResult {
@@ -252,7 +267,8 @@ export async function composeTouch(
   const intent: OutreachIntent = opts.intent ?? "outreach";
 
   const steps = campaign.cadenceTemplateId
-    ? await db.select().from(cadenceSteps).where(eq(cadenceSteps.templateId, campaign.cadenceTemplateId))
+    ? await shared<(typeof cadenceSteps.$inferSelect)[]>(opts.cache, `steps:${campaign.cadenceTemplateId}`, async () =>
+        db.select().from(cadenceSteps).where(eq(cadenceSteps.templateId, campaign.cadenceTemplateId!)))
     : [];
   // The step this draft is for: as given, else the person's next cadence step
   // (so step pins, purposes and the cadence engine see the right step).
@@ -273,21 +289,24 @@ export async function composeTouch(
   // Voice profile (campaign's personal profile).
   let voice: SocialAccountVoiceProfile | undefined;
   if (campaign.voiceProfileId) {
-    const [v] = await db
+    const voiceProfileId = campaign.voiceProfileId;
+    const [v] = await shared<SocialAccountVoiceProfile[]>(opts.cache, `voice:${voiceProfileId}`, async () => db
       .select()
       .from(socialAccountVoiceProfiles)
-      .where(and(eq(socialAccountVoiceProfiles.id, campaign.voiceProfileId), eq(socialAccountVoiceProfiles.tenantDomain, tenantDomain)));
+      .where(and(eq(socialAccountVoiceProfiles.id, voiceProfileId), eq(socialAccountVoiceProfiles.tenantDomain, tenantDomain))));
     voice = v;
   }
   const { block: voiceBlock, forbidden } = formatVoiceBlock(voice);
   const authorId = voice?.ownerUserId || opts.userId;
-  const [author] = authorId ? await db.select({ name: users.name }).from(users).where(eq(users.id, authorId)) : [];
+  const [author] = authorId
+    ? await shared<{ name: string | null }[]>(opts.cache, `author:${authorId}`, async () => db.select({ name: users.name }).from(users).where(eq(users.id, authorId)))
+    : [];
   const sender = author?.name?.trim() ? {
     name: author.name.trim(), source: voice?.ownerUserId ? "voice_profile_owner" as const : "signed_in_user" as const,
   } : undefined;
 
-  const strategicCtx = await loadStrategicContext(tenantDomain, campaign.marketId || undefined, opts.isDefaultMarket);
-  const strategicBlock = formatStrategicContextForPrompt(strategicCtx);
+  const strategicBlock = await shared<string>(opts.cache, `strategic:${campaign.marketId ?? ""}:${!!opts.isDefaultMarket}`, async () =>
+    formatStrategicContextForPrompt(await loadStrategicContext(tenantDomain, campaign.marketId || undefined, opts.isDefaultMarket)));
 
   const { collateral, opens: collateralOpens } = await resolveCollateral(campaign, prospect.id, stepNumber, opts.collateral, opts.publicBaseUrl);
   const meetingContext = campaign.meetingBrief?.enabled
@@ -295,9 +314,10 @@ export async function composeTouch(
     : null;
 
   // Load the linked conference so the AI uses real event facts, not invented ones.
-  let eventBlock: string | null = null;
-  if (campaign.conferenceId) {
-    const [conf] = await db.select().from(conferences).where(and(eq(conferences.id, campaign.conferenceId), eq(conferences.tenantDomain, tenantDomain)));
+  const conferenceId = campaign.conferenceId;
+  const eventBlock: string | null = !conferenceId ? null : await shared<string | null>(opts.cache, `event:${conferenceId}:${sender?.name ?? ""}`, async () => {
+    let eventBlock: string | null = null;
+    const [conf] = await db.select().from(conferences).where(and(eq(conferences.id, conferenceId), eq(conferences.tenantDomain, tenantDomain)));
     if (conf && conf.status !== "deleted" && (!campaign.marketId || !conf.marketId || campaign.marketId === conf.marketId)) {
       const sessions = await db.select({
         id: conferenceSessions.id, title: conferenceSessions.title, speakers: conferenceSessions.speakers,
@@ -321,7 +341,8 @@ export async function composeTouch(
       ].filter(Boolean);
       eventBlock = lines.join("\n");
     }
-  }
+    return eventBlock;
+  });
 
   const prompt = buildComposePrompt({
     channel,
@@ -340,6 +361,7 @@ export async function composeTouch(
     eventBlock: [eventBlock, meetingContext?.block].filter(Boolean).join("\n\n") || null,
     additionalContext: opts.additionalContext,
     sender,
+    baseMessage: opts.baseMessage ?? null,
   });
 
   const result = await generateVerifiedOutreachDraft({ prompt, channel, linkedinFormat, tenantDomain, voiceBlock });
@@ -347,11 +369,13 @@ export async function composeTouch(
   const body = parsed.body;
 
   // Compliance scan: suppression list + own domain + voice forbidden phrases.
+  // Re-read for every draft (never shared across a batch): an unsubscribe
+  // arriving mid-batch must still block the next person.
   const suppressions = await db
     .select({ email: emailSuppressions.email })
     .from(emailSuppressions)
     .where(eq(emailSuppressions.tenantDomain, tenantDomain));
-  const compliance = withAdvisory(scanCompliance({
+  const compliance = withWritingWarnings(withAdvisory(scanCompliance({
     channel,
     subject: parsed.subject,
     body,
@@ -364,7 +388,9 @@ export async function composeTouch(
   // request can't hold one).
   collateral && !(channel === "linkedin" && linkedinFormat === "connect_request")
     ? missingCollateralLinkFlag(body, collateral.link, collateral.label?.trim() || collateral.title)
-    : null);
+    : null),
+  // Writing-rule problems the automatic repair couldn't fix go to review.
+  result.warnings);
 
   // Do not persist a draft grounded in context changed while AI was running.
   await validateOutreachContext(tenantDomain, prospectId, outreachContext.snapshot);
@@ -386,6 +412,7 @@ export async function composeTouch(
       resourceId: collateral?.id ?? null,
       meetingContext: meetingContext?.context ?? null,
       outreachContext: outreachContext.snapshot,
+      batchId: opts.batchId ?? null,
     })
     .returning();
 

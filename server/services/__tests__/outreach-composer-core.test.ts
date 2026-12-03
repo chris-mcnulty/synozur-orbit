@@ -143,6 +143,17 @@ describe("outreach-composer-core", () => {
     assert.equal(parseComposeResponse(text, "email").body, "Hi Jane, I can't make Tuesday. Would Thursday work?");
   });
 
+  it.each([
+    "Hi Dana, I can't help but notice your team rolled out Copilot to 4,000 seats.",
+    "Most partners promise adoption, but we can't provide value if nobody uses the licenses.",
+    "We won't create another dashboard for your team to ignore.",
+    "I'm not able to make the dinner, but I'd love to catch up after.",
+    "I can't help with the migration itself, but my colleague Sam runs those.",
+    "I won't write a long email, so here's the short version.",
+  ])("does not mistake ordinary sales phrasing for a refusal: %s", (body) => {
+    assert.equal(parseComposeResponse(`===SUBJECT===\nQuick note\n===BODY===\n${body}`, "email").body, body);
+  });
+
   it("does not display rejected draft sections or recipient questions as operator clarification", () => {
     try {
       parseComposeResponse("===SUBJECT===\nIncomplete\n===BODY===\nI cannot draft this email. Would Tuesday work?", "email");
@@ -164,6 +175,20 @@ describe("outreach-composer-core", () => {
     assert.ok(prompt.includes("November 18"));
     assert.ok(prompt.includes("===NEEDS_INPUT==="));
     assert.ok(prompt.includes("===REFUSED==="));
+  });
+
+  it("adapts a seller's base message as quoted source text, keeping its ask and filling placeholders", () => {
+    const baseMessage = { subject: "Quick idea for {{company}}", body: "Hi [First name], our workshop is on May 4: https://example.invalid/w", guidance: "Mention their role" };
+    const email = buildComposePrompt({ channel: "email", stepNumber: 1, purpose: "intro", prospect: { name: "Jane", title: "CIO" }, baseMessage });
+    assert.ok(email.includes("Seller's base message"));
+    assert.ok(email.includes("Add no claims, offers, figures, links or meeting asks it doesn't contain"));
+    assert.ok(email.includes("Remove a placeholder you can't fill rather than guessing"));
+    assert.ok(email.includes(JSON.stringify("Mention their role")));
+    assert.ok(email.includes(JSON.stringify({ subject: baseMessage.subject, body: baseMessage.body })));
+    const linkedin = buildComposePrompt({ channel: "linkedin", linkedinFormat: "direct_message", stepNumber: 1, purpose: "intro", prospect: { name: "Jane" }, baseMessage });
+    assert.ok(linkedin.includes(JSON.stringify({ body: baseMessage.body })));
+    assert.ok(!linkedin.includes("Keep the base subject"));
+    assert.ok(!buildComposePrompt({ channel: "email", stepNumber: 1, purpose: "intro", prospect: { name: "Jane" } }).includes("Seller's base message"));
   });
 
   it("prioritizes supplied relationship facts without inventing vendor credentials or blocking exploratory asks", () => {

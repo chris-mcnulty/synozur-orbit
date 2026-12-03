@@ -15,7 +15,9 @@ export type ComplianceFlagKind =
   | "self_email"
   | "can_spam"
   // Advisory: a collateral draft is missing the person's own link.
-  | "collateral_link";
+  | "collateral_link"
+  // Advisory: house writing rules or a length limit the draft still breaks.
+  | "writing";
 
 export interface ComplianceFlag {
   kind: ComplianceFlagKind;
@@ -145,4 +147,15 @@ export function scanCompliance(input: ComplianceInput): ComplianceResult {
 
   const hardBlock = flags.some((f) => f.kind === "suppression" || f.kind === "self_email");
   return { pass: !hardBlock, flags, suggestedFixes: Array.from(new Set(suggestedFixes)) };
+}
+
+/** The compliance result with writing-rule warnings added as advisory flags.
+ * They never block approval; the seller decides during review. */
+export function withWritingWarnings(compliance: ComplianceResult, warnings: string[]): ComplianceResult {
+  if (!warnings.length) return compliance;
+  return {
+    ...compliance,
+    flags: [...compliance.flags, ...warnings.map((w) => ({ kind: "writing" as const, detail: `Writing check: ${w}` }))],
+    suggestedFixes: Array.from(new Set([...compliance.suggestedFixes, "Edit the flagged wording, or use Sharpen, before approving."])),
+  };
 }
