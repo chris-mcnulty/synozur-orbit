@@ -26,6 +26,7 @@ import type { HubspotContactEnrichmentSummary } from "@/lib/hubspot-enrichment";
 import { toast } from "sonner";
 import { brandVoiceHref } from "@/lib/brand-voice";
 import HubspotEmailDiagnostics from "@/components/marketing/HubspotEmailDiagnostics";
+import { PasswordRequirements, passwordProblem } from "@/components/auth/PasswordRequirements";
 
 interface TeamMember {
   id: string;
@@ -570,6 +571,10 @@ export default function Settings() {
 
   const changePasswordMutation = useMutation({
     mutationFn: async () => {
+      const passwordIssue = passwordProblem(newPassword);
+      if (passwordIssue) {
+        throw new Error(passwordIssue);
+      }
       if (newPassword !== confirmPassword) {
         throw new Error("Passwords do not match");
       }
@@ -1384,8 +1389,10 @@ export default function Settings() {
                       type="password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
                       data-testid="input-new-password"
                     />
+                    <PasswordRequirements password={newPassword} />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="confirm-password">Confirm New Password</Label>

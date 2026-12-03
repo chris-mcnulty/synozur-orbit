@@ -15,6 +15,7 @@ import {
 } from "./google-config";
 import { logAuditEvent } from "./recaptcha";
 import { providerAllowedForTenant } from "./auth-policy";
+import { markSessionAuthenticated } from "./password-expiry";
 
 function generateToken(): string {
   return crypto.randomBytes(32).toString("hex");
@@ -143,6 +144,7 @@ export function registerGoogleRoutes(app: Express) {
           return res.redirect(`/auth/verify-pending?email=${encodeURIComponent(email)}`);
         }
         req.session.userId = user.id;
+        markSessionAuthenticated(req);
         return res.redirect(consumePostLoginRedirect(req));
       }
 
@@ -196,6 +198,7 @@ export function registerGoogleRoutes(app: Express) {
           status: "active",
         });
         req.session.userId = newUser.id;
+        markSessionAuthenticated(req);
         logAuditEvent("auth_provisioned", { provider: "google", userId: newUser.id, tenantDomain: domain });
         return res.redirect(consumePostLoginRedirect(req));
       }
@@ -296,6 +299,7 @@ button.primary{background:#810FFB;border-color:#810FFB}
       });
       logAuditEvent("auth_link_confirmed", { provider: "google", userId: user.id });
       req.session.userId = user.id;
+      markSessionAuthenticated(req);
       return res.redirect(consumePostLoginRedirect(req));
     } catch (err: any) {
       console.error("[Google] Link confirm error:", err);

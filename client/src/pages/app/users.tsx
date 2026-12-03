@@ -37,12 +37,14 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Plus, MoreHorizontal, Shield, User, Crown, Loader2, Mail, Search, UserPlus, Building2, Filter, PenLine, AlertCircle, Info } from "lucide-react";
+import { Plus, MoreHorizontal, Shield, User, Crown, Loader2, Mail, Search, UserPlus, Building2, Filter, PenLine, AlertCircle, Info, KeyRound } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUser } from "@/lib/userContext";
 import { sendInviteAddingSeatIfNeeded } from "@/lib/team-invites";
 import { toast } from "sonner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Checkbox } from "@/components/ui/checkbox";
+import { hasOrbitPassword } from "@shared/password-policy";
 
 interface Tenant {
   id: string;
@@ -78,6 +80,9 @@ export default function UsersPage() {
   const [sendWelcomeEmail, setSendWelcomeEmail] = useState(true);
   const [isSearching, setIsSearching] = useState(false);
   const [tenantFilter, setTenantFilter] = useState<string>("all");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Users the admin is about to require a password change for (dialog open when non-null).
+  const [expiryTargets, setExpiryTargets] = useState<any[] | null>(null);
 
   const isGlobalAdmin = currentUser?.role === "Global Admin";
   const isAdminUser = currentUser?.role === "Domain Admin" || currentUser?.role === "Global Admin";
@@ -117,6 +122,86 @@ export default function UsersPage() {
       return emailDomain === tenantFilter.toLowerCase();
     });
   }, [users, tenantFilter]);
+
+  // Only accounts with an Orbit password can be expired; SSO-only accounts are
+  // managed in Microsoft or Google, and admins change their own password in Settings.
+  const canRequirePasswordChange = (user: any) =>
+    hasOrbitPassword(user) && user.id !== currentUser?.id;
+
+  const selectableUsers = React.useMemo(
+    () => filteredUsers.filter((u: any) => canRequirePasswordChange(u)),
+    [filteredUsers, currentUser?.id],
+  );
+  const selectedUsers = React.useMemo(
+    () => selectableUsers.filter((u: any) => selectedIds.has(u.id)),
+    [selectableUsers, selectedIds],
+  );
+  const allSelectableSelected = selectableUsers.length > 0 && selectedUsers.length === selectableUsers.length;
+
+  const toggleSelected = (userId: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(userId);
+      else next.delete(userId);
+      return next;
+    });
+  };
+
+  const requirePasswordChangeMutation = useMutation({
+    mutationFn: async (userIds: string[]) => {
+      const res = await fetch("/api/team/members/password-expiry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ userIds }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to require password changes");
+      }
+      return data as { expired: { id: string }[]; skipped: { id: string; reason: string }[] };
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      setExpiryTargets(null);
+      setSelectedIds(new Set());
+      const count = data.expired.length;
+      const skipped = data.skipped.length;
+      if (count > 0) {
+        toast.success(
+          `${count} ${count === 1 ? "person" : "people"} must now set a new password` +
+            (skipped > 0 ? ` (${skipped} skipped)` : ""),
+        );
+      } else {
+        toast.error("No passwords were expired. The selected accounts sign in with single sign-on or are no longer available.");
+      }
+    },
+    onError: (error: Error) => {
+      toast.error(error.message);
+    },
+  });
+
+  const renderPasswordStatus = (user: any) => {
+    if (!hasOrbitPassword(user)) {
+      return (
+        <span className="text-xs text-muted-foreground" data-testid={`text-password-status-${user.id}`}>
+          Not applicable (SSO)
+        </span>
+      );
+    }
+    if (user.passwordChangeRequired) {
+      return (
+        <Badge variant="secondary" className="bg-amber-600 text-white" data-testid={`text-password-status-${user.id}`}>
+          Change required
+        </Badge>
+      );
+    }
+    return (
+      <span className="text-xs text-muted-foreground" data-testid={`text-password-status-${user.id}`}>
+        {user.passwordChangedAt ? `Changed ${new Date(user.passwordChangedAt).toLocaleDateString()}` : "—"}
+      </span>
+    );
+  };
 
   const sendInviteMutation = useMutation({
     // At a Stripe subscription's seat limit, this offers to buy one more seat
@@ -613,6 +698,22 @@ export default function UsersPage() {
           </div>
         </CardHeader>
         <CardContent>
+          {selectedUsers.length > 0 && (
+            <div className="mb-4 flex items-center justify-between rounded-md border border-border bg-muted/40 px-4 py-2" data-testid="bulk-actions-users">
+              <span className="text-sm">
+                {selectedUsers.length} selected
+              </span>
+              <div className="flex gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setSelectedIds(new Set())} data-testid="button-clear-user-selection">
+                  Clear
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setExpiryTargets(selectedUsers)} data-testid="button-bulk-require-password-change">
+                  <KeyRound className="h-4 w-4 mr-2" />
+                  Require password change
+                </Button>
+              </div>
+            </div>
+          )}
           {filteredUsers.length === 0 ? (
             <p className="text-center text-muted-foreground py-8">
               {tenantFilter !== "all" ? "No users found in this organization." : "No users found."}
@@ -621,9 +722,21 @@ export default function UsersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allSelectableSelected ? true : selectedUsers.length > 0 ? "indeterminate" : false}
+                      onCheckedChange={(checked) =>
+                        setSelectedIds(checked === true ? new Set(selectableUsers.map((u: any) => u.id)) : new Set())
+                      }
+                      disabled={selectableUsers.length === 0}
+                      aria-label="Select all users with Orbit passwords"
+                      data-testid="checkbox-select-all-users"
+                    />
+                  </TableHead>
                   <TableHead>User</TableHead>
                   <TableHead>Role</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Password</TableHead>
                   <TableHead>Company</TableHead>
                   <TableHead>Joined</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -632,6 +745,31 @@ export default function UsersPage() {
               <TableBody>
                 {filteredUsers.map((user: any) => (
                   <TableRow key={user.id} className={user.id === currentUser?.id ? "bg-primary/5" : ""}>
+                    <TableCell>
+                      {canRequirePasswordChange(user) ? (
+                        <Checkbox
+                          checked={selectedIds.has(user.id)}
+                          onCheckedChange={(checked) => toggleSelected(user.id, checked === true)}
+                          aria-label={`Select ${user.name || user.email}`}
+                          data-testid={`checkbox-select-user-${user.id}`}
+                        />
+                      ) : (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex" tabIndex={0}>
+                                <Checkbox disabled aria-label="Not selectable" data-testid={`checkbox-select-user-${user.id}`} />
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent side="right" className="max-w-[240px]">
+                              {user.id === currentUser?.id
+                                ? "Change your own password in Settings → Account."
+                                : "Signs in with Microsoft or Google SSO. Orbit holds no password for this account."}
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
+                    </TableCell>
                     <TableCell className="font-medium">
                       <div className="flex items-center gap-3">
                         <Avatar>
@@ -663,6 +801,7 @@ export default function UsersPage() {
                         {user.emailVerified ? "Verified" : "Unverified"}
                       </Badge>
                     </TableCell>
+                    <TableCell>{renderPasswordStatus(user)}</TableCell>
                     <TableCell className="text-muted-foreground">{user.company || "-"}</TableCell>
                     <TableCell className="text-muted-foreground">
                       {user.createdAt ? new Date(user.createdAt).toLocaleDateString() : "-"}
@@ -699,6 +838,13 @@ export default function UsersPage() {
                             {user.emailVerified ? "Mark as Unverified" : "Mark as Verified"}
                           </DropdownMenuItem>
                           <DropdownMenuItem
+                            onClick={() => setExpiryTargets([user])}
+                            disabled={!canRequirePasswordChange(user)}
+                            data-testid={`button-require-password-change-${user.id}`}
+                          >
+                            {hasOrbitPassword(user) ? "Require password change" : "Require password change (SSO, not applicable)"}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
                             className="text-destructive"
                             onClick={() => {
                               setSelectedUser(user);
@@ -719,6 +865,46 @@ export default function UsersPage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={expiryTargets !== null} onOpenChange={(open) => { if (!open) setExpiryTargets(null); }}>
+        <DialogContent data-testid="dialog-require-password-change">
+          <DialogHeader>
+            <DialogTitle>Require a password change</DialogTitle>
+            <DialogDescription>
+              {expiryTargets?.length === 1
+                ? `${expiryTargets[0].name || expiryTargets[0].email} will be signed out now and must set a new password the next time they sign in.`
+                : `${expiryTargets?.length ?? 0} people will be signed out now and must set a new password the next time they sign in.`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-sm">
+            {expiryTargets && expiryTargets.length > 1 && (
+              <ul className="max-h-40 overflow-y-auto rounded-md border border-border p-2 text-muted-foreground" data-testid="list-password-change-targets">
+                {expiryTargets.map((u: any) => (
+                  <li key={u.id}>{u.name} <span className="text-xs">({u.email})</span></li>
+                ))}
+              </ul>
+            )}
+            <p className="text-muted-foreground">
+              Their current sessions end immediately. Let them know directly — Orbit does not email them.
+              Their new password must meet the current password rules.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExpiryTargets(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => expiryTargets && requirePasswordChangeMutation.mutate(expiryTargets.map((u: any) => u.id))}
+              disabled={requirePasswordChangeMutation.isPending || !expiryTargets?.length}
+              data-testid="button-confirm-require-password-change"
+            >
+              {requirePasswordChangeMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Require password change{expiryTargets && expiryTargets.length > 1 ? ` (${expiryTargets.length})` : ""}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={editRoleOpen} onOpenChange={setEditRoleOpen}>
         <DialogContent>

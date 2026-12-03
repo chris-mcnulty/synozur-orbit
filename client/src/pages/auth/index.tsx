@@ -12,6 +12,8 @@ import { COMPANY_SIZES, JOB_ROLES, INDUSTRIES, COUNTRIES } from "@/lib/constants
 import { Loader2 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SynozurAppSwitcher } from "@/components/SynozurAppSwitcher";
+import { PasswordRequirements, passwordProblem } from "@/components/auth/PasswordRequirements";
+import { PASSWORD_CHANGE_REQUIRED_PATH } from "@shared/password-policy";
 
 export default function AuthPage() {
   const [location, setLocation] = useLocation();
@@ -181,6 +183,10 @@ export default function AuthPage() {
   // UX1: Redirect to next (if pending OAuth) or last-visited page
   useEffect(() => {
     if (user) {
+      if (user.passwordChangeRequired) {
+        setLocation(PASSWORD_CHANGE_REQUIRED_PATH);
+        return;
+      }
       navigateAfterLogin(resolvePostLoginTarget());
     }
   }, [user, setLocation]);
@@ -191,7 +197,11 @@ export default function AuthPage() {
     setIsLoading(true);
 
     try {
-      await login(signinData.email, signinData.password);
+      const signedIn = await login(signinData.email, signinData.password);
+      if (signedIn.passwordChangeRequired) {
+        setLocation(PASSWORD_CHANGE_REQUIRED_PATH);
+        return;
+      }
       navigateAfterLogin(resolvePostLoginTarget());
     } catch (err: any) {
       setError(err.message || "Login failed");
@@ -220,6 +230,12 @@ export default function AuthPage() {
         setError(`Please fill in: ${label}`);
         return;
       }
+    }
+
+    const passwordIssue = passwordProblem(signupData.password);
+    if (passwordIssue) {
+      setError(passwordIssue);
+      return;
     }
 
     setIsLoading(true);
@@ -485,9 +501,10 @@ export default function AuthPage() {
                     type="password" 
                     value={signupData.password}
                     onChange={(e) => updateSignupField('password', e.target.value)}
-                    minLength={6}
+                    autoComplete="new-password"
                     data-testid="input-signup-password"
                   />
+                  <PasswordRequirements password={signupData.password} testId="signup-password-requirements" />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">

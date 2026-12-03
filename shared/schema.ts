@@ -81,6 +81,13 @@ export const users = pgTable("users", {
   graphRefreshToken: text("graph_refresh_token"),
   graphTokenExpiresAt: timestamp("graph_token_expires_at"),
   graphScopes: text("graph_scopes"), // space-separated scopes granted
+  // Admin-forced password expiry. While passwordChangeRequired is true the
+  // user may only set a new password; sessions that started before
+  // passwordExpiredAt are rejected.
+  passwordChangeRequired: boolean("password_change_required").notNull().default(false),
+  passwordExpiredAt: timestamp("password_expired_at"),
+  passwordExpiredBy: varchar("password_expired_by"),
+  passwordChangedAt: timestamp("password_changed_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -907,6 +914,22 @@ export const activityRelations = relations(activity, ({ one }) => ({
     references: [competitors.id],
   }),
 }));
+
+// Account-security audit trail (password expiry by admins and completed
+// password changes). Append-only; who did it, to whom, and when.
+export const userSecurityEvents = pgTable("user_security_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  userId: varchar("user_id").notNull(),
+  actorUserId: varchar("actor_user_id"),
+  action: text("action").notNull(), // password_expired | password_changed
+  details: jsonb("details"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => ({
+  userCreatedIdx: index("user_security_events_user_created_idx").on(table.userId, table.createdAt),
+  tenantCreatedIdx: index("user_security_events_tenant_created_idx").on(table.tenantDomain, table.createdAt),
+}));
+export type UserSecurityEvent = typeof userSecurityEvents.$inferSelect;
 
 export const insertUserSchema = createInsertSchema(users).omit({
   id: true,

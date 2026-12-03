@@ -13,6 +13,8 @@ import { consumeRateLimit, GLOBAL_TENANT, PASSWORD_RESET_RATE_LIMIT_PER_HOUR } f
 import { createHash } from "crypto";
 import { providerAllowedForTenant } from "../auth/auth-policy";
 import { toPublicUser } from "../utils/public-user";
+import { changeUserPassword, markSessionAuthenticated, passwordRuleError } from "../auth/password-expiry";
+import { PASSWORD_CHANGE_REQUIRED_CODE } from "@shared/password-policy";
 
 export function registerAuthRoutes(app: Express) {
   
@@ -49,6 +51,11 @@ export function registerAuthRoutes(app: Express) {
       }
 
       const { email, password, name, company, companySize, jobTitle, industry, country, avatar } = parsed.data;
+
+      const passwordError = passwordRuleError(password);
+      if (passwordError) {
+        return res.status(400).json({ error: passwordError });
+      }
       
       // Validate required demographic fields
       const requiredDemographics = { company, companySize, jobTitle, industry, country };
@@ -100,7 +107,8 @@ export function registerAuthRoutes(app: Express) {
         industry,
         country,
         avatar,
-        role
+        role,
+        passwordChangedAt: new Date(),
       });
 
       // Create tenant for this domain if it doesn't exist (after user creation to ensure consistency)
@@ -151,6 +159,7 @@ export function registerAuthRoutes(app: Express) {
 
       // Set session
       req.session.userId = user.id;
+      markSessionAuthenticated(req);
 
       // Don't send password back
       res.json(toPublicUser(user));
@@ -190,6 +199,13 @@ export function registerAuthRoutes(app: Express) {
       }
 
       req.session.userId = user.id;
+      markSessionAuthenticated(req);
+
+      if (user.passwordChangeRequired) {
+        // Signed in, but every route except setting a new password is closed
+        // until the change is made.
+        return res.json({ ...toPublicUser(user), code: PASSWORD_CHANGE_REQUIRED_CODE });
+      }
 
       res.json(toPublicUser(user));
     } catch (error: any) {
@@ -314,8 +330,9 @@ export function registerAuthRoutes(app: Express) {
         return res.status(400).json({ error: "Token and new password are required" });
       }
 
-      if (newPassword.length < 6) {
-        return res.status(400).json({ error: "Password must be at least 6 characters" });
+      const passwordError = passwordRuleError(newPassword);
+      if (passwordError) {
+        return res.status(400).json({ error: passwordError });
       }
 
       const resetToken = await storage.getPasswordResetToken(token);
@@ -332,9 +349,16 @@ export function registerAuthRoutes(app: Express) {
         return res.status(400).json({ error: "Reset link has expired" });
       }
 
-      // Hash and update password
-      const hashedPassword = await bcrypt.hash(newPassword, 10);
-      await storage.updateUser(resetToken.userId, { password: hashedPassword });
+      const resetUser = await storage.getUser(resetToken.userId);
+      if (!resetUser) {
+        return res.status(400).json({ error: "Invalid or expired reset link" });
+      }
+
+      // Replaces the password and clears any admin-required change.
+      const result = await changeUserPassword(resetUser, newPassword, { via: "reset_link" });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
 
       // Mark token as used
       await storage.markPasswordResetTokenUsed(token);
@@ -369,8 +393,9 @@ export function registerAuthRoutes(app: Express) {
         return res.status(400).json({ error: "Current password and new password are required" });
       }
 
-      if (newPassword.length < 6) {
-        return res.status(400).json({ error: "New password must be at least 6 characters" });
+      const passwordError = passwordRuleError(newPassword);
+      if (passwordError) {
+        return res.status(400).json({ error: passwordError });
       }
 
       // Verify current password
@@ -379,9 +404,10 @@ export function registerAuthRoutes(app: Express) {
         return res.status(401).json({ error: "Current password is incorrect" });
       }
 
-      // Hash and update new password
-      const hashedPassword = await bcrypt.hash(newPassword, 10);
-      await storage.updateUser(user.id, { password: hashedPassword });
+      const result = await changeUserPassword(user, newPassword, { via: "self_service" });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
 
       res.json({ success: true, message: "Password updated successfully" });
     } catch (error: any) {

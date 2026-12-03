@@ -7,6 +7,7 @@ import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { verifyRecaptcha, checkSignupRateLimit, getClientIp, logAuditEvent, isRecaptchaConfigured } from "./recaptcha";
 import { providerAllowedForTenant } from "./auth-policy";
+import { markSessionAuthenticated } from "./password-expiry";
 
 function generateVerificationToken(): string {
   return crypto.randomBytes(32).toString('hex');
@@ -184,6 +185,7 @@ export function registerEntraRoutes(app: Express) {
           return res.redirect(`/auth/verify-pending?email=${encodeURIComponent(email)}`);
         }
         req.session.userId = user.id;
+        markSessionAuthenticated(req);
         return res.redirect(consumePostLoginRedirect());
       }
 
@@ -202,6 +204,7 @@ export function registerEntraRoutes(app: Express) {
           authProvider: "entra",
         });
         req.session.userId = user.id;
+        markSessionAuthenticated(req);
         return res.redirect(consumePostLoginRedirect());
       }
 
@@ -228,6 +231,8 @@ export function registerEntraRoutes(app: Express) {
         });
 
         req.session.userId = user.id;
+
+        markSessionAuthenticated(req);
         return res.redirect(consumePostLoginRedirect());
       }
 
@@ -395,6 +400,8 @@ export function registerEntraRoutes(app: Express) {
       await sendWelcomeEmail(email, name, company || domain);
 
       req.session.userId = user.id;
+
+      markSessionAuthenticated(req);
 
       console.log(`[Entra] Email verified for ${email}, activated user as ${user.role} for domain ${domain}`);
       return res.redirect("/app?verified=true");

@@ -1,5 +1,16 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 import { getTabContextHeaders, clearTabContext } from "./tabContext";
+import { PASSWORD_CHANGE_REQUIRED_CODE, PASSWORD_CHANGE_REQUIRED_PATH } from "@shared/password-policy";
+
+/**
+ * The server closes every route except "set a new password" while an admin
+ * requires a password change; send the user to that screen.
+ */
+function goToPasswordChangeScreen() {
+  if (typeof window === "undefined") return;
+  if (window.location.pathname === PASSWORD_CHANGE_REQUIRED_PATH) return;
+  window.location.assign(PASSWORD_CHANGE_REQUIRED_PATH);
+}
 
 /**
  * If a request returns 403 because the per-tab tenant/market headers reference
@@ -79,6 +90,7 @@ async function throwIfResNotOk(res: Response) {
       }
     } catch {}
     maybeRecoverFromStaleTabContext(res.status, errorMessage);
+    if (code === PASSWORD_CHANGE_REQUIRED_CODE) goToPasswordChangeScreen();
     throw new ApiError(res.status, errorMessage, upgradeRequired, requiredPlan, { code, questions });
   }
 }

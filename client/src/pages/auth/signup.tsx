@@ -10,6 +10,7 @@ import { COMPANY_SIZES, JOB_ROLES, INDUSTRIES, COUNTRIES } from "@/lib/constants
 import { Loader2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { usePageTracking } from "@/hooks/use-page-tracking";
+import { PasswordRequirements, passwordProblem } from "@/components/auth/PasswordRequirements";
 
 export default function SignUp() {
   usePageTracking("/auth/signup");
@@ -64,6 +65,12 @@ export default function SignUp() {
         setError(`Please fill in: ${label}`);
         return;
       }
+    }
+
+    const passwordIssue = passwordProblem(formData.password);
+    if (passwordIssue) {
+      setError(passwordIssue);
+      return;
     }
 
     setIsLoading(true);
@@ -152,10 +159,10 @@ export default function SignUp() {
                   type="password" 
                   value={formData.password}
                   onChange={(e) => updateField('password', e.target.value)}
-                  minLength={6}
+                  autoComplete="new-password"
                   data-testid="input-password"
                 />
-                <p className="text-xs text-muted-foreground">At least 6 characters</p>
+                <PasswordRequirements password={formData.password} />
               </div>
 
               <div className="space-y-2">

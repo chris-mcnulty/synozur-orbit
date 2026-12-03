@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowLeft, CheckCircle, AlertCircle, Eye, EyeOff } from "lucide-react";
+import { PasswordRequirements, passwordProblem } from "@/components/auth/PasswordRequirements";
 
 export default function ResetPassword() {
   const [, setLocation] = useLocation();
@@ -31,8 +32,9 @@ export default function ResetPassword() {
     e.preventDefault();
     setError("");
 
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters");
+    const passwordIssue = passwordProblem(password);
+    if (passwordIssue) {
+      setError(passwordIssue);
       return;
     }
 
@@ -147,7 +149,7 @@ export default function ResetPassword() {
                       type={showPassword ? "text" : "password"}
                       placeholder="Enter new password"
                       required 
-                      minLength={6}
+                      autoComplete="new-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       data-testid="input-password"
@@ -166,9 +168,7 @@ export default function ResetPassword() {
                       )}
                     </Button>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Must be at least 6 characters
-                  </p>
+                  <PasswordRequirements password={password} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="confirmPassword">Confirm Password</Label>

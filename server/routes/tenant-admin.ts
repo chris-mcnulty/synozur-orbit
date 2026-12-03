@@ -11,6 +11,7 @@ import { isLinkedInDirectPublishEnabled } from "../services/platform-credentials
 import { normalizeToCanonicalDomain } from "../utils/url-normalization";
 import { REDIRECT_URI } from "../auth/msal-config";
 import { toPublicUser } from "../utils/public-user";
+import { markSessionAuthenticated, passwordRuleError } from "../auth/password-expiry";
 
 export function registerTenantAdminRoutes(app: Express) {
   const resolveEntraConsentTenant = async (req: any, currentUser: any) => {
@@ -768,8 +769,9 @@ export function registerTenantAdminRoutes(app: Express) {
       if (!token) {
         return res.status(400).json({ error: "Token required" });
       }
-      if (!password || password.length < 8) {
-        return res.status(400).json({ error: "Password must be at least 8 characters" });
+      const passwordError = passwordRuleError(password);
+      if (passwordError) {
+        return res.status(400).json({ error: passwordError });
       }
       if (!name || !name.trim()) {
         return res.status(400).json({ error: "Name required" });
@@ -853,6 +855,7 @@ export function registerTenantAdminRoutes(app: Express) {
         avatar,
         emailVerified: true,
         status: "active",
+        passwordChangedAt: new Date(),
       });
 
       // Mark invite as accepted
@@ -868,6 +871,7 @@ export function registerTenantAdminRoutes(app: Express) {
 
       // Set session
       req.session.userId = newUser.id;
+      markSessionAuthenticated(req);
 
       res.json(toPublicUser(newUser));
     } catch (error: any) {

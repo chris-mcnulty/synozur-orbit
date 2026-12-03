@@ -17,6 +17,7 @@ import { scheduledJobRuns } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import pg from "pg";
 import { createJsonBodyParser } from "./json-body-parser";
+import { createPasswordChangeGate } from "./auth/password-expiry";
 
 const app = express();
 const httpServer = createServer(app);
@@ -37,6 +38,9 @@ declare module "http" {
 declare module "express-session" {
   interface SessionData {
     userId: string;
+    // Epoch ms of the sign-in that created this session. Sessions that began
+    // before an admin-forced password expiry are rejected.
+    authenticatedAt?: number;
     activeTenantId?: string;
     activeMarketId?: string;
     // Optional same-origin path the user should land on after sign-in
@@ -141,6 +145,10 @@ app.use(
     },
   })
 );
+
+// Admin-forced password expiry: ends sessions that predate the expiry and
+// closes every other route until the user sets a new password.
+app.use(createPasswordChangeGate());
 
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {

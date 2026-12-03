@@ -13,6 +13,7 @@ import { registerMarketingPostsRoutes } from "./routes/marketing-posts";
 import { registerConferencePromotionRoutes } from "./routes/conference-promotion";
 import { registerPlannerWebhookPublicRoutes } from "./routes/planner-webhook";
 import { registerAuthRoutes } from "./routes/auth";
+import { registerPasswordExpiryRoutes } from "./routes/password-expiry";
 import { registerCompetitorRoutes } from "./routes/competitors";
 import { registerBattlecardRoutes } from "./routes/battlecards";
 import { registerCompetitorDocumentRoutes } from "./routes/competitor-documents";
@@ -75,6 +76,7 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   registerObjectStorageRoutes(app);
+  registerPasswordExpiryRoutes(app);
   registerEntraRoutes(app);
   registerGoogleRoutes(app);
   registerSaturnMarketingRoutes(app);

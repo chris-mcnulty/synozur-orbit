@@ -1,4 +1,4 @@
-import { Switch, Route, useParams, Redirect, useSearch } from "wouter";
+import { Switch, Route, useParams, Redirect, useSearch, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -18,6 +18,8 @@ import AuthPage from "@/pages/auth";
 import VerifyPending from "@/pages/auth/verify-pending";
 import ForgotPassword from "@/pages/auth/forgot-password";
 import ResetPassword from "@/pages/auth/reset-password";
+import SetNewPasswordPage from "@/pages/auth/set-new-password";
+import { PASSWORD_CHANGE_REQUIRED_PATH } from "@shared/password-policy";
 import Dashboard from "@/pages/app/dashboard";
 import HomePage from "@/pages/app/home";
 import AskOrbitPage from "@/pages/app/ask-orbit";
@@ -151,8 +153,23 @@ function MarketingProjectsDetailRedirect() {
   return <Redirect to={`/app/marketing/projects/${id}`} />;
 }
 
+/**
+ * While an admin requires a password change, the only usable screen is
+ * "Set a new password" (the server enforces the same rule on every API).
+ */
+function PasswordChangeRedirect() {
+  const { user } = useUser();
+  const [location] = useLocation();
+  if (user?.passwordChangeRequired && location !== PASSWORD_CHANGE_REQUIRED_PATH) {
+    return <Redirect to={PASSWORD_CHANGE_REQUIRED_PATH} />;
+  }
+  return null;
+}
+
 function Router() {
   return (
+    <>
+    <PasswordChangeRedirect />
     <Switch>
       <Route path="/" component={Landing} />
       <Route path="/about" component={About} />
@@ -164,6 +181,7 @@ function Router() {
       <Route path="/auth/verify-pending" component={VerifyPending} />
       <Route path="/auth/forgot-password" component={ForgotPassword} />
       <Route path="/auth/reset-password" component={ResetPassword} />
+      <Route path={PASSWORD_CHANGE_REQUIRED_PATH} component={SetNewPasswordPage} />
       <Route path="/auth" component={AuthPage} />
       <Route path="/feedback/:token" component={PublicFeedbackPage} />
 
@@ -299,6 +317,7 @@ function Router() {
       {/* Fallback to 404 */}
       <Route component={NotFound} />
     </Switch>
+    </>
   );
 }
 function App() {

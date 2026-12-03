@@ -20,11 +20,14 @@ interface User {
   alertEmailEnabled?: boolean;
   mentionEmailEnabled?: boolean;
   assignmentEmailEnabled?: boolean;
+  // Set when an admin has required this user to choose a new password.
+  passwordChangeRequired?: boolean;
+  passwordChangedAt?: string | null;
 }
 
 interface UserContextType {
   user: User | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<User>;
   register: (
     email: string,
     password: string,
@@ -69,7 +72,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     checkAuth();
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string): Promise<User> => {
     const response = await fetch("/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -84,6 +87,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
     const userData = await response.json();
     setUser(userData);
+    return userData as User;
   };
 
   const register = async (
