@@ -115,3 +115,4 @@
 - [Narrator perspective check](narrator-perspective-check.md) — conservative I/we/third-person check on new AI copy only; repairs re-voice, never invent ownership.
 - [Social generation length reliability](social-generation-length-reliability.md) — X shortening needs the actual delivered hashtag budget; never retry an entire side-effecting batch.
 - [Email content blocks](email-content-blocks.md) — structure+asset IDs only, re-resolved at send; all-gone blocks render empty, never fall back to stale snapshot.
+- [No data files in Git](no-data-files-in-git.md) — dumps, backups and CSV/XLSX exports never go to GitHub; history was purged once, keep it clean.
