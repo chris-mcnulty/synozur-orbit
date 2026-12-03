@@ -120,6 +120,9 @@ describe("outreach-composer-core", () => {
     "===SUBJECT===\nDraft\n===BODY===\nI cannot write this email. What is the event date?",
     "===NEEDS_INPUT===\nPlease clarify:\n1. What is the event date?\n2. Who is the sender?",
     "===REFUSED===\nI cannot help with this request.",
+    "===SUBJECT===\nDraft\n===BODY===\nI cannot help draft this email.",
+    "===SUBJECT===\nDraft\n===BODY===\nI can't assist with writing that message for you.",
+    "===SUBJECT===\nDraft\n===BODY===\nI'm unable to help you create the outreach you asked for.",
     "===SUBJECT===\nOnly a subject",
     "===SUBJECT===\n\n===BODY===\nHi Jane",
     "===BODY===\n",
@@ -150,6 +153,7 @@ describe("outreach-composer-core", () => {
     "I'm not able to make the dinner, but I'd love to catch up after.",
     "I can't help with the migration itself, but my colleague Sam runs those.",
     "I won't write a long email, so here's the short version.",
+    "I can't help but write this down: your Q3 launch was remarkable.",
   ])("does not mistake ordinary sales phrasing for a refusal: %s", (body) => {
     assert.equal(parseComposeResponse(`===SUBJECT===\nQuick note\n===BODY===\n${body}`, "email").body, body);
   });

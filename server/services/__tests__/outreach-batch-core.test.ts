@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_BATCH_SIZE, batchCounts, batchFailure, batchFinished, batchReadiness, initialBatchItems, interruptItems, skipRemaining, startBatchSchema,
+  MAX_BATCH_SIZE, batchCounts, batchFailure, batchFinished, batchReadiness, initialBatchItems, interruptItems, reconcileDrafted, skipRemaining, startBatchSchema,
 } from "../outreach-batch-core";
 import { OutreachComposeError } from "../outreach-draft-outcome";
 
@@ -51,6 +51,12 @@ describe("batch progress", () => {
     expect(batchFinished(interrupted)).toBe(true);
     expect(skipRemaining(mid, "Allowance reached.", "QUOTA_REACHED").map((i) => i.status)).toEqual(["drafted", "drafting", "skipped"]);
     expect(batchCounts(interrupted)).toEqual({ total: 3, queued: 0, drafting: 0, drafted: 1, failed: 2, skipped: 0 });
+  });
+  it("counts a draft saved just before a restart as drafted, so it isn't offered again", () => {
+    const mid = [{ ...items[0], status: "drafted" as const, touchId: "t1" }, { ...items[1], status: "drafting" as const }, items[2]];
+    const recovered = interruptItems(reconcileDrafted(mid, [{ id: "t1", prospectId: "p1" }, { id: "t2", prospectId: "p2" }]));
+    expect(recovered.map((i) => [i.status, i.touchId ?? null])).toEqual([["drafted", "t1"], ["drafted", "t2"], ["failed", null]]);
+    expect(recovered[1].error).toBeNull();
   });
   it("explains failures to the seller without exposing a refusal as copy", () => {
     expect(batchFailure(new OutreachComposeError("OUTREACH_NEEDS_INPUT", "Need facts", ["Which date?"]))).toEqual({

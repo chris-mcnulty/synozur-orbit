@@ -353,6 +353,19 @@ describe("sales-outreach routes", () => {
       outlookDraftId: "draft-1",
     };
 
+    it.each(["Standard User", "Consultant"])("denies %s approving or batch drafting before anything is read or delivered", async (userRole) => {
+      vi.mocked(getRequestContext).mockResolvedValue({ ...TEST_CTX, userRole } as any);
+      pushDb(TOUCH);
+      const single = await request(app).post("/api/sales-outreach/touches/touch-1/approve");
+      const selected = await request(app).post("/api/sales-outreach/touches/approve-batch").send({ touchIds: ["touch-1"] });
+      const batch = await request(app).post("/api/sales-outreach/campaigns/camp-1/batches")
+        .send({ prospectIds: ["prospect-1"], channel: "email", baseSubject: "Idea", baseBody: "Hi [First name]" });
+      expect([single.status, selected.status, batch.status]).toEqual([403, 403, 403]);
+      expect(dbQ).toHaveLength(1); // the touch was never read
+      expect(createOutlookDraft).not.toHaveBeenCalled();
+      expect(assertApprovalAllowed).not.toHaveBeenCalled();
+    });
+
     it("blocks an older saved refusal before any Outlook or LinkedIn delivery", async () => {
       pushDb({ ...TOUCH, body: "I cannot draft this email. What date is the event?" });
       const res = await request(app).post("/api/sales-outreach/touches/touch-1/approve");

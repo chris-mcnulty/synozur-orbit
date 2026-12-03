@@ -270,9 +270,19 @@ export function BatchReview({ batchId, onClose, onChanged, onRetry }: {
   const save = useMutation({
     mutationFn: async (d: BatchDraft) => {
       const v = valueOf(d);
-      return (await apiRequest("PATCH", `/api/sales-outreach/touches/${d.id}`, { ...(d.channel === "email" ? { subject: v.subject } : {}), body: v.body })).json();
+      await apiRequest("PATCH", `/api/sales-outreach/touches/${d.id}`, { ...(d.channel === "email" ? { subject: v.subject } : {}), body: v.body });
+      return v;
     },
-    onSuccess: (_data, d) => { setEdits(({ [d.id]: _saved, ...rest }) => rest); void refresh(); },
+    // Clear the edit only if it is still exactly what was saved.
+    onSuccess: (saved, d) => {
+      setEdits((prev) => {
+        const current = prev[d.id];
+        if (!current || current.subject !== saved.subject || current.body !== saved.body) return prev;
+        const { [d.id]: _saved, ...rest } = prev;
+        return rest;
+      });
+      void refresh();
+    },
     onError: (error) => toast({ title: "Couldn't save the edit", description: outreachError(error), variant: "destructive" }),
   });
 
@@ -307,7 +317,8 @@ export function BatchReview({ batchId, onClose, onChanged, onRetry }: {
   const toggle = (id: string, on: boolean) => setSelected((prev) => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
   const selectedPending = approvable.filter((d) => selected.has(d.id)).map((d) => d.id);
   const counts = batch?.counts;
-  const busy = approve.isPending;
+  // Editing and approval wait for an in-flight save, so nothing typed meanwhile is lost.
+  const busy = approve.isPending || save.isPending;
 
   return <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
     <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-5xl">
@@ -334,7 +345,7 @@ export function BatchReview({ batchId, onClose, onChanged, onRetry }: {
             disabled={!approvable.length || busy} onChange={(e) => setSelected(e.target.checked ? new Set(approvable.map((d) => d.id)) : new Set())} data-testid="batch-select-all" />
             Select all pending ({approvable.length})</label>
           <Button disabled={!selectedPending.length || busy} onClick={() => approve.mutate(selectedPending)} data-testid="batch-approve">
-            {busy ? <><Loader2 className="mr-1.5 h-4 w-4 animate-spin" />Approving…</> : `Approve selected (${selectedPending.length})`}
+            {approve.isPending ? <><Loader2 className="mr-1.5 h-4 w-4 animate-spin" />Approving…</> : `Approve selected (${selectedPending.length})`}
           </Button>
         </div>}
 

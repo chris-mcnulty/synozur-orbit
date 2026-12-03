@@ -72,6 +72,14 @@ export function batchFailure(error: unknown): { code: string; error: string } {
 
 const UNFINISHED: OutreachBatchItemStatus[] = ["queued", "drafting"];
 
+/** Unfinished items whose draft was already saved (e.g. just before a restart) are drafted. */
+export function reconcileDrafted(items: OutreachBatchItem[], saved: { id: string; prospectId: string }[]): OutreachBatchItem[] {
+  const touchFor = new Map(saved.map((touch) => [touch.prospectId, touch.id]));
+  return items.map((item) => UNFINISHED.includes(item.status) && touchFor.has(item.prospectId)
+    ? { ...item, status: "drafted", touchId: touchFor.get(item.prospectId), code: null, error: null }
+    : item);
+}
+
 /** Items left unfinished by a runner that is no longer alive (e.g. a restart). */
 export function interruptItems(items: OutreachBatchItem[]): OutreachBatchItem[] {
   return items.map((item) => UNFINISHED.includes(item.status)

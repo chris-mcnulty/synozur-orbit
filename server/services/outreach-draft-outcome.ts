@@ -19,8 +19,9 @@ export class OutreachComposeError extends Error {
 const refusingSelf = String.raw`\bI\s+(?:can(?:not|'t)|am\s+unable\s+to|won't|will\s+not)`;
 const draftingNoun = String.raw`(?:\w+\s+){0,3}?(?:email|message|draft|outreach|note|content)\b`;
 const assistantMeta = [
-  // "I can't help with that.", "I cannot assist with this request", "I can't help you write…"
-  new RegExp(`${refusingSelf}\\s+(?:help|assist)\\s+(?:with\\s+(?:this|that)(?:\\s+(?:request|task|one))?\\s*(?:[.!]|$)|with\\s+(?:this|that|your|such\\s+an?)\\s+request\\b|you\\s+(?:write|draft|compose|create|with\\s+(?:this|that)\\s*[.!]))`, "im"),
+  // "I can't help with that.", "I cannot assist with this request", "I can't help you write…",
+  // "I cannot help draft this email" (a scoped object, so "I can't help but notice" stays copy).
+  new RegExp(`${refusingSelf}\\s+(?:help|assist)\\s+(?:with\\s+(?:this|that)(?:\\s+(?:request|task|one))?\\s*(?:[.!]|$)|with\\s+(?:this|that|your|such\\s+an?)\\s+request\\b|you\\s+(?:write|draft|compose|create|with\\s+(?:this|that)\\s*[.!])|(?:you\\s+)?(?:to\\s+|with\\s+)?(?:draft(?:ing)?|writ(?:e|ing)|compos(?:e|ing)|generat(?:e|ing)|creat(?:e|ing))\\s+(?:this|that|it|the|such|your)\\b)`, "im"),
   // "I can't draft this.", "I cannot write this email", "I won't create such a message".
   // Indefinite objects are left alone: "I won't write a long email, so…" is copy.
   new RegExp(`${refusingSelf}\\s+(?:draft|write|compose|generate|create)\\s+(?:this|that|it|the|such|your)\\b`, "i"),

@@ -178,6 +178,10 @@ const NUMERIC_CAPS: { key: keyof typeof DEFAULT_SETTINGS; min: number; max: numb
   { key: "weeklyPerDomainCap", min: 0, max: 100 },
 ];
 
+/** Roles that may draft, approve or otherwise change outreach (matches the campaign UI). */
+const OUTREACH_EDITOR_ROLES = ["Analyst", "Domain Admin", "Global Admin"];
+const canEditOutreach = (role: string | undefined) => OUTREACH_EDITOR_ROLES.includes(role ?? "");
+
 export function registerSalesOutreachRoutes(app: Express) {
   registerOutreachContextRoutes(app);
   registerOutreachCollateralRoutes(app);
@@ -1064,6 +1068,7 @@ export function registerSalesOutreachRoutes(app: Express) {
   // Shared by single approval and "Approve selected", so both run every check.
   type ApproveOutcome = { status: number; body: Record<string, any> };
   async function approveTouch(ctx: Awaited<ReturnType<typeof getRequestContext>>, touchId: string): Promise<ApproveOutcome> {
+      if (!canEditOutreach(ctx.userRole)) return { status: 403, body: { error: "Your role cannot approve outreach drafts." } };
       const [touch] = await db.select().from(outreachTouches).where(eq(outreachTouches.id, touchId));
       if (!touch || touch.tenantDomain !== ctx.tenantDomain) {
         return { status: 404, body: { error: "Touch not found" } };
@@ -1258,6 +1263,7 @@ export function registerSalesOutreachRoutes(app: Express) {
     try {
       if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
       const ctx = await getRequestContext(req);
+      if (!canEditOutreach(ctx.userRole)) return res.status(403).json({ error: "Your role cannot approve outreach drafts." });
       const parsed = z.object({
         touchIds: z.array(z.string().min(1).max(100)).min(1).max(MAX_BATCH_SIZE)
           .refine((ids) => new Set(ids).size === ids.length, "Each draft can appear only once."),
@@ -1296,6 +1302,7 @@ export function registerSalesOutreachRoutes(app: Express) {
     try {
       if (!(await guardFeature(req, res, "outreachComposer"))) return;
       const ctx = await getRequestContext(req);
+      if (!canEditOutreach(ctx.userRole)) return res.status(403).json({ error: "Your role cannot draft outreach." });
       const input = previewBatchSchema.parse(req.body);
       res.json(await previewBatch(ctx, req.params.id, input.prospectIds, input.channel));
     } catch (err) { batchError(res, err, "batch-preview"); }
@@ -1306,6 +1313,7 @@ export function registerSalesOutreachRoutes(app: Express) {
     try {
       if (!(await guardFeature(req, res, "outreachComposer"))) return;
       const ctx = await getRequestContext(req);
+      if (!canEditOutreach(ctx.userRole)) return res.status(403).json({ error: "Your role cannot draft outreach." });
       const input = startBatchSchema.parse(req.body);
       const batch = await startBatch(ctx, req.params.id, input, {
         publicBaseUrl: requestPublicBaseUrl(req),

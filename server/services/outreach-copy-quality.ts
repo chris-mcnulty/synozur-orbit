@@ -19,16 +19,25 @@ const DATE_OR_TIME = new RegExp([
 ].join("|"), "gi");
 const NUMBER = /\b\d+(?:[.,:/-]\d+)*(?:%|\b)/g;
 
-const tokens = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).map(t => t.toLowerCase().replace(/\s+/g, " "));
+const spaced = (text: string) => text.replace(/\s+/g, " ");
+const literals = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).map(spaced);
+const tokens = (text: string, pattern: RegExp) => literals(text, pattern).map(t => t.toLowerCase());
 const textOf = (draft: ParsedDraft) => `${draft.subject ?? ""}\n${draft.body}`;
 
-/** Details a repair must keep: links, addresses, quotations, dates and times. */
-function mustKeep(draft: ParsedDraft): Set<string> {
+/** Details a repair must keep. Links, addresses and quotations are compared
+ * exactly (paths and signed tokens can be case-sensitive); dates and times
+ * ignore case ("Tuesday" / "tuesday", "PM" / "pm").
+ */
+function mustKeep(draft: ParsedDraft): { exact: string[]; folded: string[] } {
   const text = textOf(draft);
-  return new Set([...tokens(text, URL_OR_ADDRESS), ...tokens(text, QUOTED), ...tokens(text, DATE_OR_TIME)]);
+  return { exact: [...literals(text, URL_OR_ADDRESS), ...literals(text, QUOTED)], folded: tokens(text, DATE_OR_TIME) };
 }
 
-const flat = (draft: ParsedDraft) => textOf(draft).toLowerCase().replace(/\s+/g, " ");
+const missingFrom = (draft: ParsedDraft) => {
+  const exact = spaced(textOf(draft)), folded = exact.toLowerCase();
+  return ({ exact: e, folded: f }: ReturnType<typeof mustKeep>) =>
+    e.some(token => !exact.includes(token)) || f.some(token => !folded.includes(token));
+};
 
 /** Why a repair is unsafe to use instead of the original, or null when it is
  * safe. A repair may drop plain figures while compressing, but must keep every
@@ -36,13 +45,12 @@ const flat = (draft: ParsedDraft) => textOf(draft).toLowerCase().replace(/\s+/g,
  * figure or one of those details.
  */
 export function repairFactProblem(original: ParsedDraft, repaired: ParsedDraft): string | null {
-  const before = flat(original), after = flat(repaired);
-  if ([...mustKeep(original)].some(token => !after.includes(token))) {
+  if (missingFrom(repaired)(mustKeep(original))) {
     return "repair removed a link, address, quotation, date or time";
   }
   const knownNumbers = new Set(tokens(textOf(original), NUMBER));
   const addedNumber = tokens(textOf(repaired), NUMBER).some(token => !knownNumbers.has(token));
-  const addedDetail = [...mustKeep(repaired)].some(token => !before.includes(token));
+  const addedDetail = missingFrom(original)(mustKeep(repaired));
   return addedNumber || addedDetail ? "repair introduced or changed a fact" : null;
 }
 

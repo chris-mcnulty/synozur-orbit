@@ -20,7 +20,7 @@ import { getOutreachContext, OutreachContextError } from "./outreach-context-ser
 import { getProspectsWithContacts } from "./prospect-contact-service";
 import { reserveManualAction } from "./manual-action-quota";
 import {
-  BATCH_CONCURRENCY, batchCounts, batchFailure, batchFinished, batchReadiness, initialBatchItems, interruptItems, skipRemaining,
+  BATCH_CONCURRENCY, batchCounts, batchFailure, batchFinished, batchReadiness, initialBatchItems, interruptItems, reconcileDrafted, skipRemaining,
   type StartBatchInput,
 } from "./outreach-batch-core";
 
@@ -135,16 +135,27 @@ async function runBatch(batch: OutreachBatch, actor: BatchActor, { publicBaseUrl
   // Set by a worker (quota reached); a cast keeps TS from narrowing it to null.
   let stopped = null as { reason: string; code: string } | null;
 
+  const failed = (item: OutreachBatchItem, error: unknown) => update(item.prospectId, { status: "failed", ...batchFailure(error) });
+
+  // Every failure stays with its own person: a draft never rejects the run.
   const draftOne = async (item: OutreachBatchItem) => {
-    const reservation = await reserveManualAction(actor.tenantDomain, plan, "generateOutreachDraft", actor.userId);
+    let reservation: Awaited<ReturnType<typeof reserveManualAction>>;
+    try {
+      reservation = await reserveManualAction(actor.tenantDomain, plan, "generateOutreachDraft", actor.userId);
+    } catch (error) {
+      console.error("[outreach-batch] allowance check failed", batch.id, item.prospectId, (error as Error)?.message);
+      await failed(item, Object.assign(new Error("Couldn't check the monthly draft allowance. Draft this person again."), { code: "QUOTA_CHECK_FAILED" }));
+      return;
+    }
     if (!reservation.ok) {
       stopped ??= { reason: `${reservation.reason} The remaining people weren't drafted.`, code: "QUOTA_REACHED" };
       await update(item.prospectId, { status: "skipped", code: stopped.code, error: reservation.reason });
       return;
     }
     await update(item.prospectId, { status: "drafting" });
+    let result: Awaited<ReturnType<typeof composeTouch>>;
     try {
-      const result = await composeTouch(actor.tenantDomain, item.prospectId, {
+      result = await composeTouch(actor.tenantDomain, item.prospectId, {
         userId: actor.userId,
         contextFingerprint: item.contextFingerprint ?? undefined,
         channel: batch.channel as OutreachChannel,
@@ -158,24 +169,30 @@ async function runBatch(batch: OutreachBatch, actor: BatchActor, { publicBaseUrl
         batchId: batch.id,
         cache,
       });
-      await reservation.commit(true);
-      await logUsage?.({ provider: result.provider, model: result.model, ...result.usage, batchId: batch.id }).catch(() => {});
-      await update(item.prospectId, { status: "drafted", touchId: result.touch.id, code: null, error: null });
     } catch (error) {
-      await reservation.commit(false);
+      await reservation.commit(false).catch(() => {});
       if (!(error instanceof OutreachContextError) && !(error as { code?: string })?.code) {
         console.error("[outreach-batch] draft failed", batch.id, item.prospectId, (error as Error)?.message);
       }
-      await update(item.prospectId, { status: "failed", ...batchFailure(error) });
+      await failed(item, error);
+      return;
     }
+    // The draft is saved: record it before anything else can fail.
+    await update(item.prospectId, { status: "drafted", touchId: result.touch.id, code: null, error: null });
+    await reservation.commit(true).catch((error) => console.error("[outreach-batch] allowance commit failed", batch.id, (error as Error)?.message));
+    await logUsage?.({ provider: result.provider, model: result.model, ...result.usage, batchId: batch.id }).catch(() => {});
   };
 
   const queue = items.filter((item) => item.status === "queued");
   let next = 0;
   const worker = async () => {
-    while (!stopped && next < queue.length) await draftOne(queue[next++]);
+    while (!stopped && next < queue.length) {
+      const item = queue[next++];
+      await draftOne(item).catch((error) => failed(item, error));
+    }
   };
-  await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, queue.length) }, worker));
+  // Wait for every worker, so the batch stays marked live until all have finished.
+  await Promise.allSettled(Array.from({ length: Math.min(BATCH_CONCURRENCY, queue.length) }, worker));
   if (stopped) items = skipRemaining(items, stopped.reason, stopped.code);
   await save(true);
 }
@@ -183,7 +200,14 @@ async function runBatch(batch: OutreachBatch, actor: BatchActor, { publicBaseUrl
 /** Close out a batch whose runner is gone (restart), so nothing shows as running forever. */
 async function settled(batch: OutreachBatch): Promise<OutreachBatch> {
   if (batch.status !== "running" || activeBatches.has(batch.id)) return batch;
-  const items = batchFinished(batch.items) ? batch.items : interruptItems(batch.items);
+  let items = batch.items;
+  if (!batchFinished(items)) {
+    // A draft saved just before the restart still counts: link it, so the
+    // person isn't offered for drafting again (which would duplicate it).
+    const saved = await db.select({ id: outreachTouches.id, prospectId: outreachTouches.prospectId }).from(outreachTouches)
+      .where(and(eq(outreachTouches.batchId, batch.id), eq(outreachTouches.tenantDomain, batch.tenantDomain)));
+    items = interruptItems(reconcileDrafted(items, saved));
+  }
   const [row] = await db.update(outreachBatches)
     .set({ items, status: "completed", completedAt: new Date(), updatedAt: new Date() })
     .where(and(eq(outreachBatches.id, batch.id), eq(outreachBatches.status, "running")))

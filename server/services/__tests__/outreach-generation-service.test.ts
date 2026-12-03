@@ -59,6 +59,19 @@ describe("bounded fresh outreach generation", () => {
     expect(result.warnings).toEqual([expect.stringMatching(/^body is \d+ characters; the email limit is 1500$/)]);
     expect(completeForFeature).toHaveBeenCalledTimes(3);
   });
+  it("keeps the best draft, with its length warning, when the optional fresh attempt fails", async () => {
+    const overlong = completion(`===SUBJECT===\nMeet Tuesday?\n===BODY===\n${body}\n${"Too much filler. ".repeat(150)}`);
+    vi.mocked(completeForFeature).mockResolvedValueOnce(overlong).mockResolvedValueOnce(overlong)
+      .mockRejectedValueOnce(new Error("provider timeout"));
+    const result = await generateVerifiedOutreachDraft(opts);
+    expect(result.draft.body).toContain(body);
+    expect(result.warnings).toEqual([expect.stringMatching(/the email limit is 1500$/)]);
+    expect(completeForFeature).toHaveBeenCalledTimes(3);
+  });
+  it("still reports a provider failure when there is no draft to keep", async () => {
+    vi.mocked(completeForFeature).mockRejectedValueOnce(new Error("provider timeout"));
+    await expect(generateVerifiedOutreachDraft(opts)).rejects.toThrow("provider timeout");
+  });
   it("sends style problems the repair couldn't fix to review without regenerating", async () => {
     const opener = completion(`===SUBJECT===\nMeet Tuesday?\n===BODY===\nI hope this finds you well.\n${body}`);
     vi.mocked(completeForFeature).mockResolvedValue(opener);

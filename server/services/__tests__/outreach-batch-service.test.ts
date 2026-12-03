@@ -72,6 +72,29 @@ describe("batch drafting runner", () => {
     expect(lastItems().filter((i: any) => i.status === "skipped").every((i: any) => i.code === "QUOTA_REACHED")).toBe(true);
     expect(lastItems().filter((i: any) => i.status === "drafted")).toHaveLength(1);
   });
+  it("keeps a failed allowance check to that person and finishes everyone else before completing", async () => {
+    let n = 0;
+    reserve.mockImplementation(async () => {
+      if (++n === 2) throw new Error("connection reset");
+      return { ok: true, commit: async (ok: boolean) => { commits.push(ok); } };
+    });
+    composeTouch.mockImplementation(async (_t: string, id: string) => {
+      if (id === "p3") await new Promise((resolve) => setTimeout(resolve, 30));
+      return { touch: { id: `t-${id}` }, provider: "p", model: "m", usage: { inputTokens: 0, outputTokens: 0 } };
+    });
+    await startBatch(actor, "c1", input);
+    await finished();
+    expect(lastItems().map((i: any) => [i.prospectId, i.status, i.code ?? null])).toEqual([
+      ["p1", "drafted", null], ["p2", "failed", "QUOTA_CHECK_FAILED"], ["p3", "drafted", null],
+    ]);
+  });
+  it("records a saved draft as drafted even if finalizing the allowance fails", async () => {
+    reserve.mockImplementation(async () => ({ ok: true, commit: async () => { throw new Error("ledger unavailable"); } }));
+    composeTouch.mockImplementation(async (_t: string, id: string) => ({ touch: { id: `t-${id}` }, provider: "p", model: "m", usage: { inputTokens: 0, outputTokens: 0 } }));
+    await startBatch(actor, "c1", input);
+    await finished();
+    expect(lastItems().every((i: any) => i.status === "drafted")).toBe(true);
+  });
   it("refuses people outside the campaign and channels the campaign doesn't use", async () => {
     await expect(startBatch(actor, "other", input)).rejects.toMatchObject({ status: 404 });
     await expect(startBatch(actor, "c1", { ...input, channel: "linkedin", baseSubject: null })).rejects.toThrow(/channel/);

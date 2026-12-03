@@ -41,9 +41,20 @@ export async function generateVerifiedOutreachDraft(opts: {
       `The previous output failed ${lastFailure}. Generate a fresh, complete draft from the original supplied facts above, not from any rejected draft.`,
       `Keep the body under ${Math.floor(max * 0.8)} characters, including greeting, links and sign-off. Return ONLY the required complete subject/body sections. Do not add explanations or request more facts to fix a formatting or writing problem.`,
     ].join("\n") : "";
-    const result: AICompletionResult = await complete("outreach_composer", [opts.prompt, recovery].filter(Boolean).join("\n\n"), {
-      tenantDomain: opts.tenantDomain, systemPrompt: COMPOSER_SYSTEM_PROMPT, maxTokens: 4096,
-    });
+    let result: AICompletionResult;
+    try {
+      result = await complete("outreach_composer", [opts.prompt, recovery].filter(Boolean).join("\n\n"), {
+        tenantDomain: opts.tenantDomain, systemPrompt: COMPOSER_SYSTEM_PROMPT, maxTokens: 4096,
+      });
+    } catch (error) {
+      // A failed optional retry (timeout, provider error) keeps the complete
+      // draft already in hand; it goes to review with its length warning.
+      if (!best) throw error;
+      console.warn("[outreach-generation] Optional regeneration failed; keeping the best draft", JSON.stringify({
+        reference, generation: generation + 1, calls, channel: opts.channel, error: (error as Error)?.message?.slice(0, 200),
+      }));
+      break;
+    }
     let draft: ParsedDraft;
     try {
       draft = parseComposeResponse(result.text, opts.channel);

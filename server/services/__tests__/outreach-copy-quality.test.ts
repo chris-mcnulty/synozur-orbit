@@ -87,6 +87,12 @@ describe("outreach generation writing gate", () => {
     expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("sharply", "by 45%") })).toMatch(/introduced or changed/);
     expect(repairFactProblem(original, { ...dropped, body: dropped.body.replace("sharply", "by 4%") })).toMatch(/introduced or changed/);
   });
+  it("treats a link or quotation whose letter case changed as changed, but not a weekday or am/pm", () => {
+    const original = { subject: "Tuesday", body: `Hi Ben, "Data Is A Team Sport" is here: https://x.example/AbC?token=XyZ. Free Tuesday at 3 PM?` };
+    expect(repairFactProblem(original, { ...original, body: original.body.replace("AbC?token=XyZ", "abc?token=xyz") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...original, body: original.body.replace("Data Is A Team Sport", "data is a team sport") })).toMatch(/removed/);
+    expect(repairFactProblem(original, { ...original, body: original.body.replace("Tuesday at 3 PM", "tuesday at 3 pm") })).toBeNull();
+  });
   it("supports LinkedIn without introducing a subject or CTA", async () => {
     vi.mocked(completeForFeature).mockResolvedValue({
       text: "===BODY===\nHi Ben, your report clarified the tradeoff.",
