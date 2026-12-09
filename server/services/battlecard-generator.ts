@@ -1,12 +1,9 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { storage } from "../storage";
 import type { Competitor } from "@shared/schema";
 import { logAiUsage } from "./ai-usage-logger";
 
-const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-});
 
 export interface BattlecardGenerationInput {
   competitor: Competitor;
@@ -69,12 +66,8 @@ Generate a battlecard with the following sections in valid JSON format:
 
 Be specific and substantive — use real details from the competitor analysis where available. Each talk track script should be 2-4 sentences a salesperson can say directly. Return ONLY valid JSON.`;
 
-    const message = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 3000,
-      messages: [{ role: "user", content: prompt }],
-    });
-    void logAiUsage({ tenantDomain, marketId, userId }, "generate_battlecard", "anthropic", "claude-sonnet-4-5", message.usage);
+    const message = await completeFeatureMessage(AI_FEATURES.BATTLECARD, prompt, { maxTokens: 3000 });
+    void logAiUsage({ tenantDomain, marketId, userId }, "generate_battlecard", message.provider, message.model, message.usage);
 
     const content = message.content[0];
     if (content.type !== "text") {

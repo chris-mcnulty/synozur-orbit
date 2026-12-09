@@ -7,6 +7,7 @@ import { hasAdminAccess, hasContentAccess, grantConsultantAccessSchema } from ".
 import { invalidatePlanCache, FEATURE_REGISTRY, FEATURE_CATEGORIES } from "../services/plan-policy";
 import { fromError } from "zod-validation-error";
 import { getAllProviderStatuses, getAvailableModelsByProvider, invalidateAIConfigCache } from "../services/ai-provider";
+import { AI_MODEL_ROLES, resolveModelAlias } from "@shared/ai-models";
 import { AI_FEATURES, AI_MODELS, AI_MODEL_INFO, AI_FEATURE_LABELS, AI_PROVIDERS, AI_PROVIDER_LABELS, aiConfiguration, aiFeatureModelAssignments, aiUsageAlerts, type AIFeature } from "@shared/schema";
 
 export function registerConsultantPlansRoutes(app: Express) {
@@ -450,7 +451,11 @@ export function registerConsultantPlansRoutes(app: Express) {
       const user = await storage.getUser(req.session.userId);
       if (!user || user.role !== "Global Admin") return res.status(403).json({ error: "Access denied - Global Admin only" });
 
-      const { defaultProvider, defaultModel, maxTokensPerRequest, monthlyTokenBudget, alertThresholds, alertEnabled } = req.body;
+      const { defaultProvider, maxTokensPerRequest, monthlyTokenBudget, alertThresholds, alertEnabled } = req.body;
+      // Retired model IDs are accepted and saved as their current replacement.
+      const defaultModel = req.body.defaultModel !== undefined && defaultProvider
+        ? resolveModelAlias(defaultProvider, req.body.defaultModel)
+        : req.body.defaultModel;
 
       if (defaultProvider !== undefined) {
         const validProviders = Object.values(AI_PROVIDERS);
@@ -507,6 +512,7 @@ export function registerConsultantPlansRoutes(app: Express) {
         models: AI_MODEL_INFO,
         features: Object.entries(AI_FEATURE_LABELS).map(([key, label]) => ({ key, label })),
         modelsByProvider: availableModelsByProvider,
+        modelRoles: AI_MODEL_ROLES,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -539,6 +545,9 @@ export function registerConsultantPlansRoutes(app: Express) {
       const validProviders = Object.values(AI_PROVIDERS);
 
       for (const a of assignments) {
+        if (a && typeof a.provider === "string" && typeof a.model === "string") {
+          a.model = resolveModelAlias(a.provider, a.model);
+        }
         if (!validFeatures.includes(a.feature)) return res.status(400).json({ error: `Invalid feature: ${a.feature}` });
         if (!validProviders.includes(a.provider)) return res.status(400).json({ error: `Invalid provider: ${a.provider}` });
         const providerModels = AI_MODELS[a.provider];

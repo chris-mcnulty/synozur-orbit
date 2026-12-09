@@ -1,27 +1,10 @@
 import { storage, type ContextFilter } from "../storage";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import type { Activity, Competitor, CompanyProfile, IntelligenceBriefing } from "@shared/schema";
 import { logAiUsage } from "./ai-usage-logger";
 import { fetchCompetitorNews, buildNewsSummary, type NewsArticle } from "./news-service";
 import { buildCompetitorDocumentContextForCompetitors } from "./competitor-document-context";
-
-let _anthropicClient: Anthropic | null = null;
-
-function getAnthropicClient(): Anthropic {
-  if (!process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || !process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL) {
-    throw new Error(
-      "Intelligence briefings require the Anthropic AI provider. " +
-        "Please ensure AI_INTEGRATIONS_ANTHROPIC_API_KEY and AI_INTEGRATIONS_ANTHROPIC_BASE_URL are configured.",
-    );
-  }
-  if (!_anthropicClient) {
-    _anthropicClient = new Anthropic({
-      apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-      baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-    });
-  }
-  return _anthropicClient;
-}
 
 export interface BriefingTheme {
   title: string;
@@ -391,12 +374,8 @@ Rules:
   let briefingData: BriefingData;
 
   try {
-    const response = await getAnthropicClient().messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-    void logAiUsage({ tenantDomain, marketId: scope.marketId }, "generate_briefing", "anthropic", "claude-sonnet-4-5", response.usage);
+    const response = await completeFeatureMessage(AI_FEATURES.INTELLIGENCE_BRIEFING, prompt, { maxTokens: 8192 });
+    void logAiUsage({ tenantDomain, marketId: scope.marketId }, "generate_briefing", response.provider, response.model, response.usage);
 
     const textBlock = response.content.find(block => block.type === "text");
     let raw = textBlock?.text || "";
@@ -798,12 +777,8 @@ Rules:
 
   try {
     reportPhase("synthesising");
-    const response = await getAnthropicClient().messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-    void logAiUsage({ tenantDomain, marketId: scope.marketId }, "generate_briefing_data", "anthropic", "claude-sonnet-4-5", response.usage);
+    const response = await completeFeatureMessage(AI_FEATURES.INTELLIGENCE_BRIEFING, prompt, { maxTokens: 8192 });
+    void logAiUsage({ tenantDomain, marketId: scope.marketId }, "generate_briefing_data", response.provider, response.model, response.usage);
 
     const textBlock = response.content.find(block => block.type === "text");
     let raw = textBlock?.text || "";

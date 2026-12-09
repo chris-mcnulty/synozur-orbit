@@ -1,15 +1,11 @@
 import { storage } from "../storage";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { crawlCompetitorWebsite, getCombinedContent, buildCrawlData } from "./web-crawler";
 import { notifications } from "./notifications";
 import { analyzeCompetitorWebsite, type LinkedInContext } from "../ai-service";
 import { identifySuggestedAssets } from "./asset-suggestion-service";
 import { logAiUsage } from "./ai-usage-logger";
-
-const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-});
 
 interface StructuredChange {
   category: "messaging" | "pricing" | "product" | "team" | "content" | "design";
@@ -182,13 +178,7 @@ Only report a genuine strategic pivot if specific service lines, product categor
     : "";
 
   try {
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 1000,
-      messages: [
-        {
-          role: "user",
-          content: `Analyze changes to ${competitorName}'s website content.
+    const response = await completeFeatureMessage(AI_FEATURES.CHANGE_DETECTION, `Analyze changes to ${competitorName}'s website content.
 
 Change magnitude: ${changeScore}% different from previous crawl
 ${migrationGuidance}
@@ -228,11 +218,8 @@ Only include categories where actual changes were detected in the "categories" a
 If changes appear to be only dynamic content (dates, counters, copyright years), minor formatting, or a platform/CMS migration where the same core services remain, respond with:
 {"noSignificantChanges": true, "categories": [], "changes": [], "narrative": "No significant messaging changes detected."}
 
-JSON:`
-        }
-      ]
-    });
-    void logAiUsage({ tenantDomain, marketId }, "analyze_website_changes", "anthropic", "claude-sonnet-4-5", response.usage);
+JSON:`, { maxTokens: 1000 });
+    void logAiUsage({ tenantDomain, marketId }, "analyze_website_changes", response.provider, response.model, response.usage);
     
     const textBlock = response.content.find(block => block.type === "text");
     let rawText = textBlock?.text || "";

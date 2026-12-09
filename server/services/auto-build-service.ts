@@ -10,7 +10,8 @@ import { monitorCompetitorSocialMedia, monitorCompanyProfileSocialMedia } from "
 import { generateBattlecardForCompetitor } from "./battlecard-generator";
 import { checkFeatureAccessAsync } from "./plan-policy";
 import { validateCompetitorUrl } from "../utils/url-validator";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { logAiUsage } from "./ai-usage-logger";
 
 export interface EnrichmentGap {
@@ -256,18 +257,10 @@ ${scopeInstruction}
 Only return the JSON array, no other text.`;
     };
 
-    const anthropic = new Anthropic({
-      apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-      baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-    });
 
     const tryDiscovery = async (prompt: string): Promise<typeof suggestions> => {
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 2048,
-        messages: [{ role: "user", content: prompt }],
-      });
-      void logAiUsage({ tenantDomain, marketId }, "auto_build_discover_competitors", "anthropic", "claude-sonnet-4-5", message.usage);
+      const message = await completeFeatureMessage(AI_FEATURES.COMPETITOR_DISCOVERY, prompt, { maxTokens: 2048 });
+      void logAiUsage({ tenantDomain, marketId }, "auto_build_discover_competitors", message.provider, message.model, message.usage);
       const responseText = message.content[0].type === "text" ? message.content[0].text : "";
       const jsonMatch = responseText.match(/\[[\s\S]*\]/);
       if (jsonMatch) {

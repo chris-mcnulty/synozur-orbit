@@ -8,8 +8,8 @@ import { identifySuggestedAssets } from "./asset-suggestion-service";
 import { crawlCompetitorWebsite, getCombinedContent, buildCrawlData } from "./web-crawler";
 import { monitorCompanyProfileSocialMedia } from "./social-monitoring";
 import { runWithConcurrency, AI_CONCURRENCY, aiLimiter, runLanesInParallel } from "./promise-pool";
-import Anthropic from "@anthropic-ai/sdk";
-import OpenAI from "openai";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { buildMarketIntelligenceContext } from "./market-intelligence-context";
 import { filterDuplicateTasks } from "./marketing-task-dedup";
 
@@ -540,10 +540,6 @@ async function runRegenerationInBackground(
     const battlecardsTask = (async () => {
       setLaneRunning("battlecards");
       let battlecardLaneFailed = false;
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       await runWithConcurrency(competitors, AI_CONCURRENCY.anthropic, async (competitor) => {
         try {
@@ -572,13 +568,9 @@ Generate a battlecard with the following sections in valid JSON format:
 Return ONLY valid JSON.`;
 
         const message = await aiLimiter.anthropic.run(() =>
-          anthropic.messages.create({
-            model: "claude-sonnet-4-5",
-            max_tokens: 2048,
-            messages: [{ role: "user", content: prompt }],
-          })
+          completeFeatureMessage(AI_FEATURES.BATTLECARD, prompt, { maxTokens: 2048 })
         );
-        void logAiUsage({ tenantDomain, marketId, userId }, "regen_battlecard", "anthropic", "claude-sonnet-4-5", message.usage);
+        void logAiUsage({ tenantDomain, marketId, userId }, "regen_battlecard", message.provider, message.model, message.usage);
 
         const content = message.content[0];
         if (content.type === "text") {
@@ -640,11 +632,6 @@ Return ONLY valid JSON.`;
 
       setLaneRunning("gtm");
       try {
-        const openai = new OpenAI({
-          apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-        });
-
         let competitorContext = "";
         if (competitors.length > 0) {
           competitorContext = "\n\nCompetitors:";
@@ -797,16 +784,12 @@ Brief overview of the GTM strategy
 
 Make this practical and actionable for the team.`;
 
-        const completion = await aiLimiter.openai.run(() =>
-          openai.chat.completions.create({
-            model: "gpt-5.2",
-            max_completion_tokens: 4096,
-            messages: [{ role: "user", content: gtmPrompt }],
-          })
+        const completion = await aiLimiter.anthropic.run(() =>
+          completeFeatureMessage(AI_FEATURES.GTM_PLAN, gtmPrompt, { maxTokens: 4096 })
         );
-        void logAiUsage({ tenantDomain, marketId, userId }, "regen_gtm_plan", "openai", "gpt-5.2", completion.usage);
+        void logAiUsage({ tenantDomain, marketId, userId }, "regen_gtm_plan", completion.provider, completion.model, completion.usage);
 
-        const gtmContent = completion.choices[0]?.message?.content || "";
+        const gtmContent = completion.text;
         
         const existingGtm = await storage.getLongFormRecommendationByType("gtm_plan", undefined, companyProfile.id);
         if (existingGtm) {
@@ -858,19 +841,11 @@ Make this practical and actionable for the team.`;
           marketIntelligenceContext: messagingMarketIntelligenceContext,
         });
 
-        const anthropic = new Anthropic({
-          apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        });
 
         const message = await aiLimiter.anthropic.run(() =>
-          anthropic.messages.create({
-            model: "claude-sonnet-4-5",
-            max_tokens: 4096,
-            messages: [{ role: "user", content: messagingPrompt }],
-          })
+          completeFeatureMessage(AI_FEATURES.MESSAGING_FRAMEWORK, messagingPrompt, { maxTokens: 4096 })
         );
-        void logAiUsage({ tenantDomain, marketId, userId }, "regen_messaging_framework", "anthropic", "claude-sonnet-4-5", message.usage);
+        void logAiUsage({ tenantDomain, marketId, userId }, "regen_messaging_framework", message.provider, message.model, message.usage);
 
         const messagingContent = message.content[0].type === "text" ? message.content[0].text : "";
         
@@ -917,10 +892,6 @@ Make this practical and actionable for the team.`;
         if (marketingPlans.length > 0 && companyProfile) {
           setLaneRunning("marketingTasks");
           marketingTasksAttempted = true;
-          const anthropicForTasks = new Anthropic({
-          apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        });
 
         const categoryLabels: Record<string, string> = {
           events: "Events & Trade Shows",
@@ -1046,14 +1017,12 @@ Only use these activityGroup values: ${categories.join(", ")}
 Only use these timeframe values: ${periods.join(", ")}`;
 
             const message = await aiLimiter.anthropic.run(() =>
-              anthropicForTasks.messages.create({
-                model: "claude-sonnet-4-5",
-                max_tokens: 8000,
-                messages: [{ role: "user", content: prompt }],
-                system: "You are a marketing strategy expert. Generate practical, actionable marketing tasks based on the company's competitive landscape. Always respond with valid JSON only, no additional text.",
+              completeFeatureMessage(AI_FEATURES.MARKETING_TASKS, prompt, {
+                maxTokens: 8000,
+                systemPrompt: "You are a marketing strategy expert. Generate practical, actionable marketing tasks based on the company's competitive landscape. Always respond with valid JSON only, no additional text.",
               })
             );
-            void logAiUsage({ tenantDomain, marketId, userId }, "regen_marketing_tasks", "anthropic", "claude-sonnet-4-5", message.usage);
+            void logAiUsage({ tenantDomain, marketId, userId }, "regen_marketing_tasks", message.provider, message.model, message.usage);
 
             const aiResponse = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -1240,10 +1209,6 @@ Only use these timeframe values: ${periods.join(", ")}`;
     try {
       const allProducts = await storage.getProductsByContext(contextFilter);
       if (allProducts.length > 0) {
-        const anthropic = new Anthropic({
-          apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        });
 
         let competitorSummaryContext = "";
         for (const c of competitors.slice(0, 5)) {
@@ -1271,13 +1236,9 @@ Competitive Landscape:${competitorSummaryContext || " No competitor data availab
 Write 2-3 sentences that capture what this product does, its key differentiators, and how it compares to alternatives. Be specific and analytical. Return ONLY the summary text.`;
 
             const message = await aiLimiter.anthropic.run(() =>
-              anthropic.messages.create({
-                model: "claude-sonnet-4-5",
-                max_tokens: 300,
-                messages: [{ role: "user", content: prompt }],
-              })
+              completeFeatureMessage(AI_FEATURES.PRODUCT_ONE_SHEET, prompt, { maxTokens: 300 })
             );
-            void logAiUsage({ tenantDomain, marketId, userId }, "regen_product_summary", "anthropic", "claude-sonnet-4-5", message.usage);
+            void logAiUsage({ tenantDomain, marketId, userId }, "regen_product_summary", message.provider, message.model, message.usage);
 
             const content = message.content[0];
             if (content.type === "text") {

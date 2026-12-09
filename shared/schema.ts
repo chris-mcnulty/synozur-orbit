@@ -633,7 +633,7 @@ export const activity = pgTable("activity", {
   toneLabel: text("tone_label"), // one of TONE_LABELS
   toneNote: text("tone_note"), // one-sentence rationale from analyzer
   analyzedAt: timestamp("analyzed_at"),
-  analyzerVersion: text("analyzer_version"), // e.g. "claude-sonnet-4-5", "mock-1"
+  analyzerVersion: text("analyzer_version"), // e.g. "claude-sonnet-5-5/v1", "mock-1"
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   competitorAnalyzedIdx: index("activity_competitor_analyzed_idx").on(table.competitorId, table.analyzedAt),
@@ -1843,6 +1843,15 @@ export const AI_FEATURES = {
   MARKET_STUDY: 'market_study',
   // Unified cross-area executive summary ("Briefing Room").
   EXECUTIVE_SUMMARY: 'executive_summary',
+  // Features that previously called a hard-coded model directly.
+  BASELINE_EXECUTIVE_SUMMARY: 'baseline_executive_summary',
+  SENTIMENT_ANALYSIS: 'sentiment_analysis',
+  PRICING_INTELLIGENCE: 'pricing_intelligence',
+  NEWS_ANALYSIS: 'news_analysis',
+  SOCIAL_MONITORING: 'social_monitoring',
+  COMPETITOR_DISCOVERY: 'competitor_discovery',
+  MARKET_SITE_ANALYSIS: 'market_site_analysis',
+  ASK_ORBIT: 'ask_orbit',
 } as const;
 
 export type AIFeature = typeof AI_FEATURES[keyof typeof AI_FEATURES];
@@ -1872,51 +1881,25 @@ export const AI_FEATURE_LABELS: Record<AIFeature, string> = {
   opportunity_matrix: 'GTM Opportunity Matrix Scoring',
   market_study: 'Market Study Wizard',
   executive_summary: 'Unified Executive Summary',
+  baseline_executive_summary: 'Baseline Executive Summary',
+  sentiment_analysis: 'Sentiment & Tone Analysis',
+  pricing_intelligence: 'Pricing Page Extraction & Change Analysis',
+  news_analysis: 'News Mention Analysis',
+  social_monitoring: 'Social Change Summaries',
+  competitor_discovery: 'Auto-Build Competitor Discovery',
+  market_site_analysis: 'Market Website Analysis',
+  ask_orbit: 'Ask Orbit Answers',
 };
 
-export const AI_MODELS: Record<string, readonly string[]> = {
-  replit_anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-sonnet-4', 'claude-opus-4'],
-  replit_openai: ['gpt-4o', 'gpt-4o-mini'],
-  azure_foundry: ['gpt-5-5', 'claude-sonnet-4-6', 'gpt-5.4', 'gpt-5.2', 'gpt-4o', 'mistral-large', 'cohere-command-r-plus', 'meta-llama-3.1-405b'],
-} as const;
-
-export type AzureFoundryEndpointType = 'aoai' | 'inference';
-
-export const AZURE_FOUNDRY_MODEL_ENDPOINT: Record<string, AzureFoundryEndpointType> = {
-  'gpt-5-5': 'aoai',
-  'claude-sonnet-4-6': 'aoai',
-  'gpt-5.4': 'aoai',
-  'gpt-5.2': 'aoai',
-  'gpt-4o': 'aoai',
-  'mistral-large': 'inference',
-  'cohere-command-r-plus': 'inference',
-  'meta-llama-3.1-405b': 'inference',
-};
-
-export const AI_MODEL_INFO: Record<string, {
-  name: string;
-  description: string;
-  costTier: 'free' | 'low' | 'medium' | 'high';
-  providers: string[];
-  contextWindow: number;
-  costPer1kPrompt: number;
-  costPer1kCompletion: number;
-  endpointType?: AzureFoundryEndpointType;
-}> = {
-  'gpt-5-5': { name: 'GPT-5.5', description: 'OpenAI flagship — highest capacity (5M TPM)', costTier: 'high', providers: ['azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.005, costPer1kCompletion: 0.015, endpointType: 'aoai' },
-  'claude-sonnet-4-6': { name: 'Claude Sonnet 4.6', description: 'Latest Claude Sonnet via Azure Foundry', costTier: 'high', providers: ['azure_foundry'], contextWindow: 200000, costPer1kPrompt: 0.003, costPer1kCompletion: 0.015, endpointType: 'aoai' },
-  'gpt-5.4': { name: 'GPT-5.4', description: 'Latest and most capable OpenAI model', costTier: 'high', providers: ['azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.005, costPer1kCompletion: 0.015, endpointType: 'aoai' },
-  'gpt-5.2': { name: 'GPT-5.2', description: 'Advanced reasoning OpenAI model', costTier: 'high', providers: ['azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.005, costPer1kCompletion: 0.015, endpointType: 'aoai' },
-  'gpt-4o': { name: 'GPT-4o', description: 'Fast multimodal model', costTier: 'medium', providers: ['replit_openai', 'azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.0025, costPer1kCompletion: 0.01 },
-  'gpt-4o-mini': { name: 'GPT-4o Mini', description: 'Cost-effective for simple tasks', costTier: 'low', providers: ['replit_openai'], contextWindow: 128000, costPer1kPrompt: 0.00015, costPer1kCompletion: 0.0006 },
-  'mistral-large': { name: 'Mistral Large', description: 'Mistral flagship model via Azure Foundry', costTier: 'medium', providers: ['azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.002, costPer1kCompletion: 0.006, endpointType: 'inference' },
-  'cohere-command-r-plus': { name: 'Cohere Command R+', description: 'Cohere enterprise model via Azure Foundry', costTier: 'medium', providers: ['azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.0025, costPer1kCompletion: 0.01, endpointType: 'inference' },
-  'meta-llama-3.1-405b': { name: 'Meta Llama 3.1 405B', description: 'Meta open-weight flagship model via Azure Foundry', costTier: 'medium', providers: ['azure_foundry'], contextWindow: 128000, costPer1kPrompt: 0.00533, costPer1kCompletion: 0.016, endpointType: 'inference' },
-  'claude-sonnet-4-5': { name: 'Claude Sonnet 4.5', description: 'Balanced intelligence and speed', costTier: 'medium', providers: ['replit_anthropic'], contextWindow: 200000, costPer1kPrompt: 0.003, costPer1kCompletion: 0.015 },
-  'claude-haiku-4-5': { name: 'Claude Haiku 4.5', description: 'Fast and cost-effective', costTier: 'low', providers: ['replit_anthropic'], contextWindow: 200000, costPer1kPrompt: 0.0008, costPer1kCompletion: 0.004 },
-  'claude-sonnet-4': { name: 'Claude Sonnet 4', description: 'Previous generation balanced model', costTier: 'medium', providers: ['replit_anthropic'], contextWindow: 200000, costPer1kPrompt: 0.003, costPer1kCompletion: 0.015 },
-  'claude-opus-4': { name: 'Claude Opus 4', description: 'Most capable Claude model', costTier: 'high', providers: ['replit_anthropic'], contextWindow: 200000, costPer1kPrompt: 0.015, costPer1kCompletion: 0.075 },
-};
+// Model catalog, Foundry endpoint routing and legacy aliases live in the
+// central registry so every call site resolves models the same way.
+export {
+  AI_MODELS,
+  AZURE_FOUNDRY_MODEL_ENDPOINT,
+  AI_MODEL_INFO,
+  type AzureFoundryEndpointType,
+  type AIModelInfo,
+} from "./ai-models";
 
 export const AI_PROVIDER_LABELS: Record<string, string> = {
   replit_anthropic: 'Replit AI (Anthropic)',
@@ -1927,7 +1910,7 @@ export const AI_PROVIDER_LABELS: Record<string, string> = {
 export const aiConfiguration = pgTable("ai_configuration", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   defaultProvider: text("default_provider").notNull().default('replit_anthropic'),
-  defaultModel: text("default_model").notNull().default('claude-sonnet-4-5'),
+  defaultModel: text("default_model").notNull().default('claude-sonnet-5-5'),
   maxTokensPerRequest: integer("max_tokens_per_request").default(8192),
   monthlyTokenBudget: integer("monthly_token_budget"),
   alertThresholds: jsonb("alert_thresholds").$type<number[]>().default([75, 90, 100]),
@@ -1988,7 +1971,7 @@ export const aiUsage = pgTable("ai_usage", {
   marketId: varchar("market_id").references(() => markets.id, { onDelete: "set null" }),
   userId: varchar("user_id").references(() => users.id, { onDelete: "set null" }),
   provider: text("provider").notNull(), // openai, anthropic
-  model: text("model").notNull(), // gpt-4o, claude-3-5-sonnet, etc.
+  model: text("model").notNull(), // model actually used, e.g. claude-sonnet-5-5
   operation: text("operation").notNull(), // analyze_competitor, generate_battlecard, etc.
   inputTokens: integer("input_tokens").notNull().default(0),
   outputTokens: integer("output_tokens").notNull().default(0),

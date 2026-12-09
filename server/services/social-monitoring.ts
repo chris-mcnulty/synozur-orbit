@@ -1,12 +1,8 @@
 import { storage } from "../storage";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { fetchLinkedInData } from "./linkedin-api";
 import { logAiUsage } from "./ai-usage-logger";
-
-const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-});
 
 interface SocialMonitoringResult {
   competitorId: string;
@@ -198,13 +194,7 @@ async function summarizeChanges(
   marketId?: string | null,
 ): Promise<string> {
   try {
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 300,
-      messages: [
-        {
-          role: "user",
-          content: `Analyze changes to ${competitorName}'s ${platform} company page.
+    const response = await completeFeatureMessage(AI_FEATURES.SOCIAL_MONITORING, `Analyze changes to ${competitorName}'s ${platform} company page.
 
 Change magnitude: ${changeScore}% different from previous
 
@@ -222,11 +212,8 @@ Provide a 1-2 sentence summary of key changes. Focus on:
 
 If changes appear to be only dynamic content (dates, counters) or formatting, respond with: "No significant messaging changes detected."
 
-Summary:`
-        }
-      ]
-    });
-    void logAiUsage({ tenantDomain, marketId }, "summarize_social_changes", "anthropic", "claude-sonnet-4-5", response.usage);
+Summary:`, { maxTokens: 300 });
+    void logAiUsage({ tenantDomain, marketId }, "summarize_social_changes", response.provider, response.model, response.usage);
     
     const textBlock = response.content.find(block => block.type === "text");
     return textBlock ? textBlock.text.trim() : "Changes detected";

@@ -4,7 +4,8 @@ import { db } from "../db";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { getRequestContext, ContextError } from "../context";
 import { toContextFilter, validateResourceContext, logAiUsage, guardFeature, guardManualAction } from "./helpers";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { z } from "zod";
 import { contentAssets, projectProducts as projectProductsTable, productFeedback } from "@shared/schema";
 import { generateRoadmapRecommendations } from "../ai-service";
@@ -287,10 +288,6 @@ export function registerProductRoutes(app: Express) {
         return res.status(403).json({ error: "Access denied" });
       }
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const companyProfile = await storage.getCompanyProfileByContext(toContextFilter(ctx));
       const competitors = await storage.getCompetitorsByContext(toContextFilter(ctx));
@@ -336,11 +333,7 @@ Write 2-3 sentences that capture:
 
 Be specific and analytical. Do not use generic marketing language. Return ONLY the summary text, no quotes or labels.`;
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 300,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.PRODUCT_ONE_SHEET, prompt, { maxTokens: 300 });
 
       const content = message.content[0];
       if (content.type !== "text") {
@@ -406,10 +399,6 @@ Be specific and analytical. Do not use generic marketing language. Return ONLY t
         return res.json({ generated: 0, message: "No products found" });
       }
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const companyProfile = await storage.getCompanyProfileByContext(toContextFilter(ctx));
       const competitors = await storage.getCompetitorsByContext(toContextFilter(ctx));
@@ -440,11 +429,7 @@ Competitive Landscape:${competitorContext || " No competitor data available."}
 
 Write 2-3 sentences that capture what this product does, its key differentiators, and how it compares to alternatives. Be specific and analytical. Return ONLY the summary text.`;
 
-          const message = await anthropic.messages.create({
-            model: "claude-sonnet-4-5",
-            max_tokens: 300,
-            messages: [{ role: "user", content: prompt }],
-          });
+          const message = await completeFeatureMessage(AI_FEATURES.PRODUCT_ONE_SHEET, prompt, { maxTokens: 300 });
 
           const content = message.content[0];
           if (content.type === "text") {
@@ -509,10 +494,6 @@ Write 2-3 sentences that capture what this product does, its key differentiators
 
       let analysisData: any = {};
       try {
-        const anthropic = new Anthropic({
-          apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        });
         
         const analysisPrompt = `Analyze this product page and provide competitive intelligence:
 
@@ -537,11 +518,7 @@ Provide analysis in this JSON format:
   "pricing": "pricing info if found"
 }`;
 
-        const analysisResponse = await anthropic.messages.create({
-          model: "claude-sonnet-4-5",
-          max_tokens: 2000,
-          messages: [{ role: "user", content: analysisPrompt }],
-        });
+        const analysisResponse = await completeFeatureMessage(AI_FEATURES.FEATURE_EXTRACTION, analysisPrompt, { maxTokens: 2000 });
 
         const analysisText = analysisResponse.content[0].type === "text" 
           ? analysisResponse.content[0].text : "";
@@ -1488,10 +1465,6 @@ Provide analysis in this JSON format:
       let existingBattlecard = await storage.getProductBattlecardByProducts(baseline.id, competitor.id);
 
       // Use Claude to generate battlecard content
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const prompt = `You are a competitive intelligence analyst. Generate a comprehensive product comparison battlecard for "${baseline.name}" (our product) competing against "${competitor.name}".
 
@@ -1531,14 +1504,10 @@ Generate a battlecard with the following sections in valid JSON format:
 
 Return ONLY valid JSON, no markdown or explanation.`;
 
-      const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 2500,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const response = await completeFeatureMessage(AI_FEATURES.BATTLECARD, prompt, { maxTokens: 2500 });
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_product_battlecard", "anthropic", "claude-sonnet-4-5", response.usage);
+      await logAiUsage(ctx, "generate_product_battlecard", response.provider, response.model, response.usage);
 
       let battlecardContent: any = {};
       try {

@@ -5,7 +5,8 @@ import { sql, and, count, eq, isNull } from "drizzle-orm";
 import { getRequestContext, ContextError } from "../context";
 import { toContextFilter, hasAdminAccess, hasContentAccess, guardManualAction } from "./helpers";
 import { getJobStatus, triggerPlannerSyncNow, invalidateMarketStatusCache, resetStuckJob, resetAllStuckJobs, cancelJob } from "../services/scheduled-jobs";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import type { Competitor, User } from "@shared/schema";
 import { conferences } from "@shared/schema";
 import { ensureConferenceCampaign } from "../services/conference-promotion-service";
@@ -538,10 +539,6 @@ export function registerOperationsRoutes(app: Express) {
 
       // Start async processing
       (async () => {
-        const anthropic = new Anthropic({
-          apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        });
 
         // Process competitors - crawl and analyze
         for (const competitor of allCompetitors) {
@@ -626,11 +623,7 @@ Generate a comprehensive battlecard in this JSON format:
   "talkTracks": [{"scenario": "scenario name", "script": "what to say"}]
 }`;
 
-                const battlecardResponse = await anthropic.messages.create({
-                  model: "claude-sonnet-4-5",
-                  max_tokens: 3000,
-                  messages: [{ role: "user", content: battlecardPrompt }],
-                });
+                const battlecardResponse = await completeFeatureMessage(AI_FEATURES.BATTLECARD, battlecardPrompt, { maxTokens: 3000 });
 
                 const battlecardText = battlecardResponse.content[0].type === "text" 
                   ? battlecardResponse.content[0].text : "";

@@ -155,8 +155,8 @@ export function registerRelationshipReportRoutes(app: Express) {
       await logAiUsage(
         ctx as any,
         "generate_relationship_report",
-        result.provider || "anthropic",
-        result.model || "claude-sonnet-4-5",
+        result.provider || "unknown",
+        result.model || "unknown",
         result.usage,
         durationMs,
       );

@@ -10,7 +10,8 @@ import { insertGroundingDocumentSchema, insertCompanyProfileSchema, insertAssess
 import { db } from "../db";
 import { eq, isNull, asc } from "drizzle-orm";
 import { fromError } from "zod-validation-error";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { objectStorageClient } from "../replit_integrations/object_storage/objectStorage";
 import { documentExtractionService } from "../services/document-extraction";
 import { analyzeCompetitorWebsite, aiCompanyResearch, type LinkedInContext } from "../ai-service";
@@ -2470,10 +2471,6 @@ export function registerAdminRoutes(app: Express) {
       }
 
       // Use AI to get a better company name and description
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const analysisPrompt = `Analyze this website content and provide:
 1. The company/organization name
@@ -2491,11 +2488,7 @@ Respond in JSON format:
   "businessType": "b2b or b2c"
 }`;
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 500,
-        messages: [{ role: "user", content: analysisPrompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.MARKET_SITE_ANALYSIS, analysisPrompt, { maxTokens: 500 });
 
       let result = { companyName, description: "", businessType: "b2b" };
       try {

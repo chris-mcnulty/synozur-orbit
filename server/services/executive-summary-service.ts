@@ -1,5 +1,6 @@
 import { storage } from "../storage";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import crypto from "crypto";
 import { calculateScores } from "./scoring-service";
 import { logAiUsage } from "./ai-usage-logger";
@@ -69,10 +70,6 @@ export async function generateExecutiveSummary(
 
   const dataHash = generateDataHash(companyProfile, competitors, analysis, recommendations);
 
-  const anthropic = new Anthropic({
-    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-  });
 
   const profile = companyProfile as any;
   const companyContext = companyProfile ? `
@@ -262,12 +259,8 @@ Response format (raw JSON only, absolutely no markdown):
   console.log("[ExecutiveSummary] Calling Anthropic API with prompt length:", prompt.length, "chars, sections:", sectionsToGenerate);
   
   try {
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 4096,
-      messages: [{ role: "user", content: prompt }]
-    });
-    void logAiUsage({ tenantDomain, marketId }, "generate_executive_summary", "anthropic", "claude-sonnet-4-5", response.usage);
+    const response = await completeFeatureMessage(AI_FEATURES.BASELINE_EXECUTIVE_SUMMARY, prompt, { maxTokens: 4096 });
+    void logAiUsage({ tenantDomain, marketId }, "generate_executive_summary", response.provider, response.model, response.usage);
     
     console.log("[ExecutiveSummary] API response received, usage:", response.usage);
 

@@ -2,8 +2,17 @@ import type { Express } from "express";
 import { storage } from "../storage";
 import { getRequestContext, ContextError } from "../context";
 import { toContextFilter, validateResourceContext, logAiUsage, computeLatestSourceDataTimestamp, guardFeature, guardManualAction } from "./helpers";
-import Anthropic from "@anthropic-ai/sdk";
-import OpenAI from "openai";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES, type AIFeature } from "@shared/schema";
+
+/** Client-project long-form sections → the AI feature whose model they use. */
+const PROJECT_SECTION_FEATURES: Record<string, AIFeature> = {
+  gap_analysis: AI_FEATURES.GAP_ANALYSIS,
+  strategic_recommendations: AI_FEATURES.RECOMMENDATIONS,
+  competitive_summary: AI_FEATURES.COMPETITOR_ANALYSIS,
+  gtm_plan: AI_FEATURES.GTM_PLAN,
+  messaging_framework: AI_FEATURES.MESSAGING_FRAMEWORK,
+};
 import { formatPersonaContextForPrompt } from "../services/strategic-context";
 import { buildMarketIntelligenceContext } from "../services/market-intelligence-context";
 import { hasCrossTenantReadAccess } from "./helpers";
@@ -205,19 +214,11 @@ Potential challenges and solutions
 
 Make this practical and actionable. Use bullet points and clear formatting.`;
 
-      // Use OpenAI gpt-5.2 for enhanced GTM plan generation
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      // GTM plan generation uses the configured provider/model for gtm_plan.
+      const completion = await completeFeatureMessage(AI_FEATURES.GTM_PLAN, prompt, { maxTokens: 4096 });
+      await logAiUsage(ctx, "generate_gtm_plan", completion.provider, completion.model, completion.usage);
 
-      const completion = await openai.chat.completions.create({
-        model: "gpt-5.2",
-        max_completion_tokens: 4096,
-        messages: [{ role: "user", content: prompt }],
-      });
-
-      const content = completion.choices[0]?.message?.content || "";
+      const content = completion.text;
 
       // Check if recommendation already exists
       const existing = await storage.getLongFormRecommendationByType("gtm_plan", req.params.projectId);
@@ -377,19 +378,11 @@ Clear guidelines on messaging boundaries
 
 Make this practical and ready for use by ${isB2C ? "marketing, brand, and social media teams" : "sales, marketing, and leadership teams"}.`;
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 8192,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.MESSAGING_FRAMEWORK, prompt, { maxTokens: 8192 });
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_messaging_framework", "anthropic", "claude-sonnet-4-5", message.usage);
+      await logAiUsage(ctx, "generate_messaging_framework", message.provider, message.model, message.usage);
 
       const content = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -543,18 +536,10 @@ Clear next step for the reader
 
 Make this compelling, concise, and suitable for a one-page PDF. Use active voice and focus on customer outcomes over features.`;
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 2048,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.PRODUCT_ONE_SHEET, prompt, { maxTokens: 2048 });
 
-      await logAiUsage(ctx, "generate_product_one_sheet", "anthropic", "claude-sonnet-4-5", message.usage);
+      await logAiUsage(ctx, "generate_product_one_sheet", message.provider, message.model, message.usage);
 
       const content = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -624,10 +609,6 @@ Make this compelling, concise, and suitable for a one-page PDF. Use active voice
 
       const battlecards = await storage.getProductBattlecardsByProject(req.params.projectId);
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const prompt = `You are a competitive intelligence analyst. Analyze the positioning gaps for "${baseline?.name}" compared to its competitors.
 
@@ -677,14 +658,10 @@ Gaps in competitor offerings we can exploit
 
 Make this actionable and specific to the competitive landscape.`;
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 8192,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.GAP_ANALYSIS, prompt, { maxTokens: 8192 });
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_gap_analysis", "anthropic", "claude-sonnet-4-5", message.usage);
+      await logAiUsage(ctx, "generate_gap_analysis", message.provider, message.model, message.usage);
 
       const content = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -753,10 +730,6 @@ Make this actionable and specific to the competitive landscape.`;
       const battlecards = await storage.getProductBattlecardsByProject(req.params.projectId);
       const gapAnalysis = await storage.getLongFormRecommendationByType("gap_analysis", req.params.projectId);
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const prompt = `You are a strategic business consultant. Generate actionable recommendations for "${baseline?.name}" based on its competitive landscape.
 
@@ -810,11 +783,7 @@ How to measure progress on these recommendations
 
 Make each recommendation specific, actionable, and tied to competitive insights.`;
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 8192,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.ROADMAP_RECOMMENDATIONS, prompt, { maxTokens: 8192 });
 
       const content = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -882,10 +851,6 @@ Make each recommendation specific, actionable, and tied to competitive insights.
 
       const battlecards = await storage.getProductBattlecardsByProject(req.params.projectId);
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const prompt = `You are a competitive intelligence analyst. Create a comprehensive competitive summary report for "${baseline?.name}".
 
@@ -946,11 +911,7 @@ Top priorities based on competitive landscape
 
 Make this a comprehensive reference document for sales and strategy teams.`;
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 8192,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.COMPETITOR_ANALYSIS, prompt, { maxTokens: 8192 });
 
       const content = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -1365,10 +1326,6 @@ Make this a comprehensive reference document for sales and strategy teams.`;
       );
       const battlecards = await storage.getProductBattlecardsByProject(req.params.projectId);
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
       const results: { section: string; status: "success" | "error"; error?: string }[] = [];
 
@@ -1379,14 +1336,10 @@ Make this a comprehensive reference document for sales and strategy teams.`;
         sectionName: string
       ): Promise<void> => {
         try {
-          const response = await anthropic.messages.create({
-            model: "claude-sonnet-4-5",
-            max_tokens: 4000,
-            messages: [{ role: "user", content: prompt }],
-          });
+          const response = await completeFeatureMessage((PROJECT_SECTION_FEATURES[type] ?? AI_FEATURES.RECOMMENDATIONS), prompt, { maxTokens: 4000 });
 
           // Log AI usage
-          await logAiUsage(ctx, `generate_${type}`, "anthropic", "claude-sonnet-4-5", response.usage);
+          await logAiUsage(ctx, `generate_${type}`, response.provider, response.model, response.usage);
 
           const content = response.content[0].type === "text" ? response.content[0].text : "";
 

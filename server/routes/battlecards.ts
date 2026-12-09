@@ -3,7 +3,8 @@ import { storage } from "../storage";
 import { getRequestContext, ContextError } from "../context";
 import { toContextFilter, validateResourceContext, logAiUsage, computeLatestSourceDataTimestamp, guardFeature, guardManualAction } from "./helpers";
 import { buildCompetitorToneContextBlock } from "../services/sentiment-context";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { buildCompetitorDocumentContext } from "../services/competitor-document-context";
 import { enqueue } from "../services/job-queue";
 
@@ -75,10 +76,6 @@ export function registerBattlecardRoutes(app: Express) {
       } : null;
 
       // Use Claude to generate battlecard content
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
       // Include captured tone snapshot from recent activities
       const toneBlock = await buildCompetitorToneContextBlock(competitor.id);
       // Pull per-competitor uploaded docs so the battlecard
@@ -126,16 +123,12 @@ Generate a battlecard with the following sections in valid JSON format:
 
 Return ONLY valid JSON, no markdown or explanation.`;
 
-      const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 2000,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const response = await completeFeatureMessage(AI_FEATURES.BATTLECARD, prompt, { maxTokens: 2000 });
 
       reportProgress?.({ phase: "Parsing response", percent: 80 });
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_battlecard", "anthropic", "claude-sonnet-4-5", response.usage);
+      await logAiUsage(ctx, "generate_battlecard", response.provider, response.model, response.usage);
 
       const content = response.content[0];
       if (content.type !== "text") {
@@ -383,10 +376,6 @@ Return ONLY valid JSON, no markdown or explanation.`;
       const companyProfile = await storage.getCompanyProfileByContext(toContextFilter(ctx));
 
       // Generate AI content for battle card
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
       const competitorData = competitor.analysisData as any || {};
       const companyData = companyProfile?.analysisData as any || {};
 
@@ -457,11 +446,7 @@ Return ONLY valid JSON, no markdown or explanations.`;
 
       let response;
       try {
-        response = await anthropic.messages.create({
-          model: "claude-sonnet-4-5",
-          max_tokens: 4096,
-          messages: [{ role: "user", content: prompt }],
-        });
+        response = await completeFeatureMessage(AI_FEATURES.BATTLECARD, prompt, { maxTokens: 4096 });
       } finally {
         clearInterval(nudgeTimer);
       }
@@ -469,7 +454,7 @@ Return ONLY valid JSON, no markdown or explanations.`;
       reportProgress?.({ phase: "Parsing response", percent: 80 });
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_battlecard", "anthropic", "claude-sonnet-4-5", response.usage);
+      await logAiUsage(ctx, "generate_battlecard", response.provider, response.model, response.usage);
 
       const textContent = response.content.find(c => c.type === "text");
       if (!textContent || textContent.type !== "text") {

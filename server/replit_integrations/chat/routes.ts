@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import Anthropic from "@anthropic-ai/sdk";
+import { AI_MODEL_ROLES } from "@shared/ai-models";
 import { chatStorage } from "./storage";
 
 const anthropic = new Anthropic({
@@ -82,7 +83,7 @@ export function registerChatRoutes(app: Express): void {
 
       // Stream response from Anthropic
       const stream = anthropic.messages.stream({
-        model: "claude-sonnet-4-5",
+        model: AI_MODEL_ROLES.replit_anthropic.default,
         max_tokens: 2048,
         messages: chatMessages,
       });

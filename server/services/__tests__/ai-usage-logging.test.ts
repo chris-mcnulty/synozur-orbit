@@ -3,7 +3,8 @@
  * fires logAiUsage() with the correct tenant / operation context.
  *
  * Each test:
- *   1. Mocks the Anthropic client so no real network call is made.
+ *   1. Mocks the Anthropic client (used by the provider layer) so no real
+ *      network call is made.
  *   2. Mocks ai-usage-logger so we can assert logAiUsage was called.
  *   3. Exercises the service function and confirms the log entry shape.
  */
@@ -32,6 +33,12 @@ vi.mock("@anthropic-ai/sdk", () => {
   }
   return { default: MockAnthropic };
 });
+
+// No saved AI configuration: the provider layer falls back to the registry
+// default (Replit Anthropic / Claude Sonnet 5.5), keeping assertions stable.
+vi.mock("../../db", () => ({
+  db: { select: () => { throw new Error("no database in this test"); } },
+}));
 
 vi.mock("../../storage", () => ({
   storage: {
@@ -98,8 +105,8 @@ describe("AI usage logging — background services", () => {
       assert.equal(ctx.tenantDomain, "tenant-a.example.com");
       assert.equal(ctx.marketId, "mkt-123");
       assert.equal(operation, "analyze_sentiment");
-      assert.equal(provider, "anthropic");
-      assert.ok(typeof model === "string" && model.startsWith("claude"), `expected claude model, got: ${model}`);
+      assert.equal(provider, "replit_anthropic");
+      assert.ok(typeof model === "string" && model === "claude-sonnet-5-5", `expected claude model, got: ${model}`);
     });
 
     it("does NOT log when text is too short (no AI call made)", async () => {
@@ -109,15 +116,20 @@ describe("AI usage logging — background services", () => {
       assert.equal(mockLogAiUsage.mock.calls.length, 0);
     });
 
-    it("does NOT log when API key is absent (heuristic fallback path)", async () => {
-      const savedKey = process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY;
-      delete process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY;
+    it("does NOT log when no AI provider is configured (heuristic fallback path)", async () => {
+      const keys = [
+        "AI_INTEGRATIONS_ANTHROPIC_API_KEY", "AI_INTEGRATIONS_OPENAI_API_KEY",
+        "AZURE_FOUNDRY_API_KEY",
+      ];
+      const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+      for (const k of keys) delete process.env[k];
       try {
-        // Force the module to re-check isAnalyzerAvailable() with no key.
+        // isAnalyzerAvailable() re-checks provider availability on every call.
         await analyzeArtifact("This sentence is long enough to pass the length check.");
       } finally {
-        if (savedKey !== undefined) process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY = savedKey;
+        for (const k of keys) if (saved[k] !== undefined) process.env[k] = saved[k];
       }
+      assert.equal(mockCreate.mock.calls.length, 0);
       assert.equal(mockLogAiUsage.mock.calls.length, 0);
     });
   });
@@ -156,7 +168,7 @@ describe("AI usage logging — background services", () => {
       assert.equal(ctx.tenantDomain, "tenant-b.example.com");
       assert.equal(ctx.marketId, "mkt-456");
       assert.equal(operation, "extract_pricing_tiers");
-      assert.equal(provider, "anthropic");
+      assert.equal(provider, "replit_anthropic");
     });
 
     it("does NOT log when content is too short (early return, no AI call)", async () => {
@@ -232,8 +244,8 @@ describe("AI usage logging — background services", () => {
       assert.equal(ctx.marketId, "mkt-d");
       assert.equal(ctx.userId, "user-42");
       assert.equal(operation, "generate_battlecard");
-      assert.equal(provider, "anthropic");
-      assert.ok(typeof model === "string" && model.startsWith("claude"), `expected claude model, got: ${model}`);
+      assert.equal(provider, "replit_anthropic");
+      assert.ok(typeof model === "string" && model === "claude-sonnet-5-5", `expected claude model, got: ${model}`);
       assert.ok(usage != null, "usage object should be passed through");
     });
   });

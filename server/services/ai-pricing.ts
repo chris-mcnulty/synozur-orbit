@@ -6,6 +6,18 @@ type PricingTier = {
 };
 
 const MODEL_PRICING: Record<string, PricingTier> = {
+  // Current models (USD per 1M tokens).
+  "claude-sonnet-5-5": { inputPer1M: 3.0, outputPer1M: 15.0 },
+  "claude-opus-5-5": { inputPer1M: 5.0, outputPer1M: 25.0 },
+  "claude-haiku-5-5": { inputPer1M: 1.0, outputPer1M: 5.0 },
+  "gpt-6.1-sol": { inputPer1M: 2.5, outputPer1M: 15.0 },
+  "gpt-6-astra": { inputPer1M: 10.0, outputPer1M: 40.0 },
+  "gpt-6-luna": { inputPer1M: 0.25, outputPer1M: 2.0 },
+  // Previous generation / retired — kept so historical usage rows still price.
+  "claude-sonnet-4-6": { inputPer1M: 3.0, outputPer1M: 15.0 },
+  "claude-opus-4-5": { inputPer1M: 5.0, outputPer1M: 25.0 },
+  "gpt-5.5": { inputPer1M: 5.0, outputPer1M: 15.0 },
+  "gpt-5-5": { inputPer1M: 5.0, outputPer1M: 15.0 },
   "gpt-5.4": { inputPer1M: 5.0, outputPer1M: 15.0 },
   "gpt-5.2": { inputPer1M: 5.0, outputPer1M: 15.0 },
   "gpt-4o": { inputPer1M: 2.5, outputPer1M: 10.0 },
@@ -28,6 +40,13 @@ const DEFAULT_PRICING: PricingTier = { inputPer1M: 3.0, outputPer1M: 15.0 };
 
 const ZERO_COST_PROVIDERS = new Set(['azure_foundry']);
 
+/** Exact match first, then without a trailing date snapshot (e.g. "-20260101"). */
+function lookupPricing(model: string): PricingTier | undefined {
+  if (MODEL_PRICING[model]) return MODEL_PRICING[model];
+  const undated = model.replace(/-\d{8}$/, "");
+  return MODEL_PRICING[undated];
+}
+
 export function calculateEstimatedCost(
   model: string,
   inputTokens: number,
@@ -38,7 +57,7 @@ export function calculateEstimatedCost(
     return "0.000000";
   }
 
-  let pricing = MODEL_PRICING[model];
+  let pricing = lookupPricing(model);
   if (!pricing) {
     const modelInfo = AI_MODEL_INFO[model];
     if (modelInfo) {
@@ -58,7 +77,7 @@ export function calculateEstimatedCost(
 }
 
 export function getModelPricing(model: string): PricingTier {
-  return MODEL_PRICING[model] || DEFAULT_PRICING;
+  return lookupPricing(model) || DEFAULT_PRICING;
 }
 
 export function formatCostDollars(costString: string): string {

@@ -11,7 +11,7 @@
  *
  * Optional overrides:
  *   QUICK_GENERATE_EVAL_PROVIDER=replit_anthropic
- *   QUICK_GENERATE_EVAL_MODEL=claude-sonnet-4-5
+ *   QUICK_GENERATE_EVAL_MODEL=claude-sonnet-5-5
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -35,6 +35,7 @@ vi.mock("../ai-provider", async (importOriginal) => {
 });
 
 import { AI_MODELS, AI_PROVIDERS } from "@shared/schema";
+import { AI_MODEL_ROLES, resolveModelAlias } from "@shared/ai-models";
 import { completeForFeature, getProvider } from "../ai-provider";
 import {
   QUICK_GENERATE_EVAL_FIXTURES,
@@ -49,7 +50,10 @@ import {
 const enabled = process.env.RUN_QUICK_GENERATE_LIVE_EVAL === "1";
 const liveDescribe = enabled ? describe : describe.skip;
 const providerKey = process.env.QUICK_GENERATE_EVAL_PROVIDER ?? AI_PROVIDERS.REPLIT_ANTHROPIC;
-const model = process.env.QUICK_GENERATE_EVAL_MODEL ?? "claude-sonnet-4-5";
+const model = resolveModelAlias(
+  providerKey,
+  process.env.QUICK_GENERATE_EVAL_MODEL ?? AI_MODEL_ROLES.replit_anthropic.default,
+);
 
 function flattenOutput(value: unknown): string {
   if (typeof value === "string") return value;

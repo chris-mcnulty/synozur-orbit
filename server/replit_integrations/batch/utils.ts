@@ -63,7 +63,9 @@ async function withRetry<T>(
 /**
  * Batch Processing Utilities for Anthropic
  *
- * Supported models: claude-opus-4-5 (most capable), claude-sonnet-4-5 (balanced), claude-haiku-4-5 (fastest)
+ * Model IDs come from the central registry (shared/ai-models.ts AI_MODEL_ROLES):
+ * claude-opus-5-5 (most capable), claude-sonnet-5-5 (balanced), claude-haiku-5-5 (fastest).
+ * Application features should prefer completeForFeature() from services/ai-provider.
  *
  * USAGE:
  * ```typescript
@@ -79,7 +81,7 @@ async function withRetry<T>(
  *   items,
  *   async (item) => {
  *     const message = await anthropic.messages.create({
- *       model: "claude-sonnet-4-5",
+ *       model: AI_MODEL_ROLES.replit_anthropic.default,
  *       max_tokens: 8192,
  *       messages: [{ role: "user", content: `Process: ${item.name}` }],
  *     });

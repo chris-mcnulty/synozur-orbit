@@ -9,10 +9,13 @@ import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { resolveModelAlias } from "@shared/ai-models";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
@@ -22,7 +25,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Brain, Settings, Cpu, BarChart3, Bell, CheckCircle2, XCircle, Loader2, Save, RotateCcw, Zap, DollarSign, Activity, TrendingUp } from "lucide-react";
+import { AlertTriangle, Brain, Settings, Cpu, BarChart3, Bell, CheckCircle2, XCircle, Loader2, Save, RotateCcw, Zap, DollarSign, Activity, TrendingUp } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUser } from "@/lib/userContext";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend } from "recharts";
@@ -34,8 +37,12 @@ interface ProviderStatus {
   name: string;
   label: string;
   available: boolean;
+  /** Models whose endpoint is configured right now. */
   models: string[];
+  /** Full provider catalog, including models whose endpoint is not configured. */
+  catalogModels?: string[];
   aoaiAvailable?: boolean;
+  anthropicAvailable?: boolean;
   inferenceAvailable?: boolean;
 }
 
@@ -47,7 +54,8 @@ interface ModelInfo {
   contextWindow: number;
   costPer1kPrompt: number;
   costPer1kCompletion: number;
-  endpointType?: 'aoai' | 'inference';
+  endpointType?: 'aoai' | 'anthropic' | 'inference';
+  legacy?: boolean;
 }
 
 interface FeatureAssignment {
@@ -86,70 +94,124 @@ function costTierBadge(tier: string) {
   return <Badge variant="outline" className={colors[tier] || ""}>{tier}</Badge>;
 }
 
+function legacyBadge() {
+  return <Badge variant="outline" className="text-xs text-muted-foreground">Previous generation</Badge>;
+}
+
+const ENDPOINT_LABELS: Record<string, string> = { aoai: "Azure OpenAI", anthropic: "Anthropic", inference: "Inference" };
+
+const PICK_SEPARATOR = "::";
+const toPick = (provider: string, model: string) => `${provider}${PICK_SEPARATOR}${model}`;
+function fromPick(value: string): { provider: string; model: string } {
+  const i = value.indexOf(PICK_SEPARATOR);
+  return { provider: value.slice(0, i), model: value.slice(i + PICK_SEPARATOR.length) };
+}
+
+/** Saved provider/model resolved through the retired-model alias map. */
+function resolvePick(provider: string, model: string) {
+  return { provider, model: resolveModelAlias(provider, model) };
+}
+
+/** Whether the provider can serve this model with the endpoints configured now. */
+function isModelConfigured(options: AIOptions, provider: string, model: string): boolean {
+  const p = options.providers.find(x => x.key === provider);
+  return !!p?.available && (options.modelsByProvider[provider] || []).includes(model);
+}
+
+function modelLabel(options: AIOptions, provider: string, model: string): string {
+  const providerLabel = options.providers.find(p => p.key === provider)?.label || provider;
+  return `${options.models[model]?.name || model} · ${providerLabel}`;
+}
+
+/**
+ * One picker for provider + model: every catalog model grouped by provider,
+ * current models first, previous-generation models tagged. Models whose
+ * endpoint is not configured are shown but disabled.
+ */
+function ModelPicker({ options, provider, model, onChange, testId, className }: {
+  options: AIOptions;
+  provider: string;
+  model: string;
+  onChange: (provider: string, model: string) => void;
+  testId: string;
+  className?: string;
+}) {
+  return (
+    <Select value={toPick(provider, model)} onValueChange={v => { const p = fromPick(v); onChange(p.provider, p.model); }}>
+      <SelectTrigger className={className} data-testid={testId}>
+        <SelectValue>{modelLabel(options, provider, model)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.providers.map(p => {
+          const catalog = p.catalogModels ?? p.models;
+          if (catalog.length === 0) return null;
+          return (
+            <SelectGroup key={p.key}>
+              <SelectLabel className="flex items-center gap-2">
+                {p.available ? <CheckCircle2 size={12} className="text-green-500" /> : <XCircle size={12} className="text-muted-foreground" />}
+                {p.label}
+              </SelectLabel>
+              {catalog.map(m => {
+                const info = options.models[m];
+                const configured = isModelConfigured(options, p.key, m);
+                return (
+                  <SelectItem key={m} value={toPick(p.key, m)} disabled={!configured} data-testid={`option-model-${p.key}-${m}`}>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm">{info?.name || m}</span>
+                      {info && costTierBadge(info.costTier)}
+                      {info?.legacy && legacyBadge()}
+                      {!configured && <span className="text-xs text-muted-foreground">Endpoint not configured</span>}
+                    </div>
+                  </SelectItem>
+                );
+              })}
+            </SelectGroup>
+          );
+        })}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function UnconfiguredModelWarning({ options, provider, model, testId }: { options: AIOptions; provider: string; model: string; testId: string }) {
+  if (isModelConfigured(options, provider, model)) return null;
+  return (
+    <div className="flex items-start gap-2 rounded-md border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm text-yellow-600 dark:text-yellow-400" data-testid={testId}>
+      <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+      <span>
+        {modelLabel(options, provider, model)} can't be reached because its endpoint isn't configured. AI calls use a fallback model until the endpoint is configured or another model is selected.
+      </span>
+    </div>
+  );
+}
+
 function ModelConfigTab({ config, options, onSave }: { config: AIConfig; options: AIOptions; onSave: (data: Partial<AIConfig>) => void }) {
-  const [provider, setProvider] = useState(config.defaultProvider);
-  const [model, setModel] = useState(config.defaultModel);
+  const saved = resolvePick(config.defaultProvider, config.defaultModel);
+  const [provider, setProvider] = useState(saved.provider);
+  const [model, setModel] = useState(saved.model);
   const [maxTokens, setMaxTokens] = useState(config.maxTokensPerRequest?.toString() || "8192");
-
-  const availableModels = options.modelsByProvider[provider] || [];
-
-  useEffect(() => {
-    if (!availableModels.includes(model) && availableModels.length > 0) {
-      setModel(availableModels[0]);
-    }
-  }, [provider]);
 
   return (
     <div className="space-y-6">
       <Card>
         <CardHeader>
           <CardTitle className="text-lg" data-testid="text-default-model-config">Default Model Configuration</CardTitle>
-          <CardDescription>Set the default AI provider and model used when no feature-specific assignment is configured.</CardDescription>
+          <CardDescription>Set the default AI model used by every AI feature that has no feature-specific assignment.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-2">
-              <Label>Default Provider</Label>
-              <Select value={provider} onValueChange={setProvider}>
-                <SelectTrigger data-testid="select-default-provider">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {options.providers.map(p => (
-                    <SelectItem key={p.key} value={p.key} disabled={!p.available}>
-                      <div className="flex items-center gap-2">
-                        {p.available ? <CheckCircle2 size={14} className="text-green-500" /> : <XCircle size={14} className="text-muted-foreground" />}
-                        {p.label}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Default Model</Label>
-              <Select value={model} onValueChange={setModel}>
-                <SelectTrigger data-testid="select-default-model">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableModels.map(m => {
-                    const info = options.models[m];
-                    return (
-                      <SelectItem key={m} value={m}>
-                        <div className="flex items-center gap-2">
-                          {info?.name || m}
-                          {info && costTierBadge(info.costTier)}
-                        </div>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-              {options.models[model] && (
-                <p className="text-xs text-muted-foreground">{options.models[model].description}</p>
-              )}
-            </div>
+          <UnconfiguredModelWarning options={options} provider={saved.provider} model={saved.model} testId="warning-default-model-unconfigured" />
+          <div className="space-y-2 max-w-md">
+            <Label>Default Model</Label>
+            <ModelPicker
+              options={options}
+              provider={provider}
+              model={model}
+              onChange={(p, m) => { setProvider(p); setModel(m); }}
+              testId="select-default-model"
+            />
+            {options.models[model] && (
+              <p className="text-xs text-muted-foreground">{options.models[model].description}</p>
+            )}
           </div>
           <div className="space-y-2 max-w-xs">
             <Label>Max Tokens Per Request</Label>
@@ -173,7 +235,7 @@ function ModelConfigTab({ config, options, onSave }: { config: AIConfig; options
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Available Models</CardTitle>
-          <CardDescription>All models available across configured providers.</CardDescription>
+          <CardDescription>All models in the catalog across providers.</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
@@ -181,7 +243,7 @@ function ModelConfigTab({ config, options, onSave }: { config: AIConfig; options
               <TableRow>
                 <TableHead>Model</TableHead>
                 <TableHead>Provider(s)</TableHead>
-                <TableHead>Endpoint</TableHead>
+                <TableHead>Foundry endpoint</TableHead>
                 <TableHead>Cost Tier</TableHead>
                 <TableHead>Context Window</TableHead>
                 <TableHead>Cost / 1K tokens</TableHead>
@@ -192,7 +254,10 @@ function ModelConfigTab({ config, options, onSave }: { config: AIConfig; options
                 <TableRow key={key} data-testid={`row-model-${key}`}>
                   <TableCell>
                     <div>
-                      <span className="font-medium">{info.name}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{info.name}</span>
+                        {info.legacy && legacyBadge()}
+                      </div>
                       <p className="text-xs text-muted-foreground">{info.description}</p>
                     </div>
                   </TableCell>
@@ -205,7 +270,7 @@ function ModelConfigTab({ config, options, onSave }: { config: AIConfig; options
                     </div>
                   </TableCell>
                   <TableCell>
-                    {info.endpointType ? (
+                    {info.endpointType && info.providers.includes("azure_foundry") ? (
                       <Badge
                         variant="outline"
                         className={info.endpointType === 'aoai'
@@ -214,7 +279,7 @@ function ModelConfigTab({ config, options, onSave }: { config: AIConfig; options
                         }
                         data-testid={`badge-endpoint-${key}`}
                       >
-                        {info.endpointType === 'aoai' ? 'AOAI' : 'Inference'}
+                        {ENDPOINT_LABELS[info.endpointType] || info.endpointType}
                       </Badge>
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
@@ -243,28 +308,19 @@ function FeatureAssignmentsTab({ assignments, options, config, onSave }: {
 }) {
   const [localAssignments, setLocalAssignments] = useState<Record<string, { provider: string; model: string }>>({});
   const [dirty, setDirty] = useState(false);
+  const savedDefault = resolvePick(config.defaultProvider, config.defaultModel);
 
   useEffect(() => {
     const map: Record<string, { provider: string; model: string }> = {};
     for (const a of assignments) {
-      map[a.feature] = { provider: a.provider, model: a.model };
+      map[a.feature] = resolvePick(a.provider, a.model);
     }
     setLocalAssignments(map);
     setDirty(false);
   }, [assignments]);
 
-  const updateAssignment = (feature: string, field: "provider" | "model", value: string) => {
-    setLocalAssignments(prev => {
-      const current = prev[feature] || { provider: config.defaultProvider, model: config.defaultModel };
-      const updated = { ...current, [field]: value };
-      if (field === "provider") {
-        const models = options.modelsByProvider[value] || [];
-        if (!models.includes(updated.model) && models.length > 0) {
-          updated.model = models[0];
-        }
-      }
-      return { ...prev, [feature]: updated };
-    });
+  const updateAssignment = (feature: string, provider: string, model: string) => {
+    setLocalAssignments(prev => ({ ...prev, [feature]: { provider, model } }));
     setDirty(true);
   };
 
@@ -291,7 +347,7 @@ function FeatureAssignmentsTab({ assignments, options, config, onSave }: {
         <CardHeader>
           <CardTitle className="text-lg" data-testid="text-feature-assignments">Per-Feature Model Assignments</CardTitle>
           <CardDescription>
-            Assign a specific provider and model to each AI feature. Features without an assignment use the default ({options.providers.find(p => p.key === config.defaultProvider)?.label} / {options.models[config.defaultModel]?.name || config.defaultModel}).
+            Assign a specific model to each AI feature. Features without an assignment use the default ({modelLabel(options, savedDefault.provider, savedDefault.model)}).
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -299,7 +355,6 @@ function FeatureAssignmentsTab({ assignments, options, config, onSave }: {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[250px]">Feature</TableHead>
-                <TableHead>Provider</TableHead>
                 <TableHead>Model</TableHead>
                 <TableHead className="w-[100px]">Actions</TableHead>
               </TableRow>
@@ -308,9 +363,9 @@ function FeatureAssignmentsTab({ assignments, options, config, onSave }: {
               {options.features.map(f => {
                 const assignment = localAssignments[f.key];
                 const isDefault = !assignment;
-                const currentProvider = assignment?.provider || config.defaultProvider;
-                const currentModel = assignment?.model || config.defaultModel;
-                const availableModels = options.modelsByProvider[currentProvider] || [];
+                const currentProvider = assignment?.provider || savedDefault.provider;
+                const currentModel = assignment?.model || savedDefault.model;
+                const unconfigured = !isDefault && !isModelConfigured(options, currentProvider, currentModel);
 
                 return (
                   <TableRow key={f.key} data-testid={`row-feature-${f.key}`}>
@@ -321,47 +376,21 @@ function FeatureAssignmentsTab({ assignments, options, config, onSave }: {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Select
-                        value={currentProvider}
-                        onValueChange={v => updateAssignment(f.key, "provider", v)}
-                      >
-                        <SelectTrigger className="w-[200px]" data-testid={`select-provider-${f.key}`}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {options.providers.map(p => (
-                            <SelectItem key={p.key} value={p.key} disabled={!p.available}>
-                              <div className="flex items-center gap-2">
-                                {p.available ? <CheckCircle2 size={12} className="text-green-500" /> : <XCircle size={12} className="text-muted-foreground" />}
-                                <span className="text-sm">{p.label}</span>
-                              </div>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <Select
-                        value={currentModel}
-                        onValueChange={v => updateAssignment(f.key, "model", v)}
-                      >
-                        <SelectTrigger className="w-[180px]" data-testid={`select-model-${f.key}`}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {availableModels.map(m => {
-                            const info = options.models[m];
-                            return (
-                              <SelectItem key={m} value={m}>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm">{info?.name || m}</span>
-                                  {info && costTierBadge(info.costTier)}
-                                </div>
-                              </SelectItem>
-                            );
-                          })}
-                        </SelectContent>
-                      </Select>
+                      <div className="flex items-center gap-2">
+                        <ModelPicker
+                          options={options}
+                          provider={currentProvider}
+                          model={currentModel}
+                          onChange={(p, m) => updateAssignment(f.key, p, m)}
+                          testId={`select-model-${f.key}`}
+                          className="w-[320px]"
+                        />
+                        {unconfigured && (
+                          <span className="flex items-center gap-1 text-xs text-yellow-600 dark:text-yellow-400" data-testid={`warning-model-unconfigured-${f.key}`}>
+                            <AlertTriangle size={12} /> Endpoint not configured
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       {!isDefault && (
@@ -436,7 +465,15 @@ function ProviderStatusTab({ options }: { options: AIOptions }) {
                     ) : (
                       <XCircle size={12} className="text-muted-foreground" />
                     )}
-                    <span className="text-xs text-muted-foreground">AOAI Endpoint (OpenAI models)</span>
+                    <span className="text-xs text-muted-foreground">Azure OpenAI endpoint (GPT models)</span>
+                  </div>
+                  <div className="flex items-center gap-2" data-testid="status-foundry-anthropic-endpoint">
+                    {p.anthropicAvailable ? (
+                      <CheckCircle2 size={12} className="text-green-500" />
+                    ) : (
+                      <XCircle size={12} className="text-muted-foreground" />
+                    )}
+                    <span className="text-xs text-muted-foreground">Anthropic endpoint (Claude models)</span>
                   </div>
                   <div className="flex items-center gap-2">
                     {p.inferenceAvailable ? (
@@ -444,11 +481,11 @@ function ProviderStatusTab({ options }: { options: AIOptions }) {
                     ) : (
                       <XCircle size={12} className="text-muted-foreground" />
                     )}
-                    <span className="text-xs text-muted-foreground">Project Endpoint (Inference models)</span>
+                    <span className="text-xs text-muted-foreground">Project endpoint (Inference models — none in catalog)</span>
                   </div>
                   {!p.available && (
                     <p className="text-xs text-muted-foreground mt-1">
-                      Configure AZURE_FOUNDRY_OPENAI_ENDPOINT, AZURE_FOUNDRY_PROJECT_ENDPOINT, and AZURE_FOUNDRY_API_KEY environment variables to enable this provider.
+                      Configure AZURE_FOUNDRY_API_KEY plus AZURE_FOUNDRY_OPENAI_ENDPOINT (GPT models) and optionally AZURE_FOUNDRY_ANTHROPIC_ENDPOINT (Claude models; derived from the OpenAI endpoint when omitted) to enable this provider.
                     </p>
                   )}
                 </div>

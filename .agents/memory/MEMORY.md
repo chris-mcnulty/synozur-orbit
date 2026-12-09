@@ -117,3 +117,4 @@
 - [Email content blocks](email-content-blocks.md) — structure+asset IDs only, re-resolved at send; all-gone blocks render empty, never fall back to stale snapshot.
 - [No data files in Git](no-data-files-in-git.md) — dumps, backups and CSV/XLSX exports never go to GitHub; history was purged once, keep it clean.
 - [Password expiry sessions](password-expiry-sessions.md) — cut-off uses a per-session sign-in stamp; every sign-in path must stamp it; google/entra accounts count as SSO-only.
+- [AI model registry](ai-model-registry.md) — never call AI SDKs with literal model IDs; retire via per-provider alias + new migration; 5.x rejects sampling params.

@@ -3,16 +3,37 @@ import OpenAI from "openai";
 import ModelClient, { isUnexpected, type ChatRequestMessage } from "@azure-rest/ai-inference";
 import { AzureKeyCredential } from "@azure/core-auth";
 import { db } from "../db";
-import { aiConfiguration, aiFeatureModelAssignments, AI_PROVIDERS, AI_MODELS, AZURE_FOUNDRY_MODEL_ENDPOINT, type AIFeature, type AIProviderKey } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { aiConfiguration, aiFeatureModelAssignments, AI_PROVIDERS, type AIFeature } from "@shared/schema";
+import {
+  AI_MODELS,
+  AI_MODEL_ROLES,
+  AZURE_FOUNDRY_MODEL_ENDPOINT,
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_PROVIDER,
+  buildModelFallbackChain,
+  isClaudeModel,
+  resolveModelAlias,
+  supportsSamplingParams,
+  type AzureFoundryEndpointType,
+} from "@shared/ai-models";
 import { getCachedResponse, setCachedResponse } from "./ai-cache";
 
 export interface AICompletionOptions {
   /** Avoid retaining sensitive extraction results in the application response cache. */
   skipCache?: boolean;
   maxTokens?: number;
+  /** Ignored for models that reject sampling parameters (Claude 5.x, GPT-5+). */
   temperature?: number;
   systemPrompt?: string;
+  /** Abort the provider request (e.g. when the client disconnects). */
+  signal?: AbortSignal;
+  /** Per-request timeout in milliseconds. */
+  timeoutMs?: number;
+  /**
+   * Exactly one provider attempt: no SDK retries, no 429 retries and no
+   * model fallback. Used where one reservation authorizes one attempt.
+   */
+  singleAttempt?: boolean;
 }
 
 function useMaxTokensLegacy(model: string): boolean {
@@ -27,6 +48,14 @@ function buildTokenParam(model: string, maxTokens: number): { max_tokens?: numbe
   return { max_completion_tokens: maxTokens };
 }
 
+function requestOptions(options?: AICompletionOptions): { signal?: AbortSignal; maxRetries?: number; timeout?: number } {
+  const ro: { signal?: AbortSignal; maxRetries?: number; timeout?: number } = {};
+  if (options?.signal) ro.signal = options.signal;
+  if (options?.singleAttempt) ro.maxRetries = 0;
+  if (options?.timeoutMs) ro.timeout = options.timeoutMs;
+  return ro;
+}
+
 export interface AICompletionResult {
   text: string;
   usage: {
@@ -34,9 +63,16 @@ export interface AICompletionResult {
     outputTokens: number;
     totalTokens: number;
   };
+  /** Catalog model ID that served the request (after alias/fallback resolution). */
   model: string;
+  /** Provider key that served the request. */
   provider: string;
   durationMs: number;
+}
+
+/** Usage shape accepted by logAiUsage(). */
+export function aiUsageTokens(result: AICompletionResult): { input_tokens: number; output_tokens: number } {
+  return { input_tokens: result.usage.inputTokens, output_tokens: result.usage.outputTokens };
 }
 
 export interface IAIProvider {
@@ -49,6 +85,89 @@ export interface IAIProvider {
   ): Promise<AICompletionResult>;
   isAvailable(): boolean;
   isModelAvailable?(model: string): boolean;
+}
+
+/** Shared Anthropic Messages call for Replit and Foundry Claude deployments. */
+async function anthropicMessagesComplete(
+  client: Anthropic,
+  providerKey: string,
+  model: string,
+  userPrompt: string,
+  options?: AICompletionOptions,
+): Promise<AICompletionResult> {
+  const startTime = Date.now();
+  const params: Anthropic.MessageCreateParamsNonStreaming = {
+    model,
+    max_tokens: options?.maxTokens ?? 8192,
+    messages: [{ role: "user", content: userPrompt }],
+  };
+  if (options?.systemPrompt) params.system = options.systemPrompt;
+  if (options?.temperature !== undefined && supportsSamplingParams(model)) {
+    params.temperature = options.temperature;
+  }
+
+  const response = await client.messages.create(params, requestOptions(options));
+  const durationMs = Date.now() - startTime;
+
+  const text = response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map(b => b.text)
+    .join("");
+  if (!text) {
+    throw new Error("Unexpected response type from Anthropic");
+  }
+
+  return {
+    text,
+    usage: {
+      inputTokens: response.usage.input_tokens,
+      outputTokens: response.usage.output_tokens,
+      totalTokens: response.usage.input_tokens + response.usage.output_tokens,
+    },
+    model,
+    provider: providerKey,
+    durationMs,
+  };
+}
+
+/** Shared chat-completions call for Replit OpenAI and Foundry AOAI deployments. */
+async function openAIChatComplete(
+  client: OpenAI,
+  providerKey: string,
+  model: string,
+  userPrompt: string,
+  options?: AICompletionOptions,
+): Promise<AICompletionResult> {
+  const startTime = Date.now();
+  const messages: OpenAI.ChatCompletionMessageParam[] = [];
+  if (options?.systemPrompt) messages.push({ role: "system", content: options.systemPrompt });
+  messages.push({ role: "user", content: userPrompt });
+
+  const tokenParam = buildTokenParam(model, options?.maxTokens ?? 8192);
+  const response = await client.chat.completions.create({
+    model,
+    ...tokenParam,
+    ...(options?.temperature !== undefined && supportsSamplingParams(model) ? { temperature: options.temperature } : {}),
+    messages,
+  }, requestOptions(options));
+
+  const durationMs = Date.now() - startTime;
+  const choice = response.choices[0];
+  if (!choice?.message?.content) {
+    throw new Error(`Unexpected response from ${providerKey}`);
+  }
+
+  return {
+    text: choice.message.content,
+    usage: {
+      inputTokens: response.usage?.prompt_tokens ?? 0,
+      outputTokens: response.usage?.completion_tokens ?? 0,
+      totalTokens: response.usage?.total_tokens ?? 0,
+    },
+    model,
+    provider: providerKey,
+    durationMs,
+  };
 }
 
 class ReplitAnthropicProvider implements IAIProvider {
@@ -71,41 +190,7 @@ class ReplitAnthropicProvider implements IAIProvider {
   }
 
   async complete(model: string, userPrompt: string, options?: AICompletionOptions): Promise<AICompletionResult> {
-    const client = this.getClient();
-    const startTime = Date.now();
-
-    const params: Anthropic.MessageCreateParams = {
-      model,
-      max_tokens: options?.maxTokens ?? 8192,
-      messages: [{ role: "user", content: userPrompt }],
-    };
-
-    if (options?.systemPrompt) {
-      params.system = options.systemPrompt;
-    }
-    if (options?.temperature !== undefined) {
-      params.temperature = options.temperature;
-    }
-
-    const response = await client.messages.create(params);
-    const durationMs = Date.now() - startTime;
-
-    const textBlock = response.content.find(b => b.type === "text");
-    if (!textBlock || textBlock.type !== "text") {
-      throw new Error("Unexpected response type from Anthropic");
-    }
-
-    return {
-      text: textBlock.text,
-      usage: {
-        inputTokens: response.usage.input_tokens,
-        outputTokens: response.usage.output_tokens,
-        totalTokens: response.usage.input_tokens + response.usage.output_tokens,
-      },
-      model: response.model,
-      provider: this.providerKey,
-      durationMs,
-    };
+    return anthropicMessagesComplete(this.getClient(), this.providerKey, model, userPrompt, options);
   }
 }
 
@@ -129,47 +214,40 @@ class ReplitOpenAIProvider implements IAIProvider {
   }
 
   async complete(model: string, userPrompt: string, options?: AICompletionOptions): Promise<AICompletionResult> {
-    const client = this.getClient();
-    const startTime = Date.now();
-
-    const messages: OpenAI.ChatCompletionMessageParam[] = [];
-    if (options?.systemPrompt) {
-      messages.push({ role: "system", content: options.systemPrompt });
-    }
-    messages.push({ role: "user", content: userPrompt });
-
-    const tokenParam = buildTokenParam(model, options?.maxTokens ?? 8192);
-    const response = await client.chat.completions.create({
-      model,
-      ...tokenParam,
-      temperature: options?.temperature,
-      messages,
-    });
-
-    const durationMs = Date.now() - startTime;
-    const choice = response.choices[0];
-    if (!choice?.message?.content) {
-      throw new Error("Unexpected response from OpenAI");
-    }
-
-    return {
-      text: choice.message.content,
-      usage: {
-        inputTokens: response.usage?.prompt_tokens ?? 0,
-        outputTokens: response.usage?.completion_tokens ?? 0,
-        totalTokens: response.usage?.total_tokens ?? 0,
-      },
-      model: response.model,
-      provider: this.providerKey,
-      durationMs,
-    };
+    return openAIChatComplete(this.getClient(), this.providerKey, model, userPrompt, options);
   }
+}
+
+/**
+ * Anthropic Messages endpoint for Foundry Claude deployments. Uses
+ * AZURE_FOUNDRY_ANTHROPIC_ENDPOINT when set; otherwise derives it from the
+ * Azure OpenAI endpoint of the same resource
+ * (https://<res>.openai.azure.com/... → https://<res>.services.ai.azure.com/anthropic).
+ */
+export function resolveFoundryAnthropicEndpoint(env: NodeJS.ProcessEnv = process.env): string | null {
+  const explicit = env.AZURE_FOUNDRY_ANTHROPIC_ENDPOINT?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "").replace(/\/v1(\/messages)?$/, "");
+  const aoai = env.AZURE_FOUNDRY_OPENAI_ENDPOINT?.trim();
+  if (!aoai) return null;
+  try {
+    const url = new URL(aoai);
+    const m = url.hostname.match(/^([^.]+)\.(openai\.azure\.com|services\.ai\.azure\.com|cognitiveservices\.azure\.com)$/i);
+    if (!m) return null;
+    return `https://${m[1]}.services.ai.azure.com/anthropic`;
+  } catch {
+    return null;
+  }
+}
+
+export function foundryEndpointTypeFor(model: string): AzureFoundryEndpointType {
+  return AZURE_FOUNDRY_MODEL_ENDPOINT[model] ?? (isClaudeModel(model) ? "anthropic" : "aoai");
 }
 
 class AzureFoundryProvider implements IAIProvider {
   readonly providerKey = AI_PROVIDERS.AZURE_FOUNDRY;
   readonly providerName = "Azure AI Foundry";
   private aoaiClient: OpenAI | null = null;
+  private anthropicClient: Anthropic | null = null;
   private inferenceClient: ReturnType<typeof ModelClient> | null = null;
 
   private getAoaiClient(): OpenAI {
@@ -179,31 +257,47 @@ class AzureFoundryProvider implements IAIProvider {
       if (!endpoint || !apiKey) {
         throw new Error("Azure AI Foundry not configured: missing AZURE_FOUNDRY_OPENAI_ENDPOINT or AZURE_FOUNDRY_API_KEY");
       }
-      this.aoaiClient = new OpenAI({
-        apiKey,
-        baseURL: endpoint,
-      });
+      this.aoaiClient = new OpenAI({ apiKey, baseURL: endpoint });
     }
     return this.aoaiClient;
   }
 
-  private isAoaiAvailable(): boolean {
+  private getAnthropicClient(): Anthropic {
+    if (!this.anthropicClient) {
+      const endpoint = resolveFoundryAnthropicEndpoint();
+      const apiKey = process.env.AZURE_FOUNDRY_API_KEY;
+      if (!endpoint || !apiKey) {
+        throw new Error("Azure AI Foundry Claude not configured: missing AZURE_FOUNDRY_ANTHROPIC_ENDPOINT (or a derivable AZURE_FOUNDRY_OPENAI_ENDPOINT) or AZURE_FOUNDRY_API_KEY");
+      }
+      this.anthropicClient = new Anthropic({
+        apiKey,
+        baseURL: endpoint,
+        defaultHeaders: { "api-key": apiKey },
+      });
+    }
+    return this.anthropicClient;
+  }
+
+  isAoaiAvailable(): boolean {
     return !!(process.env.AZURE_FOUNDRY_OPENAI_ENDPOINT && process.env.AZURE_FOUNDRY_API_KEY);
   }
 
-  private isInferenceAvailable(): boolean {
+  isAnthropicAvailable(): boolean {
+    return !!(resolveFoundryAnthropicEndpoint() && process.env.AZURE_FOUNDRY_API_KEY);
+  }
+
+  isInferenceAvailable(): boolean {
     return !!(process.env.AZURE_FOUNDRY_PROJECT_ENDPOINT && process.env.AZURE_FOUNDRY_API_KEY);
   }
 
   isAvailable(): boolean {
-    return this.isAoaiAvailable() || this.isInferenceAvailable();
+    return this.isAoaiAvailable() || this.isAnthropicAvailable() || this.isInferenceAvailable();
   }
 
   isModelAvailable(model: string): boolean {
-    const endpointType = AZURE_FOUNDRY_MODEL_ENDPOINT[model];
-    if (endpointType === 'inference') {
-      return this.isInferenceAvailable();
-    }
+    const endpointType = foundryEndpointTypeFor(model);
+    if (endpointType === "inference") return this.isInferenceAvailable();
+    if (endpointType === "anthropic") return this.isAnthropicAvailable();
     return this.isAoaiAvailable();
   }
 
@@ -235,12 +329,15 @@ class AzureFoundryProvider implements IAIProvider {
         messages,
         model,
         ...tokenParam,
-        ...(options?.temperature !== undefined ? { temperature: options.temperature } : {}),
+        ...(options?.temperature !== undefined && supportsSamplingParams(model) ? { temperature: options.temperature } : {}),
       },
+      abortSignal: options?.signal,
     });
 
     if (isUnexpected(response)) {
-      throw new Error(`Azure AI Inference error (${response.status}): ${JSON.stringify(response.body)}`);
+      const err: any = new Error(`Azure AI Inference error (${response.status}): ${JSON.stringify(response.body)}`);
+      err.status = Number(response.status);
+      throw err;
     }
 
     const durationMs = Date.now() - startTime;
@@ -257,53 +354,21 @@ class AzureFoundryProvider implements IAIProvider {
         outputTokens: result.usage?.completion_tokens ?? 0,
         totalTokens: result.usage?.total_tokens ?? 0,
       },
-      model: result.model,
+      model,
       provider: this.providerKey,
       durationMs,
     };
   }
 
   async complete(model: string, userPrompt: string, options?: AICompletionOptions): Promise<AICompletionResult> {
-    const endpointType = AZURE_FOUNDRY_MODEL_ENDPOINT[model] ?? 'aoai';
-
-    if (endpointType === 'inference') {
+    const endpointType = foundryEndpointTypeFor(model);
+    if (endpointType === "inference") {
       return this.completeViaInference(model, userPrompt, options);
     }
-
-    const client = this.getAoaiClient();
-    const startTime = Date.now();
-
-    const messages: OpenAI.ChatCompletionMessageParam[] = [];
-    if (options?.systemPrompt) {
-      messages.push({ role: "system", content: options.systemPrompt });
+    if (endpointType === "anthropic") {
+      return anthropicMessagesComplete(this.getAnthropicClient(), this.providerKey, model, userPrompt, options);
     }
-    messages.push({ role: "user", content: userPrompt });
-
-    const tokenParam = buildTokenParam(model, options?.maxTokens ?? 8192);
-    const response = await client.chat.completions.create({
-      model,
-      ...tokenParam,
-      temperature: options?.temperature,
-      messages,
-    });
-
-    const durationMs = Date.now() - startTime;
-    const choice = response.choices[0];
-    if (!choice?.message?.content) {
-      throw new Error("Unexpected response from Azure Foundry");
-    }
-
-    return {
-      text: choice.message.content,
-      usage: {
-        inputTokens: response.usage?.prompt_tokens ?? 0,
-        outputTokens: response.usage?.completion_tokens ?? 0,
-        totalTokens: response.usage?.total_tokens ?? 0,
-      },
-      model: response.model,
-      provider: this.providerKey,
-      durationMs,
-    };
+    return openAIChatComplete(this.getAoaiClient(), this.providerKey, model, userPrompt, options);
   }
 }
 
@@ -337,7 +402,8 @@ async function loadConfig(): Promise<CachedConfig> {
     for (const row of featureRows) {
       featureMap.set(row.feature, {
         provider: row.provider,
-        model: row.model,
+        // Saved assignments naming a retired model resolve to their replacement.
+        model: resolveModelAlias(row.provider, row.model),
         maxTokens: row.maxTokens,
       });
     }
@@ -346,7 +412,7 @@ async function loadConfig(): Promise<CachedConfig> {
       globalConfig: globalRows[0]
         ? {
             defaultProvider: globalRows[0].defaultProvider,
-            defaultModel: globalRows[0].defaultModel,
+            defaultModel: resolveModelAlias(globalRows[0].defaultProvider, globalRows[0].defaultModel),
             maxTokensPerRequest: globalRows[0].maxTokensPerRequest,
           }
         : null,
@@ -376,8 +442,14 @@ export interface ResolvedProvider {
   maxTokens?: number;
 }
 
+function isModelUsable(provider: IAIProvider | undefined, model: string): boolean {
+  if (!provider) return false;
+  return provider.isModelAvailable ? provider.isModelAvailable(model) : provider.isAvailable();
+}
+
 function findFirstAvailableModel(provider: IAIProvider, providerKey: string): string | null {
-  const models = AI_MODELS[providerKey] ?? [];
+  const roleDefault = AI_MODEL_ROLES[providerKey as keyof typeof AI_MODEL_ROLES]?.default;
+  const models = [...(roleDefault ? [roleDefault] : []), ...(AI_MODELS[providerKey] ?? [])];
   for (const m of models) {
     if (provider.isModelAvailable ? provider.isModelAvailable(m) : true) {
       return m;
@@ -386,128 +458,101 @@ function findFirstAvailableModel(provider: IAIProvider, providerKey: string): st
   return null;
 }
 
+function resolveDefault(config: CachedConfig, context: string): ResolvedProvider {
+  const defaultProvider = config.globalConfig?.defaultProvider ?? DEFAULT_AI_PROVIDER;
+  const defaultModel = resolveModelAlias(defaultProvider, config.globalConfig?.defaultModel ?? DEFAULT_AI_MODEL);
+  const maxTokens = config.globalConfig?.maxTokensPerRequest ?? undefined;
+  const provider = providers[defaultProvider];
+
+  if (isModelUsable(provider, defaultModel)) {
+    return { provider: provider!, model: defaultModel, providerKey: defaultProvider, maxTokens };
+  }
+
+  if (provider?.isAvailable()) {
+    const availableModel = findFirstAvailableModel(provider, defaultProvider);
+    if (availableModel) {
+      console.warn(`[ai-provider] Default model ${defaultModel} not available for ${defaultProvider} (${context}), using ${availableModel} instead`);
+      return { provider, model: availableModel, providerKey: defaultProvider, maxTokens };
+    }
+  }
+  const fallback = providers[DEFAULT_AI_PROVIDER];
+  if (fallback?.isAvailable()) {
+    console.warn(`[ai-provider] Default ${defaultProvider}/${defaultModel} unavailable (${context}), using ${DEFAULT_AI_PROVIDER}/${DEFAULT_AI_MODEL}`);
+    return { provider: fallback, model: DEFAULT_AI_MODEL, providerKey: DEFAULT_AI_PROVIDER };
+  }
+  for (const [key, p] of Object.entries(providers)) {
+    if (!p.isAvailable()) continue;
+    const m = findFirstAvailableModel(p, key);
+    if (m) {
+      console.warn(`[ai-provider] Default ${defaultProvider}/${defaultModel} unavailable (${context}), using ${key}/${m}`);
+      return { provider: p, model: m, providerKey: key };
+    }
+  }
+  throw new Error("No AI provider available");
+}
+
 export async function getProviderForFeature(feature: AIFeature): Promise<ResolvedProvider> {
   const config = await loadConfig();
 
   const assignment = config.featureAssignments.get(feature);
   if (assignment) {
     const provider = providers[assignment.provider];
-    const modelAvailable = provider && (
-      provider.isModelAvailable
-        ? provider.isModelAvailable(assignment.model)
-        : provider.isAvailable()
-    );
-    if (provider && modelAvailable) {
+    const model = resolveModelAlias(assignment.provider, assignment.model);
+    if (isModelUsable(provider, model)) {
       return {
-        provider,
-        model: assignment.model,
+        provider: provider!,
+        model,
         providerKey: assignment.provider,
         maxTokens: assignment.maxTokens ?? undefined,
       };
     }
-    console.warn(`[ai-provider] Provider ${assignment.provider} / model ${assignment.model} assigned to ${feature} is not available, falling back to default`);
+    console.warn(`[ai-provider] Provider ${assignment.provider} / model ${model} assigned to ${feature} is not available, falling back to default`);
   }
 
-  const defaultProvider = config.globalConfig?.defaultProvider ?? AI_PROVIDERS.REPLIT_ANTHROPIC;
-  const defaultModel = config.globalConfig?.defaultModel ?? "claude-sonnet-4-5";
-  const provider = providers[defaultProvider];
-
-  const defaultModelAvailable = provider && (
-    provider.isModelAvailable
-      ? provider.isModelAvailable(defaultModel)
-      : provider.isAvailable()
-  );
-
-  if (!provider || !defaultModelAvailable) {
-    if (provider?.isAvailable()) {
-      const availableModel = findFirstAvailableModel(provider, defaultProvider);
-      if (availableModel) {
-        console.warn(`[ai-provider] Default model ${defaultModel} not available for ${defaultProvider}, using ${availableModel} instead`);
-        return { provider, model: availableModel, providerKey: defaultProvider, maxTokens: config.globalConfig?.maxTokensPerRequest ?? undefined };
-      }
-    }
-    const fallback = providers[AI_PROVIDERS.REPLIT_ANTHROPIC];
-    if (fallback?.isAvailable()) {
-      return { provider: fallback, model: "claude-sonnet-4-5", providerKey: AI_PROVIDERS.REPLIT_ANTHROPIC };
-    }
-    throw new Error("No AI provider available");
-  }
-
-  return {
-    provider,
-    model: defaultModel,
-    providerKey: defaultProvider,
-    maxTokens: config.globalConfig?.maxTokensPerRequest ?? undefined,
-  };
+  return resolveDefault(config, feature);
 }
 
 export async function getDefaultProvider(): Promise<ResolvedProvider> {
   const config = await loadConfig();
-  const providerKey = config.globalConfig?.defaultProvider ?? AI_PROVIDERS.REPLIT_ANTHROPIC;
-  const model = config.globalConfig?.defaultModel ?? "claude-sonnet-4-5";
-  const provider = providers[providerKey];
+  return resolveDefault(config, "default");
+}
 
-  const modelAvailable = provider && (
-    provider.isModelAvailable
-      ? provider.isModelAvailable(model)
-      : provider.isAvailable()
-  );
-
-  if (!provider || !modelAvailable) {
-    if (provider?.isAvailable()) {
-      const availableModel = findFirstAvailableModel(provider, providerKey);
-      if (availableModel) {
-        console.warn(`[ai-provider] Default model ${model} not available for ${providerKey}, using ${availableModel} instead`);
-        return { provider, model: availableModel, providerKey };
-      }
-    }
-    const fallback = providers[AI_PROVIDERS.REPLIT_ANTHROPIC];
-    if (fallback?.isAvailable()) {
-      return { provider: fallback, model: "claude-sonnet-4-5", providerKey: AI_PROVIDERS.REPLIT_ANTHROPIC };
-    }
-    throw new Error("No AI provider available");
-  }
-
-  return { provider, model, providerKey };
+/** Whether at least one configured provider can serve text completions. */
+export function isAnyAIProviderAvailable(): boolean {
+  return Object.values(providers).some(p => p.isAvailable());
 }
 
 export function getProvider(providerKey: string): IAIProvider | undefined {
   return providers[providerKey];
 }
 
-export function getAllProviderStatuses(): Array<{
+export interface ProviderStatus {
   key: string;
   name: string;
   available: boolean;
   models: readonly string[];
+  /** Full catalog for the provider, including models whose endpoint is not configured. */
+  catalogModels: readonly string[];
   aoaiAvailable?: boolean;
+  anthropicAvailable?: boolean;
   inferenceAvailable?: boolean;
-}> {
+}
+
+export function getAllProviderStatuses(): ProviderStatus[] {
   return Object.entries(providers).map(([key, provider]) => {
     const allModels = AI_MODELS[key] ?? [];
-    const base: {
-      key: string;
-      name: string;
-      available: boolean;
-      models: readonly string[];
-      aoaiAvailable?: boolean;
-      inferenceAvailable?: boolean;
-    } = {
+    const base: ProviderStatus = {
       key,
       name: provider.providerName,
       available: provider.isAvailable(),
       models: allModels,
+      catalogModels: allModels,
     };
-    if (key === AI_PROVIDERS.AZURE_FOUNDRY && provider instanceof AzureFoundryProvider) {
-      const aoai = !!(process.env.AZURE_FOUNDRY_OPENAI_ENDPOINT && process.env.AZURE_FOUNDRY_API_KEY);
-      const inference = !!(process.env.AZURE_FOUNDRY_PROJECT_ENDPOINT && process.env.AZURE_FOUNDRY_API_KEY);
-      base.aoaiAvailable = aoai;
-      base.inferenceAvailable = inference;
-      base.models = allModels.filter(m => {
-        const ept = AZURE_FOUNDRY_MODEL_ENDPOINT[m];
-        if (ept === 'inference') return inference;
-        return aoai;
-      });
+    if (provider instanceof AzureFoundryProvider) {
+      base.aoaiAvailable = provider.isAoaiAvailable();
+      base.anthropicAvailable = provider.isAnthropicAvailable();
+      base.inferenceAvailable = provider.isInferenceAvailable();
+      base.models = allModels.filter(m => provider.isModelAvailable(m));
     }
     return base;
   });
@@ -559,7 +604,9 @@ export async function completeWithWebSearch(
     apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
     baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
   });
-  const model = "claude-sonnet-4-5";
+  // Web search is an Anthropic-hosted tool, so it stays on Replit Anthropic,
+  // but the model comes from the central registry.
+  const model = AI_MODEL_ROLES.replit_anthropic.default;
   const maxUses = Math.max(1, Math.min(options?.maxSearches ?? 5, 20));
 
   const tools = [{ type: "web_search_20250305", name: "web_search", max_uses: maxUses }];
@@ -583,9 +630,9 @@ export async function completeWithWebSearch(
       tools: tools as any,
     };
     if (options?.systemPrompt) params.system = options.systemPrompt;
-    if (options?.temperature !== undefined) params.temperature = options.temperature;
+    if (options?.temperature !== undefined && supportsSamplingParams(model)) params.temperature = options.temperature;
 
-    const response = await client.messages.create(params);
+    const response = await client.messages.create(params, requestOptions(options));
     inputTokens += response.usage.input_tokens;
     outputTokens += response.usage.output_tokens;
 
@@ -615,6 +662,48 @@ export async function completeWithWebSearch(
   };
 }
 
+/** "Model not found" / "not deployed" — the selected model cannot serve this request. */
+export function isModelNotFoundError(err: any): boolean {
+  if (err?.status === 404 || err?.statusCode === 404) return true;
+  const msg = String(err?.message ?? "");
+  const code = String(err?.code ?? err?.error?.code ?? err?.error?.error?.code ?? "");
+  return /DeploymentNotFound|model_not_found|not_found_error|UNSUPPORTED_MODEL/i.test(code) ||
+    /\b404\b|not supported|not found|does not exist|not deployed|DeploymentNotFound|unknown model|invalid model/i.test(msg);
+}
+
+function isRateLimitError(err: any): boolean {
+  return err?.status === 429 || err?.statusCode === 429 ||
+    !!(err?.message && /429|rate.?limit|too many requests|high demand/i.test(err.message));
+}
+
+/**
+ * Walk the defined fallback chain of current models after the selected
+ * model reported "not found"/"not deployed". Logs every hop with the feature.
+ */
+async function completeViaFallbackChain(
+  feature: string,
+  failedProviderKey: string,
+  failedModel: string,
+  originalError: any,
+  userPrompt: string,
+  opts: AICompletionOptions,
+): Promise<AICompletionResult> {
+  let lastError = originalError;
+  for (const step of buildModelFallbackChain(failedProviderKey, failedModel)) {
+    const provider = providers[step.providerKey];
+    if (!provider || !isModelUsable(provider, step.model)) continue;
+    console.warn(`[ai-provider] ${failedProviderKey}/${failedModel} unavailable for ${feature} (${lastError?.message ?? lastError}) — falling back to ${step.providerKey}/${step.model}`);
+    try {
+      return await provider.complete(step.model, userPrompt, opts);
+    } catch (err: any) {
+      lastError = err;
+      if (opts.signal?.aborted) throw err;
+      console.warn(`[ai-provider] Fallback ${step.providerKey}/${step.model} failed for ${feature}: ${err?.message ?? err}`);
+    }
+  }
+  throw lastError;
+}
+
 export async function completeForFeature(
   feature: AIFeature,
   userPrompt: string,
@@ -624,7 +713,7 @@ export async function completeForFeature(
   // Skip caching entirely when no tenantDomain is provided to prevent cross-tenant pollution.
   const tenantDomain = options?.tenantDomain;
   const resolved = await getProviderForFeature(feature);
-  const opts = {
+  const opts: AICompletionOptions = {
     ...options,
     maxTokens: options?.maxTokens ?? resolved.maxTokens ?? 8192,
   };
@@ -645,7 +734,6 @@ export async function completeForFeature(
     }
   }
 
-  const MAX_RETRIES = 2;
   const cacheAndReturn = (result: AICompletionResult): AICompletionResult => {
     if (tenantDomain && !options?.skipCache) {
       setCachedResponse(tenantDomain, feature, userPrompt, result, cacheOptions);
@@ -653,47 +741,32 @@ export async function completeForFeature(
     return result;
   };
 
+  if (options?.singleAttempt) {
+    return cacheAndReturn(await resolved.provider.complete(resolved.model, userPrompt, opts));
+  }
+
+  const MAX_RETRIES = 2;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       return cacheAndReturn(await resolved.provider.complete(resolved.model, userPrompt, opts));
     } catch (err: any) {
-      const is429 = err?.status === 429 || err?.statusCode === 429 ||
-        (err?.message && /429|rate.?limit|too many requests|high demand/i.test(err.message));
-      const is404 = err?.status === 404 || err?.statusCode === 404 ||
-        (err?.message && /404|not supported|not found/i.test(err.message));
+      if (opts.signal?.aborted) throw err;
 
-      // 404 from Replit's Anthropic proxy — model alias not available on their
-      // Azure backend. Try Azure Foundry claude-sonnet-4-6 first (same capability
-      // tier), then fall back to claude-haiku-4-5 via Replit as last resort.
-      if (is404) {
-        const foundry = providers[AI_PROVIDERS.AZURE_FOUNDRY];
-        if (foundry?.isModelAvailable?.("claude-sonnet-4-6")) {
-          console.warn(`[ai-provider] ${resolved.model} returned 404 — trying Azure Foundry claude-sonnet-4-6 for ${feature}`);
-          try {
-            return cacheAndReturn(await foundry.complete("claude-sonnet-4-6", userPrompt, opts));
-          } catch (foundryErr: any) {
-            console.warn(`[ai-provider] Azure Foundry claude-sonnet-4-6 also failed (${foundryErr?.message}) — falling back to claude-haiku-4-5`);
-          }
-        }
-        const replitFallback = providers[AI_PROVIDERS.REPLIT_ANTHROPIC];
-        if (replitFallback?.isAvailable()) {
-          console.warn(`[ai-provider] Falling back to claude-haiku-4-5 for ${feature}`);
-          return cacheAndReturn(await replitFallback.complete("claude-haiku-4-5", userPrompt, opts));
-        }
-        throw err;
+      if (isModelNotFoundError(err)) {
+        return cacheAndReturn(await completeViaFallbackChain(feature, resolved.providerKey, resolved.model, err, userPrompt, opts));
       }
 
-      if (is429 && attempt < MAX_RETRIES) {
+      if (isRateLimitError(err) && attempt < MAX_RETRIES) {
         const delay = Math.min(2000 * Math.pow(2, attempt), 8000);
         console.warn(`[ai-provider] 429 rate limit on attempt ${attempt + 1} for ${feature}, retrying in ${delay}ms...`);
         await new Promise(r => setTimeout(r, delay));
 
-        if (attempt === MAX_RETRIES - 1 && resolved.providerKey !== AI_PROVIDERS.REPLIT_ANTHROPIC) {
-          const fallback = providers[AI_PROVIDERS.REPLIT_ANTHROPIC];
+        if (attempt === MAX_RETRIES - 1 && resolved.providerKey !== DEFAULT_AI_PROVIDER) {
+          const fallback = providers[DEFAULT_AI_PROVIDER];
           if (fallback?.isAvailable()) {
-            console.warn(`[ai-provider] Falling back to Replit Anthropic for ${feature}`);
+            console.warn(`[ai-provider] Falling back to ${DEFAULT_AI_PROVIDER}/${DEFAULT_AI_MODEL} for ${feature} after rate limiting`);
             try {
-              return cacheAndReturn(await fallback.complete("claude-sonnet-4-5", userPrompt, opts));
+              return cacheAndReturn(await fallback.complete(DEFAULT_AI_MODEL, userPrompt, opts));
             } catch { /* fall through to final retry with original provider */ }
           }
         }
@@ -703,4 +776,40 @@ export async function completeForFeature(
     }
   }
   return cacheAndReturn(await resolved.provider.complete(resolved.model, userPrompt, opts));
+}
+
+/**
+ * Message-shaped result for call sites migrated from direct Anthropic SDK
+ * calls. `content`/`usage` mirror the Anthropic response so existing parsing
+ * and logAiUsage() calls keep working; `provider`/`model` report what was
+ * actually used after configuration, alias and fallback resolution.
+ */
+export interface FeatureMessageResult {
+  text: string;
+  content: Array<{ type: "text"; text: string }>;
+  usage: { input_tokens: number; output_tokens: number };
+  provider: string;
+  model: string;
+  durationMs: number;
+}
+
+/**
+ * Run a feature's completion through the configurable provider layer.
+ * Defaults to skipping the response cache, matching the behaviour of the
+ * direct SDK calls these sites used before.
+ */
+export async function completeFeatureMessage(
+  feature: AIFeature,
+  userPrompt: string,
+  options?: AICompletionOptions & { tenantDomain?: string },
+): Promise<FeatureMessageResult> {
+  const result = await completeForFeature(feature, userPrompt, { skipCache: true, ...options });
+  return {
+    text: result.text,
+    content: [{ type: "text", text: result.text }],
+    usage: aiUsageTokens(result),
+    provider: result.provider,
+    model: result.model,
+    durationMs: result.durationMs,
+  };
 }

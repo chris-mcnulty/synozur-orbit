@@ -6,7 +6,8 @@ import { toContextFilter, validateResourceContext, hasAdminAccess, hasContentAcc
 import { monitorCompetitorNews, monitorMultipleCompetitorsNews, type NewsMonitoringResult } from "../services/news-monitoring";
 import { filterDuplicateTasks } from "../services/marketing-task-dedup";
 import { isAllowedStatusTransition, deleteActionForTask, isInReviewState } from "../services/marketing-task-review-policy";
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import type { Competitor } from "@shared/schema";
 
 export function registerAnalyticsDataRoutes(app: Express) {
@@ -748,21 +749,9 @@ Only use these activityGroup values: ${categories.join(", ")}
 Only use these timeframe values: ${periods.join(", ")}`;
 
       // Call AI to generate tasks
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
-
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 8000,
-        messages: [
-          { 
-            role: "user", 
-            content: prompt 
-          }
-        ],
-        system: "You are a marketing strategy expert. Generate practical, actionable marketing tasks based on the company's competitive landscape. Always respond with valid JSON only, no additional text.",
+      const message = await completeFeatureMessage(AI_FEATURES.MARKETING_TASKS, prompt, {
+        maxTokens: 8000,
+        systemPrompt: "You are a marketing strategy expert. Generate practical, actionable marketing tasks based on the company's competitive landscape. Always respond with valid JSON only, no additional text.",
       });
 
       const aiResponse = message.content[0].type === "text" ? message.content[0].text : "";
@@ -858,7 +847,7 @@ Only use these timeframe values: ${periods.join(", ")}`;
       }
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_marketing_tasks", "anthropic", "claude-sonnet-4-5", message.usage);
+      await logAiUsage(ctx, "generate_marketing_tasks", message.provider, message.model, message.usage);
 
       res.json({ success: true, tasksCreated, duplicatesSkipped: duplicates.length });
     } catch (error: any) {

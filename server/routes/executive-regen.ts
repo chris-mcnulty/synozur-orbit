@@ -3,8 +3,8 @@ import { storage } from "../storage";
 import { getRequestContext, ContextError } from "../context";
 import { storeArtifact } from "../services/artifact-storage-helper";
 import { toContextFilter, validateResourceContext, logAiUsage, computeLatestSourceDataTimestamp, guardFeature, guardAnalysisLimit, guardManualAction } from "./helpers";
-import Anthropic from "@anthropic-ai/sdk";
-import OpenAI from "openai";
+import { completeFeatureMessage } from "../services/ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { calculateScores, calculateBaselineScore, getCurrentWeeklyPeriod, type ScoreBreakdown } from "../services/scoring-service";
 import { startFullRegeneration, getRegenerationStatus } from "../services/full-regeneration-service";
 
@@ -231,19 +231,11 @@ Brief overview of the GTM strategy
 
 Make this practical and actionable for the team.`;
 
-      // Use OpenAI gpt-5.2 for enhanced GTM plan generation
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      // GTM plan generation uses the configured provider/model for gtm_plan.
+      const completion = await completeFeatureMessage(AI_FEATURES.GTM_PLAN, prompt, { maxTokens: 4096 });
+      await logAiUsage(ctx, "generate_gtm_plan", completion.provider, completion.model, completion.usage);
 
-      const completion = await openai.chat.completions.create({
-        model: "gpt-5.2",
-        max_completion_tokens: 4096,
-        messages: [{ role: "user", content: prompt }],
-      });
-
-      const content = completion.choices[0]?.message?.content || "";
+      const content = completion.text;
 
       const existing = await storage.getLongFormRecommendationByType("gtm_plan", undefined, companyProfile.id);
       const sourceDataAsOf = await computeLatestSourceDataTimestamp(ctx);
@@ -411,19 +403,11 @@ Clear guidelines on messaging boundaries
 
 Make this practical and ready for use by ${isB2C ? "marketing, brand, and social media teams" : "sales, marketing, and leadership teams"}.`;
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
 
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 8192,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.MESSAGING_FRAMEWORK, prompt, { maxTokens: 8192 });
 
       // Log AI usage
-      await logAiUsage(ctx, "generate_baseline_messaging_framework", "anthropic", "claude-sonnet-4-5", message.usage);
+      await logAiUsage(ctx, "generate_baseline_messaging_framework", message.provider, message.model, message.usage);
 
       const content = message.content[0].type === "text" ? message.content[0].text : "";
 
@@ -866,15 +850,7 @@ Return a JSON array of suggested competitor products with this structure:
 
 Only return the JSON array, no other text.`;
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 1024,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.COMPETITOR_DISCOVERY, prompt, { maxTokens: 1024 });
 
       let suggestions: any[] = [];
       try {
@@ -941,15 +917,7 @@ Return a JSON array of suggested competitor companies with this structure:
 Focus on direct competitors in the same market segment. Include well-known industry leaders and emerging challengers.
 Only return the JSON array, no other text.`;
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 2048,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.COMPETITOR_DISCOVERY, prompt, { maxTokens: 2048 });
 
       let suggestions: any[] = [];
       try {
@@ -1052,15 +1020,7 @@ ${websiteContent}
 
 Return only the description text, no quotes or formatting.`;
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-      });
-      const message = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
-        max_tokens: 256,
-        messages: [{ role: "user", content: prompt }],
-      });
+      const message = await completeFeatureMessage(AI_FEATURES.FEATURE_EXTRACTION, prompt, { maxTokens: 256 });
 
       const description = message.content[0].type === "text" ? message.content[0].text.trim() : "";
       

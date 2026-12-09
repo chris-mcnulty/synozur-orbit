@@ -1,10 +1,6 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { logAiUsage } from "./ai-usage-logger";
-
-const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-});
 
 export interface NewsMention {
   id: string;
@@ -112,23 +108,16 @@ async function analyzeSentiment(
   try {
     const mentionTexts = mentions.map((m, i) => `${i + 1}. Title: "${m.title}" Snippet: "${m.snippet}"`).join("\n");
     
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
-      max_tokens: 1024,
-      messages: [{
-        role: "user",
-        content: `Analyze these news mentions for sentiment and business relevance. For each, provide:
+    const response = await completeFeatureMessage(AI_FEATURES.NEWS_ANALYSIS, `Analyze these news mentions for sentiment and business relevance. For each, provide:
 - sentiment: "positive", "neutral", or "negative" (from a business/PR perspective)
 - relevance: 0-100 score (how relevant this is to competitive intelligence)
 
 Mentions:
 ${mentionTexts}
 
-Respond with ONLY a JSON array like: [{"sentiment": "positive", "relevance": 85}, ...]`
-      }]
-    });
+Respond with ONLY a JSON array like: [{"sentiment": "positive", "relevance": 85}, ...]`, { maxTokens: 1024 });
     
-    void logAiUsage({ tenantDomain, marketId }, "analyze_news_sentiment", "anthropic", "claude-sonnet-4-5", response.usage);
+    void logAiUsage({ tenantDomain, marketId }, "analyze_news_sentiment", response.provider, response.model, response.usage);
     const text = response.content[0].type === "text" ? response.content[0].text : "";
     const jsonMatch = text.match(/\[[\s\S]*\]/);
     if (jsonMatch) {

@@ -16,12 +16,13 @@ npm run test:quick-generate-live-eval
 ```
 
 The default is the configured Replit Anthropic provider and
-`claude-sonnet-4-5`. To evaluate another configured combination, set both
+`claude-sonnet-5-5` (the registry default in `shared/ai-models.ts`). Retired
+model IDs are resolved to their replacement. To evaluate another configured combination, set both
 values:
 
 ```sh
 QUICK_GENERATE_EVAL_PROVIDER=azure_foundry \
-QUICK_GENERATE_EVAL_MODEL=claude-sonnet-4-6 \
+QUICK_GENERATE_EVAL_MODEL=claude-sonnet-5-5 \
 npm run test:quick-generate-live-eval
 ```
 

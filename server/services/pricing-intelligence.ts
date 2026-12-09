@@ -1,4 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { completeFeatureMessage } from "./ai-provider";
+import { AI_FEATURES } from "@shared/schema";
 import { storage } from "../storage";
 import { crawlPricingPage } from "./web-crawler";
 import { logAiUsage } from "./ai-usage-logger";
@@ -10,13 +11,6 @@ import {
   type PricingChangeAnalysis,
   type CompetitorPricingSnapshot,
 } from "@shared/schema";
-
-const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-});
-
-const MODEL = "claude-sonnet-4-5";
 
 export interface PricingMonitoringResult {
   competitorId: string;
@@ -82,13 +76,7 @@ export async function extractPricingTiers(
   if (!rawContent || rawContent.length < 100) return fallback;
 
   try {
-    const response = await anthropic.messages.create({
-      model: MODEL,
-      max_tokens: 1500,
-      messages: [
-        {
-          role: "user",
-          content: `Extract pricing tiers from ${competitorName}'s pricing page text.
+    const response = await completeFeatureMessage(AI_FEATURES.PRICING_INTELLIGENCE, `Extract pricing tiers from ${competitorName}'s pricing page text.
 
 PRICING PAGE CONTENT (excerpt):
 ${rawContent.substring(0, 8000)}
@@ -119,12 +107,9 @@ Rules:
 - Capture only the headline features (max 8 per tier).
 - If no pricing tiers are detectable, return {"tiers": [], "pricingModel": null, "currency": null, "hasFreeTier": false}.
 
-JSON:`,
-        },
-      ],
-    });
+JSON:`, { maxTokens: 1500 });
 
-    void logAiUsage({ tenantDomain, marketId }, "extract_pricing_tiers", "anthropic", MODEL, response.usage);
+    void logAiUsage({ tenantDomain, marketId }, "extract_pricing_tiers", response.provider, response.model, response.usage);
     const textBlock = response.content.find(block => block.type === "text");
     const rawText = stripJsonFences(textBlock?.text || "");
     const parsed = JSON.parse(rawText);
@@ -159,13 +144,7 @@ export async function analyzePricingChanges(
   marketId?: string | null,
 ): Promise<{ summary: string; analysis: PricingChangeAnalysis | null }> {
   try {
-    const response = await anthropic.messages.create({
-      model: MODEL,
-      max_tokens: 800,
-      messages: [
-        {
-          role: "user",
-          content: `Compare ${competitorName}'s pricing tiers between two snapshots.
+    const response = await completeFeatureMessage(AI_FEATURES.PRICING_INTELLIGENCE, `Compare ${competitorName}'s pricing tiers between two snapshots.
 
 Change magnitude on the raw page: ${changeScore}%
 
@@ -197,12 +176,9 @@ Significance guidance:
 If only the raw page text shifted but actual tier/price structure is identical, return:
 {"noSignificantChanges": true, "categories": [], "changes": [], "narrative": "No significant pricing changes detected."}
 
-JSON:`,
-        },
-      ],
-    });
+JSON:`, { maxTokens: 800 });
 
-    void logAiUsage({ tenantDomain, marketId }, "analyze_pricing_changes", "anthropic", MODEL, response.usage);
+    void logAiUsage({ tenantDomain, marketId }, "analyze_pricing_changes", response.provider, response.model, response.usage);
     const textBlock = response.content.find(block => block.type === "text");
     const rawText = stripJsonFences(textBlock?.text || "");
     const parsed = JSON.parse(rawText);

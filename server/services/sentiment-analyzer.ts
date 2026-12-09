@@ -10,13 +10,14 @@
  * The analyzer ALWAYS runs server-side regardless of plan. UI/alerts are
  * gated separately by the `sentimentAnalysis` feature key.
  *
- * Uses Replit's Anthropic integration when available; falls back to a
+ * Uses the configured AI provider/model for `sentiment_analysis` (Admin →
+ * AI Settings) when any provider is available; falls back to a
  * deterministic heuristic mock in dev/test/no-key environments so all
  * downstream code paths can rely on every artifact eventually being scored.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
-import { TONE_LABELS, type ToneLabel } from "@shared/schema";
+import { AI_FEATURES, TONE_LABELS, type ToneLabel } from "@shared/schema";
+import { completeFeatureMessage, isAnyAIProviderAvailable } from "./ai-provider";
 import { logAiUsage } from "./ai-usage-logger";
 
 export interface SentimentResult {
@@ -46,8 +47,10 @@ const MIN_INPUT_CHARS = 8;
 const MOCK_VERSION = "mock-1";
 const SKIPPED_NON_ENGLISH_VERSION = "skipped-non-english/v1";
 const SKIPPED_TOO_SHORT_VERSION = "skipped-too-short/v1";
-const CLAUDE_MODEL = "claude-sonnet-4-5";
-const ANALYZER_VERSION = `claude-sonnet-4-5/v1`;
+/** analyzerVersion records the model that actually scored the artifact. */
+function analyzerVersionFor(model: string): string {
+  return `${model}/v1`;
+}
 
 /**
  * English detection — heuristic, dependency-free. Flags content that's
@@ -142,18 +145,7 @@ function isToneLabel(s: unknown): s is ToneLabel {
 }
 
 export function isAnalyzerAvailable(): boolean {
-  return !!process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY;
-}
-
-let cachedClient: Anthropic | null = null;
-function client(): Anthropic {
-  if (!cachedClient) {
-    cachedClient = new Anthropic({
-      apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-      baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-    });
-  }
-  return cachedClient;
+  return isAnyAIProviderAvailable();
 }
 
 /**
@@ -277,15 +269,14 @@ export async function analyzeArtifact(
   }
 
   try {
-    const response = await client().messages.create({
-      model: CLAUDE_MODEL,
-      max_tokens: 256,
+    // temperature 0 is dropped automatically for models that reject sampling params.
+    const response = await completeFeatureMessage(AI_FEATURES.SENTIMENT_ANALYSIS, buildUserPrompt(text, ctx), {
+      maxTokens: 256,
       temperature: 0,
-      system: SYSTEM_PROMPT,
-      messages: [{ role: "user", content: buildUserPrompt(text, ctx) }],
+      systemPrompt: SYSTEM_PROMPT,
     });
 
-    void logAiUsage({ tenantDomain: ctx?.tenantDomain, marketId: ctx?.marketId }, "analyze_sentiment", "anthropic", CLAUDE_MODEL, response.usage);
+    void logAiUsage({ tenantDomain: ctx?.tenantDomain, marketId: ctx?.marketId }, "analyze_sentiment", response.provider, response.model, response.usage);
     const block = response.content.find((b) => b.type === "text");
     if (!block || block.type !== "text") return heuristicAnalyze(text);
 
@@ -304,10 +295,10 @@ export async function analyzeArtifact(
       sentimentScore: Number(score.toFixed(3)),
       toneLabel: tone,
       toneNote: note,
-      analyzerVersion: ANALYZER_VERSION,
+      analyzerVersion: analyzerVersionFor(response.model),
     };
   } catch (err) {
-    console.warn(`[sentiment-analyzer] Claude call failed, using heuristic fallback:`, err instanceof Error ? err.message : err);
+    console.warn(`[sentiment-analyzer] AI call failed, using heuristic fallback:`, err instanceof Error ? err.message : err);
     return heuristicAnalyze(text);
   }
 }
