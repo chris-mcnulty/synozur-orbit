@@ -42,6 +42,7 @@ import { WebsitePublishDialog } from "@/components/marketing/WebsitePublishDialo
 import WebsiteMcpImportDialog from "@/components/marketing/WebsiteMcpImportDialog";
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import { CatalogBatchImportDialog } from "@/components/marketing/CatalogBatchImportDialog";
+import { SeoTitleSuffixHint } from "@/components/marketing/SeoTitleSuffixHint";
 import { RegenerateSelectedSummaries } from "@/components/marketing/RegenerateSelectedSummaries";
 import { DraftWritingPerspectiveControl, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import { selectionForContext, toggleSelectedId } from "@/components/marketing/catalog-selection";
@@ -1495,6 +1496,7 @@ export default function ContentLibraryPage() {
                       <div>
                         <Label>Title *</Label>
                         <Input value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="Asset title" data-testid="input-content-title" />
+                        <SeoTitleSuffixHint title={form.title} url={form.url} onClip={clipped => setForm(f => ({ ...f, title: clipped }))} testIdPrefix="input-content-title-seo" />
                       </div>
                       <div>
                         <Label>Description</Label>
@@ -1659,6 +1661,7 @@ export default function ContentLibraryPage() {
                       <div>
                         <Label>Title *</Label>
                         <Input value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} data-testid="input-review-title" />
+                        <SeoTitleSuffixHint title={form.title} url={form.url || urlInput} onClip={clipped => setForm(f => ({ ...f, title: clipped }))} testIdPrefix="input-review-title-seo" />
                       </div>
                       <div>
                         <Label>Description</Label>
@@ -2407,6 +2410,7 @@ export default function ContentLibraryPage() {
                   <div>
                     <Label>Title *</Label>
                     <Input value={editForm.title} onChange={e => setEditForm(f => ({ ...f, title: e.target.value }))} data-testid="input-edit-content-title" />
+                        <SeoTitleSuffixHint title={editForm.title} url={editForm.url} onClip={clipped => setEditForm(f => ({ ...f, title: clipped }))} testIdPrefix="input-edit-content-title-seo" />
                   </div>
                   <div>
                     <Label>Description</Label>
