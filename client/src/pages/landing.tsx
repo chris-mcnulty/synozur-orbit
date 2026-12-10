@@ -11,6 +11,7 @@ import { usePageTracking } from "@/hooks/use-page-tracking";
 import { PRODUCT_AREAS, GTM_LOOP, INTEGRATIONS } from "@/components/landing/landing-content";
 import { AreaPreview } from "@/components/landing/AreaPreview";
 import { OrbitDiagram } from "@/components/landing/OrbitDiagram";
+import { ScreenshotFrame } from "@/components/landing/ScreenshotFrame";
 
 const landingJsonLd = [
   {
@@ -178,6 +179,30 @@ export default function Landing() {
             <p className="mx-auto mt-8 max-w-3xl text-center text-sm text-muted-foreground">
               Everything shares the same picture of your market, your brand voice and your audience, so a competitor change can shape this week's posts, and a campaign brief can drive both the newsletter and the sales outreach.
             </p>
+          </div>
+        </section>
+
+        {/* Dashboard showcase */}
+        <section aria-labelledby="dashboard-showcase-title" className="px-6 py-16" data-testid="section-dashboard-showcase">
+          <div className="mx-auto max-w-6xl">
+            <p className="mb-3 text-center text-sm font-medium uppercase tracking-widest text-primary">The home dashboard</p>
+            <h2 id="dashboard-showcase-title" className="mb-4 text-center text-3xl font-bold">Your go-to-market at a glance</h2>
+            <p className="mx-auto mb-10 max-w-2xl text-center text-muted-foreground">
+              Open Orbit to see what needs your attention, the latest changes in your market and your Orbit Score, all in one view.
+            </p>
+            <ScreenshotFrame
+              title="Orbit · Home"
+              alt="Orbit home dashboard showing the Orbit Score, a needs-your-attention bar with approvals, stale data, signals and action items, and live signals about competitor website changes"
+              sources={[
+                { src: "/images/screenshots/orbit-dashboard-1120.webp", width: 1120 },
+                { src: "/images/screenshots/orbit-dashboard-2240.webp", width: 2240 },
+              ]}
+              width={2240}
+              height={782}
+              sizes="(min-width: 1200px) 1104px, (min-width: 768px) calc(100vw - 3rem), 640px"
+              testId="screenshot-dashboard"
+              scrollOnNarrow
+            />
           </div>
         </section>
 
