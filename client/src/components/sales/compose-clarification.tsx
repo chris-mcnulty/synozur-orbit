@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -25,6 +26,9 @@ export interface ComposeClarificationProps {
   isPending: boolean;
   onRetry: () => void;
   onDiscard: () => void;
+  /** When provided, offers to keep the answer for every draft in the campaign. */
+  rememberForCampaign?: boolean;
+  onRememberChange?: (value: boolean) => void;
 }
 
 /**
@@ -83,6 +87,8 @@ export function ComposeClarification({
   isPending,
   onRetry,
   onDiscard,
+  rememberForCampaign,
+  onRememberChange,
 }: ComposeClarificationProps) {
   const knownCode = knownOperatorCodes[code];
   const needsInput = code === "OUTREACH_NEEDS_INPUT";
@@ -207,6 +213,21 @@ export function ComposeClarification({
             <p id="compose-context-help" className="text-xs leading-relaxed text-muted-foreground">
               Only used to help you prepare this draft. It is not part of the message to {recipientName}.
             </p>
+            {onRememberChange && (
+              <label className="flex items-start gap-2 text-sm" data-testid="label-remember-clarification">
+                <Checkbox
+                  checked={!!rememberForCampaign}
+                  onCheckedChange={(checked) => onRememberChange(checked === true)}
+                  disabled={isPending}
+                  className="mt-0.5"
+                  data-testid="checkbox-remember-clarification"
+                />
+                <span>
+                  Use this for everyone in this campaign
+                  <span className="block text-xs text-muted-foreground">Orbit saves it to the campaign's drafting notes so later drafts don't ask again. You can edit those notes in the campaign's Setup tab.</span>
+                </span>
+              </label>
+            )}
           </div>}
 
           {retryError && (

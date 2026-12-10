@@ -888,6 +888,54 @@ export async function listContacts(
   });
 }
 
+/** A HubSpot contact found from a plain-language prospect description. */
+export interface HubspotProfileContact extends HubspotContactLite {
+  location: string | null;
+  locationMatch: "match" | "unknown";
+}
+
+/**
+ * Search HubSpot contacts by job title words, then keep people in the requested
+ * places (or with no location recorded). One bounded page; no paging.
+ */
+export async function searchContactsByProfile(
+  tenantDomain: string,
+  opts: { roles: string[]; geographies: string[]; limit?: number },
+): Promise<HubspotProfileContact[]> {
+  const { buildTitleFilterGroups, locationMatch } = await import("./hubspot-profile-search");
+  const filterGroups = buildTitleFilterGroups(opts.roles);
+  if (!filterGroups.length) return [];
+  const { client } = await getTenantClient(tenantDomain);
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100);
+  const response = await client.crm.contacts.searchApi.doSearch({
+    filterGroups,
+    properties: [...CONTACT_PROPS, "city", "state"],
+    sorts: ["lastmodifieddate"],
+    limit: 100,
+    after: "0",
+  } as any);
+  const rows = response.results.map((c) => {
+    const props = (c.properties as Record<string, string>) || {};
+    const match = locationMatch({ city: props.city, state: props.state }, opts.geographies);
+    return {
+      hubspotContactId: c.id,
+      email: props.email || null,
+      firstName: props.firstname || null,
+      lastName: props.lastname || null,
+      name: contactName(props),
+      jobTitle: props.jobtitle || null,
+      company: props.company || null,
+      linkedinUrl: props.hs_linkedin_url || null,
+      location: [props.city, props.state].filter(Boolean).join(", ") || null,
+      locationMatch: match,
+    };
+  });
+  return rows
+    .filter((row): row is HubspotProfileContact => row.locationMatch !== "other")
+    .sort((a, b) => (a.locationMatch === b.locationMatch ? 0 : a.locationMatch === "match" ? -1 : 1))
+    .slice(0, limit);
+}
+
 /** Conference discovery is a sample, not a full CRM sync. No unbounded paging. */
 export interface ConferenceHubspotContact extends HubspotContactLite {
   crmOwnerId: string | null;

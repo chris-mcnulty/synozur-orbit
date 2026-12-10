@@ -219,6 +219,21 @@ export async function loadComplianceContext(
   };
 }
 
+/** Save a clarification answer as a standing note for every draft in the campaign. */
+export async function appendCampaignDraftingNote(tenantDomain: string, campaignId: string, answer: string): Promise<boolean> {
+  const { mergeDraftingNote } = await import("./outreach-composer-core");
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ notes: outreachCampaigns.draftingNotes }).from(outreachCampaigns)
+      .where(and(eq(outreachCampaigns.id, campaignId), eq(outreachCampaigns.tenantDomain, tenantDomain))).for("update");
+    if (!row) return false;
+    const merged = mergeDraftingNote(row.notes, answer);
+    if (!merged) return false;
+    await tx.update(outreachCampaigns).set({ draftingNotes: merged, updatedAt: new Date() })
+      .where(eq(outreachCampaigns.id, campaignId));
+    return true;
+  });
+}
+
 export async function composeTouch(
   tenantDomain: string,
   prospectId: string,
@@ -331,6 +346,15 @@ export async function composeTouch(
     dossier: prospect.researchDossier,
     salesGoal: outreachContext.brief?.goal || campaign.salesGoal,
     callToAction: outreachContext.brief?.ask || campaign.interview?.callToAction || null,
+    campaignBrief: {
+      goal: campaign.salesGoal || campaign.interview?.goal || null,
+      groupGoal: outreachContext.brief?.goal || null,
+      message: campaign.interview?.message || null,
+      callToAction: outreachContext.brief?.ask || campaign.interview?.callToAction || null,
+      notes: campaign.interview?.notes || null,
+      draftingNotes: campaign.draftingNotes || null,
+      eventDate: campaign.eventDate ? new Date(campaign.eventDate).toISOString().slice(0, 10) : null,
+    },
     strategicBlock: [strategicBlock, outreachContext.block].filter(Boolean).join("\n\n"),
     voiceBlock,
     collateral,

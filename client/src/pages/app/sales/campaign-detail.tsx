@@ -71,7 +71,9 @@ import ContactMeetingIndicator, { type DirectoryMeeting } from "@/components/sal
 import ApolloRevealPreview from "@/components/sales/apollo-reveal-preview";
 import HubspotCompanySearch, { DiscoveryHubspotCheck } from "@/components/sales/hubspot-company-search";
 import DiscoveryImportSettings from "@/components/sales/discovery-import-settings";
-import { useHubspotPreview } from "@/components/sales/use-hubspot-preview";
+import { useHubspotPreview, type InterpretedProspectRequest } from "@/components/sales/use-hubspot-preview";
+import ProspectRequestSummary from "@/components/sales/prospect-request-summary";
+import CampaignDraftingBrief from "@/components/sales/campaign-drafting-brief";
 import { SharpenDiffPanel } from "@/components/SharpenDiffPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -158,6 +160,7 @@ interface OutreachCampaign {
     targetRoles?: string[];
   } | null;
   interview?: { goal?: string; message?: string; callToAction?: string; notes?: string } | null;
+  draftingNotes?: string | null;
   createdBy: string;
 }
 
@@ -363,6 +366,7 @@ interface ApolloDiagnostics {
 }
 interface DiscoverResult {
   backend: "web" | "salesnav" | "apollo";
+  interpretedRequest?: InterpretedProspectRequest | null;
   candidates: ScoredDiscoveryCandidate[];
   apolloPreviews?: ApolloRevealPreviewType[];
   foundCount: number;
@@ -621,7 +625,7 @@ export default function OutreachCampaignDetailPage() {
   const [draftBody, setDraftBody] = useState("");
   const [sharpenResult, setSharpenResult] = useState<{ body: string; subject: string | null; changelog: string[] } | null>(null);
   const [sharpenOriginal, setSharpenOriginal] = useState<{ body: string; subject: string }>({ body: "", subject: "" });
-  type ComposeVars = { prospect: Prospect; channel?: "email" | "linkedin"; linkedinFormat?: LinkedInFormat; intent?: OutreachIntent; additionalContext?: string; contextFingerprint?: string; collateral?: string };
+  type ComposeVars = { prospect: Prospect; channel?: "email" | "linkedin"; linkedinFormat?: LinkedInFormat; intent?: OutreachIntent; additionalContext?: string; rememberContext?: boolean; contextFingerprint?: string; collateral?: string };
   const composeScope = JSON.stringify([getTabTenantId(), user?.id, id]);
   useCampaignSnapshotInvalidation(id, composeScope);
   useEffect(() => { setEditingProspect(null); }, [composeScope, canEditOutreach]);
@@ -631,6 +635,8 @@ export default function OutreachCampaignDetailPage() {
   const clarifications = useComposeClarifications<ComposeVars>(composeScope);
   const outreachPreflight = useOutreachPreflight(composeScope);
   const composeRecovery = clarifications.recovery;
+  // Save clarification answers for every later draft in this campaign.
+  const [rememberClarification, setRememberClarification] = useState(true);
   const [outreachBlocked, setOutreachBlocked] = useState<{ vars: ComposeVars; message: string } | null>(null);
 
   // Discovery dialog state.
@@ -639,6 +645,7 @@ export default function OutreachCampaignDetailPage() {
   const [discoverResultGeneration, setDiscoverResultGeneration] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [discoverCompany, setDiscoverCompany] = useState("");
+  const [discoverRequest, setDiscoverRequest] = useState("");
   const [discoverResultCompany, setDiscoverResultCompany] = useState("");
   const [apolloRevealBusy, setApolloRevealBusy] = useState(false);
   const discoveryGeneration = useRef(0);
@@ -1192,14 +1199,16 @@ export default function OutreachCampaignDetailPage() {
             contextFingerprint: vars.contextFingerprint,
             ...(vars.collateral && vars.collateral !== "auto" ? { collateral: vars.collateral } : {}),
             ...(vars.additionalContext !== undefined ? { additionalContext: vars.additionalContext } : {}),
+            ...(vars.rememberContext ? { rememberContext: true } : {}),
           });
           return await res.json();
         },
       });
     },
-    onSuccess: (data: { touch: Touch }, vars, request) => {
+    onSuccess: (data: { touch: Touch; rememberedContext?: boolean }, vars, request) => {
       if (request?.scope !== composeScopeRef.current) return;
       queryClient.invalidateQueries({ queryKey: prospectsKey });
+      if (data.rememberedContext) queryClient.invalidateQueries({ queryKey: campaignKey });
       clarifications.succeeded(vars, request.scope);
       openDraft(data.touch, vars.prospect);
       toast({
@@ -1325,6 +1334,18 @@ export default function OutreachCampaignDetailPage() {
     void hubspotPreview.search(company, "");
   }
 
+  /** "Check HubSpot first": use the plain-language description when there is one. */
+  function checkHubspotFirst(company: string) {
+    const description = discoverRequest.trim();
+    if (!description) return openHubspotCompany(company);
+    hubspotPreview.reset("");
+    setHubspotNotConnected(false);
+    setHubspotMode("search");
+    setHubspotSelectedList(null);
+    setHubspotOpen(true);
+    void hubspotPreview.searchDescription(description);
+  }
+
   const importHubspotSelected = useMutation({
     mutationFn: async () => {
       const toImport = (hubspotContacts ?? []).filter((c) => hubspotSelected.has(c.hubspotContactId));
@@ -1410,7 +1431,7 @@ export default function OutreachCampaignDetailPage() {
   const apolloBackend = discoveryStatus?.backends.find((b) => b.id === "apollo");
 
   const discover = useMutation({
-    mutationFn: async ({ company }: { company: string; generation: number }) => {
+    mutationFn: async ({ company, request }: { company: string; request: string; generation: number }) => {
       // Event-linked campaigns prioritize Apollo; Wiza and Sales Navigator remain external-only research sources.
       const backend = campaign?.conferenceId
         ? apolloBackend?.available ? "apollo" : "web"
@@ -1419,6 +1440,7 @@ export default function OutreachCampaignDetailPage() {
         limit: 25,
         backend,
         ...(company ? { company } : {}),
+        ...(request ? { request } : {}),
       });
       return res.json();
     },
@@ -1479,6 +1501,7 @@ export default function OutreachCampaignDetailPage() {
     setDiscoverResultGeneration(discoveryGeneration.current);
     setSelected(new Set());
     setDiscoverCompany("");
+    setDiscoverRequest("");
     setDiscoverResultCompany("");
     setDiscovering(true);
   }
@@ -1491,7 +1514,7 @@ export default function OutreachCampaignDetailPage() {
     setDiscoverResultGeneration(generation);
     setDiscoverResultCompany("");
     setSelected(new Set());
-    discover.mutate({ company, generation });
+    discover.mutate({ company, request: discoverRequest.trim(), generation });
   }
 
   function mergeRevealedCandidates(revealed: ScoredDiscoveryCandidate[]) {
@@ -1795,6 +1818,10 @@ export default function OutreachCampaignDetailPage() {
             <Button variant="outline" size="sm" onClick={openEdit} data-testid="button-edit-campaign"><Pencil className="mr-1.5 h-4 w-4" />Edit campaign configuration</Button>
           </div>
         </div>}
+        <CampaignDraftingBrief campaignId={campaign.id} queryKey={campaignKey} canEdit={canEdit}
+          goal={campaign.salesGoal || campaign.interview?.goal || null} message={campaign.interview?.message}
+          callToAction={campaign.interview?.callToAction} notes={campaign.interview?.notes}
+          draftingNotes={campaign.draftingNotes ?? null} />
         <CampaignMessagingBriefs campaignId={campaign.id} canEdit={canEditOutreach} />
         <CollateralPackCard campaignId={campaign.id} canEdit={canEditOutreach} />
         {!campaign.conferenceId && (
@@ -2774,6 +2801,12 @@ export default function OutreachCampaignDetailPage() {
                   onSearch={() => void hubspotPreview.search()} searching={hubspotSearching} />
               )}
               {hubspotPreview.error && <p role="alert" className="text-sm text-destructive">{hubspotPreview.error}</p>}
+              {hubspotMode === "search" && hubspotPreview.interpreted && (
+                <ProspectRequestSummary source="HubSpot"
+                  interpreted={hubspotPreview.interpreted.company
+                    ? { ...hubspotPreview.interpreted, roles: [], industries: [], geographies: [], segments: [] }
+                    : { ...hubspotPreview.interpreted, industries: [], segments: [] }} />
+              )}
               {hubspotMode === "search" && <p className="text-xs text-muted-foreground">Preview shows up to 50 contacts. Refine the company or person search to narrow the results.</p>}
 
               {/* List mode — picker */}
@@ -2876,7 +2909,10 @@ export default function OutreachCampaignDetailPage() {
                               <div className={`font-medium ${c.alreadyOnCampaign ? "text-muted-foreground" : ""}`}>{c.name}</div>
                               {c.jobTitle && <div className="text-xs text-muted-foreground">{c.jobTitle}</div>}
                             </TableCell>
-                            <TableCell className="text-sm text-muted-foreground">{c.company ?? "—"}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">
+                              {c.company ?? "—"}
+                              {c.location && <span className="block text-xs">{c.location}</span>}
+                            </TableCell>
                             <TableCell className="text-xs text-muted-foreground">{c.email ?? "—"}</TableCell>
                             <TableCell>
                               {c.alreadyOnCampaign && (
@@ -3058,7 +3094,29 @@ export default function OutreachCampaignDetailPage() {
           </DialogHeader>
 
           <div className="space-y-2 rounded-md border p-3">
-            <DiscoveryHubspotCheck company={discoverCompany} onCheck={openHubspotCompany}
+            <div className="space-y-1">
+              <Label htmlFor="discovery-request">Who are you looking for? <span className="text-muted-foreground">(optional)</span></Label>
+              <p className="text-xs text-muted-foreground">Describe them in your own words. Orbit turns this into job titles, industries and places for Apollo and HubSpot. Leave it blank to use this campaign's targeting. This search does not change the campaign.</p>
+            </div>
+            <Textarea
+              id="discovery-request"
+              value={discoverRequest}
+              rows={2}
+              maxLength={500}
+              disabled={discover.isPending || apolloRevealBusy}
+              onChange={(e) => {
+                discoveryGeneration.current += 1;
+                setDiscoverRequest(e.target.value.slice(0, 500));
+                setDiscoverResult(null);
+                setDiscoverResultGeneration(discoveryGeneration.current);
+                setDiscoverResultCompany("");
+                setSelected(new Set());
+              }}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) runDiscovery(); }}
+              placeholder="For example: private equity portfolio operations leaders in the New York area"
+              data-testid="input-discovery-request"
+            />
+            <DiscoveryHubspotCheck company={discoverCompany} onCheck={checkHubspotFirst}
               disabled={discover.isPending || apolloRevealBusy || importDiscovered.isPending} />
             <div className="space-y-1">
               <Label htmlFor="discovery-company">Company name or domain <span className="text-muted-foreground">(optional)</span></Label>
@@ -3088,7 +3146,11 @@ export default function OutreachCampaignDetailPage() {
                 {discover.isPending ? "Searching" : "Search prospects"}
               </Button>
             </div>
-            {discoverResult && (
+            {discoverResult?.interpretedRequest && (
+              <ProspectRequestSummary interpreted={discoverResult.interpretedRequest}
+                source={discoverResult.backend === "apollo" ? "Apollo" : discoverResult.backend === "salesnav" ? "Sales Navigator" : "the web"} />
+            )}
+            {discoverResult && !discoverResult.interpretedRequest && (
               <p className="text-xs text-muted-foreground" data-testid="discovery-company-used">
                 {discoverResultCompany
                   ? <>Results searched for <span className="font-medium text-foreground">{discoverResultCompany}</span>.</>
@@ -3291,8 +3353,11 @@ export default function OutreachCampaignDetailPage() {
         retryError={composeRecovery.retryError}
         isPending={compose.isPending}
         onDiscard={clarifications.discard}
+        rememberForCampaign={rememberClarification}
+        onRememberChange={setRememberClarification}
         onRetry={() => compose.mutate({
           ...composeRecovery.vars, additionalContext: composeRecovery.additionalContext,
+          rememberContext: rememberClarification,
         })}
       />}
 

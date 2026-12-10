@@ -16,7 +16,7 @@ import { newProspectMetadata } from "@shared/outreach-campaign-workspace";
 import { prospects, outreachCampaigns, personas, marketingContacts, type ProspectWithContact } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { addCampaignMembership, ensureContactForPerson, getProspectsWithContacts } from "./prospect-contact-service";
-import { buildIcpCriteria, scoreProspect, scoreProspectAgainstAll, type ScoredProspect, type PersonaRef } from "./prospector-core";
+import { buildIcpCriteria, scoreProspect, scoreProspectAgainstAll, type ScoredProspect, type PersonaRef, type IcpCriteria } from "./prospector-core";
 import {
   candidateToAttributes,
   dedupeCandidates,
@@ -151,17 +151,29 @@ export async function loadCampaignContext(tenantDomain: string, campaignId: stri
 export async function discoverProspects(
   tenantDomain: string,
   campaignId: string,
-  opts: { backend?: DiscoveryBackendId; limit?: number; company?: string } = {},
+  opts: {
+    backend?: DiscoveryBackendId;
+    limit?: number;
+    company?: string;
+    /**
+     * One-off targeting from a plain-language request. Replaces the campaign
+     * targeting for this search and its scoring only; never saved.
+     */
+    criteria?: IcpCriteria;
+  } = {},
 ): Promise<DiscoverResult> {
-  const { campaign, criteria: rawCriteria, campaignPersonas } = await loadCampaignContext(tenantDomain, campaignId);
+  const context = await loadCampaignContext(tenantDomain, campaignId);
+  const { campaign, campaignPersonas } = context;
+  const override = opts.criteria;
+  const rawCriteria = override ? { ...override, namedAccounts: [] } : context.criteria;
   const limit = normalizeLimit(opts.limit);
 
   // Intent expansion: interpret the targeting (metro suburbs, adjacent
   // industries, title variants) BEFORE searching so niche/local asks don't
   // collapse to zero on literal keyword matching. Skipped when the campaign
   // targets specific named accounts — those searches are already precise.
-  const company = opts.company?.trim() || undefined;
-  const namedAccounts = company ? [company] : campaign.targetingFilter?.namedAccounts ?? undefined;
+  const company = opts.company?.trim() || override?.namedAccounts?.[0] || undefined;
+  const namedAccounts = company ? [company] : override ? undefined : campaign.targetingFilter?.namedAccounts ?? undefined;
   let criteria = rawCriteria;
   let intentExpansion: IntentExpansionDetail | undefined;
   if (!namedAccounts?.length) {
@@ -315,7 +327,9 @@ export async function discoverProspects(
   // merge each persona's own fields with the campaign-level targeting.
   const scored: ScoredDiscoveryCandidate[] = deduped.map((candidate) => ({
     candidate,
-    scored: scoreProspectAgainstAll(campaignPersonas, campaign.targetingFilter ?? undefined, candidateToAttributes(candidate)),
+    scored: override
+      ? scoreProspect(candidateToAttributes(candidate), rawCriteria)
+      : scoreProspectAgainstAll(campaignPersonas, campaign.targetingFilter ?? undefined, candidateToAttributes(candidate)),
   }));
   scored.sort((a, b) => b.scored.score - a.scored.score);
 

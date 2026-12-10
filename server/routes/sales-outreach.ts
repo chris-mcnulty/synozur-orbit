@@ -51,8 +51,9 @@ import {
   importDiscoveredProspects,
   getDiscoveryBackends,
 } from "../services/discovery-service";
+import { parseProspectRequest, parsedRequestToCriteria, ProspectRequestError, type ParsedProspectRequest } from "../services/discovery-request-parser";
 import type { DiscoveryCandidate } from "../services/discovery-provider-core";
-import { collateralLinkAdvisory, composeTouch, loadComplianceContext } from "../services/outreach-composer-service";
+import { appendCampaignDraftingNote, collateralLinkAdvisory, composeTouch, loadComplianceContext } from "../services/outreach-composer-service";
 import { withAdvisory } from "../services/outreach-collateral-core";
 import { OutreachComposeError, assertOutreachDraftContent } from "../services/outreach-draft-outcome";
 import { MeetingError, validateMeetingApproval } from "../services/conference-meetings-service";
@@ -62,7 +63,7 @@ import { createOutlookDraft, OutlookDraftError } from "../services/outlook-draft
 import { outreachEmailHtml } from "../services/outreach-email-html";
 import { buildPlannerConsentUrl, MAIL_SCOPES } from "../services/planner-graph-client";
 import { getRedirectUri } from "./planner";
-import { listContacts, listHubspotContactLists, listContactsFromHubspotList, upsertContact, logContactNote, hasHubspotListScopes } from "../services/hubspot-integration";
+import { listContacts, listHubspotContactLists, listContactsFromHubspotList, searchContactsByProfile, upsertContact, logContactNote, hasHubspotListScopes } from "../services/hubspot-integration";
 import { preWarmMarketingCache } from "../services/hubspot-contact-resolver";
 import {
   addCampaignMembership,
@@ -344,6 +345,8 @@ export function registerSalesOutreachRoutes(app: Express) {
       targetRoles: z.array(z.string()).optional(),
     }).optional(),
     eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    // Standing notes applied to every draft in this campaign.
+    draftingNotes: z.string().max(6000).nullable().optional(),
     // Wording the composer uses; merged into the saved interview answers.
     interview: z.object({
       goal: z.string().max(1000).optional(),
@@ -389,6 +392,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         update.targetingFilter = body.targetingFilter;
       }
       if (body.eventDate !== undefined) update.eventDate = body.eventDate ? new Date(body.eventDate) : null;
+      if (body.draftingNotes !== undefined) update.draftingNotes = body.draftingNotes?.trim() || null;
       if (body.interview !== undefined) {
         const changes = Object.fromEntries(Object.entries(body.interview).map(([k, v]) => [k, v?.trim() || undefined]));
         update.interview = { ...(campaign.interview ?? {}), ...changes };
@@ -673,13 +677,27 @@ export function registerSalesOutreachRoutes(app: Express) {
       if (!campaign) return res.status(404).json({ error: "Campaign not found" });
       const company = z.string().trim().max(200).optional().safeParse(req.body?.company);
       if (!company.success) return res.status(400).json({ error: "Company must be a name or domain up to 200 characters" });
+      const requestText = z.string().trim().max(500).optional().safeParse(req.body?.request);
+      if (!requestText.success) return res.status(400).json({ error: "Keep the description under 500 characters" });
       if (!(await guardManualAction(req, res, "discoverProspects"))) return;
 
       const body = req.body ?? {};
+      // Plain-language request ("PE portfolio operations leaders in New York")
+      // → one-off search criteria. Never written to the campaign's targeting.
+      let interpretedRequest: ParsedProspectRequest | undefined;
+      if (requestText.data) {
+        try {
+          interpretedRequest = await parseProspectRequest(ctx.tenantDomain, requestText.data);
+        } catch (err) {
+          if (err instanceof ProspectRequestError) return res.status(err.status).json({ error: err.message });
+          throw err;
+        }
+      }
       const result = await discoverProspects(ctx.tenantDomain, campaign.id, {
         backend: ["salesnav", "apollo", "web"].includes(body.backend) ? body.backend : undefined,
         limit: body.limit,
         company: company.data || undefined,
+        criteria: interpretedRequest ? parsedRequestToCriteria(interpretedRequest) : undefined,
       });
 
       if (result.provider && result.model) {
@@ -693,12 +711,14 @@ export function registerSalesOutreachRoutes(app: Express) {
           { searchCount: result.searchCount, backend: result.backend },
         );
       }
+      const restrictedCompany = company.data || interpretedRequest?.company || undefined;
       res.json({
         ...result,
+        interpretedRequest: interpretedRequest ?? null,
         apolloPreviews: result.apolloPreviews?.length
           ? signApolloPreviews(result.apolloPreviews, {
               tenantDomain: ctx.tenantDomain, campaignId: campaign.id, userId: ctx.userId,
-            }, company.data || undefined, process.env.SESSION_SECRET ?? "")
+            }, restrictedCompany, process.env.SESSION_SECRET ?? "")
           : [],
       });
     } catch (err: any) {
@@ -951,7 +971,13 @@ export function registerSalesOutreachRoutes(app: Express) {
         result.model,
         { input_tokens: result.usage.inputTokens, output_tokens: result.usage.outputTokens },
       );
-      res.status(201).json(result);
+      // "Use this for everyone in this campaign": keep the answer as a standing
+      // drafting note so the next person's draft doesn't ask again.
+      let rememberedContext = false;
+      if (req.body?.rememberContext === true && clarification.data) {
+        rememberedContext = await appendCampaignDraftingNote(ctx.tenantDomain, prospect.campaignId, clarification.data);
+      }
+      res.status(201).json({ ...result, rememberedContext });
     } catch (err: any) {
       if (err instanceof OutreachComposeError) {
         return res.status(422).json({ error: err.message, code: err.code, questions: err.questions });
@@ -1423,16 +1449,40 @@ export function registerSalesOutreachRoutes(app: Express) {
       const conn = await storage.getHubspotConnection(ctx.tenantDomain);
       if (!conn) return res.status(409).json({ error: "HubSpot isn't connected. Connect it in Settings → Connections.", code: "no_hubspot" });
 
-      const { query, company, listId, limit } = z.object({
+      const { query, company, listId, limit, profile: profileInput, request: requestText } = z.object({
         query: z.string().trim().max(300).optional(),
         company: z.string().trim().max(200).optional(),
         listId: z.string().max(100).optional(),
         limit: z.number().int().min(1).max(100).default(100),
+        // Job titles + places from a plain-language prospect request.
+        profile: z.object({
+          roles: z.array(z.string().trim().min(1).max(120)).max(8).default([]),
+          geographies: z.array(z.string().trim().min(1).max(120)).max(4).default([]),
+        }).optional(),
+        // Plain-language description; parsed into job titles + places.
+        request: z.string().trim().min(3).max(500).optional(),
       }).parse(req.body ?? {});
       if (company && listId) return res.status(400).json({ error: "Choose company search or a HubSpot list, not both." });
+      let interpretedRequest: ParsedProspectRequest | null = null;
+      if (requestText) {
+        if (company || listId || profileInput) return res.status(400).json({ error: "Choose a description search, a company or a list, not more than one." });
+        try {
+          interpretedRequest = await parseProspectRequest(ctx.tenantDomain, requestText);
+        } catch (err) {
+          if (err instanceof ProspectRequestError) return res.status(err.status).json({ error: err.message });
+          throw err;
+        }
+      }
+      const profile = profileInput ?? (interpretedRequest && !interpretedRequest.company
+        ? { roles: interpretedRequest.roles, geographies: interpretedRequest.geographies }
+        : undefined);
+      if (profileInput && (company || listId)) return res.status(400).json({ error: "Choose a description search, a company or a list, not more than one." });
+      if (profile && !profile.roles.length) return res.status(400).json({ error: "Add at least one job title to search HubSpot." });
       const contacts = listId
         ? await listContactsFromHubspotList(ctx.tenantDomain, listId, limit)
-        : await listContacts(ctx.tenantDomain, { query, company, limit });
+        : profile
+          ? await searchContactsByProfile(ctx.tenantDomain, { ...profile, limit })
+          : await listContacts(ctx.tenantDomain, { query, company: company ?? interpretedRequest?.company ?? undefined, limit });
 
       // Flag contacts already on this campaign so the UI can show them greyed out.
       const existing = await db
@@ -1450,7 +1500,7 @@ export function registerSalesOutreachRoutes(app: Express) {
           !!(c.email && haveEmails.has(c.email.toLowerCase())),
       }));
 
-      res.json({ contacts: results });
+      res.json({ contacts: results, interpretedRequest });
     } catch (err: any) {
       console.error("[sales-outreach:preview-hubspot]", err);
       if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues.map(issue => issue.message).join("; ") });

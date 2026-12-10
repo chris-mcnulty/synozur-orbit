@@ -8,6 +8,17 @@ export interface HubspotPreviewContact {
   jobTitle: string | null;
   company: string | null;
   alreadyOnCampaign: boolean;
+  /** City/state, returned for description searches. */
+  location?: string | null;
+}
+
+/** How Orbit read a plain-language "who are you looking for" description. */
+export interface InterpretedProspectRequest {
+  roles: string[];
+  industries: string[];
+  geographies: string[];
+  segments: string[];
+  company: string | null;
 }
 
 /** All requests are explicit. Late responses cannot restore an old scope or selection. */
@@ -19,6 +30,7 @@ export function useHubspotPreview(campaignId: string, scope: string) {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notConnected, setNotConnected] = useState(false);
+  const [interpreted, setInterpreted] = useState<InterpretedProspectRequest | null>(null);
   const generation = useRef(0);
   const liveScope = useRef(scope);
   liveScope.current = scope;
@@ -31,6 +43,7 @@ export function useHubspotPreview(campaignId: string, scope: string) {
     setSearching(false);
     setError(null);
     setNotConnected(false);
+    setInterpreted(null);
   }
   function setCompany(next: string) { clear(); setCompanyValue(next); }
   function setQuery(next: string) { clear(); setQueryValue(next); }
@@ -49,7 +62,7 @@ export function useHubspotPreview(campaignId: string, scope: string) {
     return () => { mounted.current = false; generation.current += 1; };
   }, []);
 
-  async function request(body: { company?: string; query?: string; listId?: string; limit: number }) {
+  async function request(body: { company?: string; query?: string; listId?: string; request?: string; limit: number }) {
     clear();
     const token = generation.current;
     const requestScope = scope;
@@ -65,6 +78,7 @@ export function useHubspotPreview(campaignId: string, scope: string) {
       }
       const rows: HubspotPreviewContact[] = data.contacts ?? [];
       setContacts(rows);
+      setInterpreted(data.interpretedRequest ?? null);
       setSelected(new Set(rows.filter(row => !row.alreadyOnCampaign).map(row => row.hubspotContactId)));
     } catch (cause) {
       if (active()) {
@@ -85,8 +99,14 @@ export function useHubspotPreview(campaignId: string, scope: string) {
   }
 
   return {
-    company, query, contacts, selected, searching, error, notConnected,
+    company, query, contacts, selected, searching, error, notConnected, interpreted,
     setCompany, setQuery, setSelected, clear, reset, search,
     searchList: (listId: string) => request({ listId, limit: 100 }),
+    /** Search by a plain-language description (job titles + places). */
+    searchDescription: (description: string) => {
+      setCompanyValue("");
+      setQueryValue("");
+      return request({ request: description.trim(), limit: 50 });
+    },
   };
 }

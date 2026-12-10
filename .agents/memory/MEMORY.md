@@ -10,7 +10,7 @@
 - [Outreach workspace navigation](outreach-workspace-navigation.md) — keep overview, prospects, meetings, setup and pending work separate; never grow another long stacked campaign page.
 - [Campaign statistics scope](campaign-stats-membership-scope.md) — exclude archived/removed/deleted contacts from all campaign performance calculations, including rate denominators.
 - [Meeting snapshot fingerprints](meeting-snapshot-fingerprints.md) — JSONB key reordering must not invalidate unchanged reviews; retain compatibility with issued fingerprints.
-- [Outreach discovery company scope](outreach-discovery-company-scope.md) — explicit company filters restrict one search; campaign named-account seeds retain separate similarity behavior.
+- [Outreach discovery company scope](outreach-discovery-company-scope.md) — company filters and plain-language descriptions override one search only; never change campaign targeting.
 - [Apollo search preview contract](apollo-search-previews.md) — search returns masked identities and employer names without IDs; revealing contacts is a separate credit-consuming step.
 - [Cascadia social editorial direction](cascadia-social-editorial.md) — art-first storytelling, optional sales CTAs, and link-free Instagram captions; separate from Synozur B2B rules.
 - [Compositor font portability](compositor-font-portability.md) — SVG font declarations do not prove raster identity; use outlines, container checks, and independent glyph raster oracles.
@@ -121,3 +121,4 @@
 - [Email asset link matching](email-asset-links.md) — each selected asset gets its own button URL; repair only repeated links, never the first CTA use.
 - [Campaign brief upload](campaign-brief-upload.md) — briefs only pre-fill forms; brief is the sole fact source and every value needs a quoted passage or it's dropped.
 - [Public home page content](public-home-page.md) — five product areas for prospects; confirmed claims list; LinkedIn posting stays "coming soon" until approved.
+- [Outreach say-it-once](outreach-say-it-once.md) — campaign goal/notes feed every draft; per-person input optional; never add required per-person goal fields.

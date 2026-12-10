@@ -5359,6 +5359,10 @@ export const outreachCampaigns = pgTable("outreach_campaigns", {
   messagingBriefs: jsonb("messaging_briefs").$type<import("./outreach-context").SegmentBrief[]>(),
   // The captured interview brief (mirrors campaigns.interview).
   interview: jsonb("interview").$type<OutreachInterview>(),
+  // Standing notes the seller wants applied to every draft in this campaign
+  // (e.g. remembered answers to "Clarify before drafting"). Kept separate from
+  // the interview so editing it never invalidates event-meeting fingerprints.
+  draftingNotes: text("drafting_notes"),
   // The product/service this campaign is about (optional).
   productId: varchar("product_id").references((): AnyPgColumn => products.id, { onDelete: "set null" }),
   // ICP personas this campaign targets (FK ids into personas; array, no cascade).

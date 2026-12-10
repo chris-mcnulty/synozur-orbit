@@ -50,6 +50,53 @@ export interface ComposeResource {
   url?: string | null;
 }
 
+export interface CampaignBriefForDraft {
+  goal?: string | null;
+  groupGoal?: string | null;
+  message?: string | null;
+  callToAction?: string | null;
+  notes?: string | null;
+  draftingNotes?: string | null;
+  eventDate?: string | null;
+}
+
+/** Format the shared campaign brief. Exported for tests. */
+export function campaignBriefBlock(brief: CampaignBriefForDraft | null | undefined): string {
+  if (!brief) return "";
+  const clip = (v: string | null | undefined, n = 2000) => (v ?? "").trim().slice(0, n);
+  const lines = [
+    clip(brief.goal) && `Campaign goal: ${clip(brief.goal)}`,
+    clip(brief.groupGoal) && clip(brief.groupGoal) !== clip(brief.goal) && `Goal for this person's messaging group: ${clip(brief.groupGoal)}`,
+    clip(brief.message) && `Key message: ${clip(brief.message)}`,
+    clip(brief.callToAction) && `Call to action: ${clip(brief.callToAction)}`,
+    clip(brief.eventDate) && `Campaign date: ${clip(brief.eventDate)}`,
+    clip(brief.notes) && `Campaign notes: ${clip(brief.notes)}`,
+    clip(brief.draftingNotes, 6000) && `Sender's standing notes for every draft in this campaign (authoritative sender-provided facts and direction; use naturally, never quote): ${JSON.stringify(clip(brief.draftingNotes, 6000))}`,
+  ].filter(Boolean);
+  if (!lines.length) return "";
+  return [
+    "## Shared campaign brief (applies to everyone in this campaign)",
+    ...lines,
+    "The sender already gave this once for the whole campaign. Use it for this person; never ask the sender to restate the goal, message or ask. Personalize using the research and correspondence for this person.",
+  ].join("\n");
+}
+
+export const DRAFTING_NOTES_MAX = 6000;
+
+/**
+ * Add a remembered answer to the campaign's standing drafting notes. Skips
+ * exact repeats; returns null when it would not fit (never truncates old notes).
+ */
+export function mergeDraftingNote(existing: string | null | undefined, answer: string): string | null {
+  const current = (existing ?? "").trim();
+  const next = answer.trim();
+  if (!next) return null;
+  const norm = (v: string) => v.replace(/\s+/g, " ").toLowerCase();
+  if (current && current.split(/\n{2,}/).some(part => norm(part) === norm(next))) return null;
+  const merged = current ? `${current}\n\n${next}` : next;
+  return merged.length <= DRAFTING_NOTES_MAX ? merged : null;
+}
+
 export interface ComposePromptInput {
   channel: OutreachChannel;
   stepNumber: number;
@@ -78,6 +125,11 @@ export interface ComposePromptInput {
   eventBlock?: string | null;
   /** Operator-supplied answers/facts for this attempt, never a recipient message. */
   additionalContext?: string;
+  /**
+   * The shared campaign brief (goal, key message, ask, notes, saved drafting
+   * notes). Applies to every person, so the sender never has to restate it.
+   */
+  campaignBrief?: CampaignBriefForDraft | null;
   /** Server-resolved author, not a name supplied in the composition request. */
   sender?: { name: string; source: "signed_in_user" | "voice_profile_owner" };
 }
@@ -173,8 +225,8 @@ export function buildComposePrompt(input: ComposePromptInput): string {
     intentGuidance(input.intent),
     `Step ${input.stepNumber} — purpose: ${input.purpose}`,
     purposeGuidance(String(input.purpose)),
-    input.salesGoal ? `Campaign goal: ${input.salesGoal}` : "",
-    input.callToAction ? `Call to action: ${input.callToAction}` : "",
+    !input.campaignBrief && input.salesGoal ? `Campaign goal: ${input.salesGoal}` : "",
+    !input.campaignBrief && input.callToAction ? `Call to action: ${input.callToAction}` : "",
     resourceLine,
     `Length: aim for ${Math.floor(maxChars * 0.65)}–${Math.floor(maxChars * 0.8)} characters; never exceed ${maxChars}, including spaces, greeting, links and sign-off. Use only the most relevant event details; background context is not a checklist to reproduce. Include the essential requested facts and ask without cataloguing every session or repeating the brief.`,
   ].filter(Boolean).join("\n");
@@ -189,6 +241,7 @@ export function buildComposePrompt(input: ComposePromptInput): string {
     input.voiceBlock,
     senderBlock,
     input.eventBlock,
+    campaignBriefBlock(input.campaignBrief),
     prospectBlock,
     stepBlock,
     collateralBlock,
