@@ -82,7 +82,7 @@ export function ClipTitleSuffixesButton({ contextSnapshot }: { contextSnapshot: 
 
   return (
     <>
-      <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={() => setOpen(true)} title="Remove website-name endings from asset titles" data-testid="button-clean-up-titles">
+      <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setOpen(true)} title="Remove website-name endings from asset titles" data-testid="button-clean-up-titles">
         <Scissors className="w-4 h-4" />
         <span className="hidden sm:inline">Clean up titles ({items.length})</span>
       </Button>
