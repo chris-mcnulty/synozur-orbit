@@ -486,10 +486,10 @@ export async function sendPasswordResetEmail(
 }
 
 // Trial Reminder Email Templates
-// 60-day trial with reminders at: day 7, day 30, day 46 (14 left), day 53 (7 left), day 57 (3 left), day 59 (1 left), day 60 (expired)
+// 30-day trial with reminders at: day 7, day 15 (halfway), day 23 (7 left), day 27 (3 left), day 29 (1 left), day 30 (ended)
 // Copy is centralized in server/config/email-copy.ts
 
-export type TrialReminderType = 'day7' | 'day30' | 'day46' | 'day53' | 'day57' | 'day59' | 'day60';
+export type TrialReminderType = 'week1' | 'halfway' | 'week_left' | 'three_days' | 'last_day' | 'ended';
 
 interface TrialReminderParams {
   email: string;
@@ -530,8 +530,8 @@ export async function sendTrialReminderEmail(
   let includeContactCta: boolean = template.includeContactCta;
   
   switch (reminderType) {
-    case 'day7': {
-      const t = templates.day7;
+    case 'week1': {
+      const t = templates.week1;
       subject = t.subject(name);
       heading = t.heading;
       const featuresHtml = buildFeaturesHtml(t.features);
@@ -545,8 +545,8 @@ export async function sendTrialReminderEmail(
       break;
     }
       
-    case 'day30': {
-      const t = templates.day30;
+    case 'halfway': {
+      const t = templates.halfway;
       subject = t.subject(name);
       heading = t.heading;
       const featuresHtml = buildFeaturesHtml(t.features);
@@ -560,8 +560,8 @@ export async function sendTrialReminderEmail(
       break;
     }
       
-    case 'day46': {
-      const t = templates.day46;
+    case 'week_left': {
+      const t = templates.week_left;
       subject = t.subject;
       heading = t.heading;
       const featuresHtml = buildFeaturesHtml(t.features);
@@ -574,22 +574,8 @@ export async function sendTrialReminderEmail(
       break;
     }
       
-    case 'day53': {
-      const t = templates.day53;
-      subject = t.subject;
-      heading = t.heading;
-      const featuresHtml = buildFeaturesHtml(t.features);
-      bodyContent = `
-        <p>${t.greeting(name)}</p>
-        <p>${t.intro(companyName)}</p>
-        <p style="color: #ffffff; font-weight: 500; margin-top: 28px;">${t.tipsTitle}</p>
-        ${featuresHtml}
-      `;
-      break;
-    }
-      
-    case 'day57': {
-      const t = templates.day57;
+    case 'three_days': {
+      const t = templates.three_days;
       subject = t.subject;
       heading = t.heading;
       bodyContent = `
@@ -600,8 +586,8 @@ export async function sendTrialReminderEmail(
       break;
     }
       
-    case 'day59': {
-      const t = templates.day59;
+    case 'last_day': {
+      const t = templates.last_day;
       subject = t.subject;
       heading = t.heading;
       bodyContent = `
@@ -613,8 +599,8 @@ export async function sendTrialReminderEmail(
       break;
     }
       
-    case 'day60': {
-      const t = templates.day60;
+    case 'ended': {
+      const t = templates.ended;
       subject = t.subject;
       heading = t.heading;
       const featuresHtml = buildFeaturesHtml(t.features);

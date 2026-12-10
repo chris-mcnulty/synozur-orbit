@@ -3,7 +3,7 @@ import { sendTrialReminderEmail, TrialReminderType } from './email-service';
 import { Tenant, User } from '@shared/schema';
 import { hasActivePaidSubscription } from './billing-service';
 
-const TRIAL_DURATION_DAYS = 60;
+export const TRIAL_DURATION_DAYS = 30;
 
 export interface TrialReminderSchedule {
   dayFromStart: number;
@@ -12,13 +12,12 @@ export interface TrialReminderSchedule {
 }
 
 export const TRIAL_REMINDER_SCHEDULE: TrialReminderSchedule[] = [
-  { dayFromStart: 7, daysRemaining: 53, reminderType: 'day7' },
-  { dayFromStart: 30, daysRemaining: 30, reminderType: 'day30' },
-  { dayFromStart: 46, daysRemaining: 14, reminderType: 'day46' },
-  { dayFromStart: 53, daysRemaining: 7, reminderType: 'day53' },
-  { dayFromStart: 57, daysRemaining: 3, reminderType: 'day57' },
-  { dayFromStart: 59, daysRemaining: 1, reminderType: 'day59' },
-  { dayFromStart: 60, daysRemaining: 0, reminderType: 'day60' },
+  { dayFromStart: 7, daysRemaining: 23, reminderType: 'week1' },
+  { dayFromStart: 15, daysRemaining: 15, reminderType: 'halfway' },
+  { dayFromStart: 23, daysRemaining: 7, reminderType: 'week_left' },
+  { dayFromStart: 27, daysRemaining: 3, reminderType: 'three_days' },
+  { dayFromStart: 29, daysRemaining: 1, reminderType: 'last_day' },
+  { dayFromStart: 30, daysRemaining: 0, reminderType: 'ended' },
 ];
 
 export function calculateTrialEndDate(startDate: Date): Date {
@@ -162,7 +161,7 @@ async function expireTrialAndSendFinalEmail(tenant: Tenant, baseUrl: string): Pr
   // if tenant has an active paid Stripe subscription, do NOT
   // hard-downgrade to free; the webhook is the source of truth for plan.
   if (hasActivePaidSubscription(tenant)) {
-    await storage.updateTenant(tenant.id, { lastTrialReminderSent: 'day60' });
+    await storage.updateTenant(tenant.id, { lastTrialReminderSent: 'ended' });
     console.log(
       `Trial period ended for tenant ${tenant.domain} but paid subscription is active (${tenant.subscriptionStatus}); plan retained`,
     );
@@ -170,7 +169,7 @@ async function expireTrialAndSendFinalEmail(tenant: Tenant, baseUrl: string): Pr
   }
   // respect manual billing override — Global Admin pinned plan
   if (tenant.billingManagedManually) {
-    await storage.updateTenant(tenant.id, { lastTrialReminderSent: 'day60' });
+    await storage.updateTenant(tenant.id, { lastTrialReminderSent: 'ended' });
     console.log(
       `Trial period ended for tenant ${tenant.domain} but billing_managed_manually=true; plan retained`,
     );
@@ -188,13 +187,13 @@ async function expireTrialAndSendFinalEmail(tenant: Tenant, baseUrl: string): Pr
         daysRemaining: 0,
         baseUrl,
       },
-      'day60'
+      'ended'
     );
   }
 
   await storage.updateTenant(tenant.id, {
     plan: 'free',
-    lastTrialReminderSent: 'day60',
+    lastTrialReminderSent: 'ended',
     competitorLimit: 1,
     analysisLimit: 1,
   });

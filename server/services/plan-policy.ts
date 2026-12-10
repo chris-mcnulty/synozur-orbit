@@ -948,7 +948,7 @@ export async function seedDefaultPlans(): Promise<void> {
     {
       name: "trial",
       displayName: "Trial",
-      description: "60 days full access",
+      description: "30-day trial of Orbit's core features",
       ...DEFAULT_PLAN_LIMITS.trial,
       features: DEFAULT_PLAN_FEATURES.trial,
       multiMarketEnabled: false,
@@ -956,7 +956,7 @@ export async function seedDefaultPlans(): Promise<void> {
       socialMonitoringEnabled: false,
       websiteMonitorEnabled: false,
       productMonitorEnabled: false,
-      trialDays: 60,
+      trialDays: 30,
       isActive: true,
       isDefault: true,
       sortOrder: 0,

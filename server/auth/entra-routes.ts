@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { calculateTrialEndDate } from "../services/trial-service";
 import { getMsalInstance, isEntraConfigured, REDIRECT_URI, SCOPES } from "./msal-config";
 import { storage } from "../storage";
 import { sendVerificationEmail, sendWelcomeEmail } from "../services/email-service";
@@ -369,8 +370,7 @@ export function registerEntraRoutes(app: Express) {
       const existingTenant = await storage.getTenantByDomain(domain);
       if (!existingTenant) {
         const trialStartDate = new Date();
-        const trialEndsAt = new Date(trialStartDate);
-        trialEndsAt.setDate(trialEndsAt.getDate() + 60);
+        const trialEndsAt = calculateTrialEndDate(trialStartDate);
         
         const newTenant = await storage.createTenant({
           domain,

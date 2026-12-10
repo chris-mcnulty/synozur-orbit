@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { randomBytes } from "crypto";
 import bcrypt from "bcrypt";
 import { storage } from "../storage";
+import { calculateTrialEndDate } from "../services/trial-service";
 import { getRequestContext, ContextError } from "../context";
 import { checkFeatureAccessAsync } from "../services/plan-policy";
 import { insertUserSchema } from "@shared/schema";
@@ -114,8 +115,7 @@ export function registerAuthRoutes(app: Express) {
       // Create tenant for this domain if it doesn't exist (after user creation to ensure consistency)
       if (!existingTenantForDomain) {
         const trialStartDate = new Date();
-        const trialEndsAt = new Date(trialStartDate);
-        trialEndsAt.setDate(trialEndsAt.getDate() + 60);
+        const trialEndsAt = calculateTrialEndDate(trialStartDate);
         
         const newTenant = await storage.createTenant({
           domain,

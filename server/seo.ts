@@ -28,7 +28,7 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   },
   "/pricing": {
     title: "Pricing — Orbit Competitive Intelligence Platform",
-    description: "Simple, transparent pricing for Orbit. Start with a 60-day free trial. Plans for individuals, teams, and enterprises. No credit card required.",
+    description: "Simple, transparent pricing for Orbit. Start with a 30-day free trial. Plans for individuals, teams, and enterprises. No credit card required.",
   },
   "/changelog": {
     title: "Changelog — Orbit Platform Updates",
@@ -100,7 +100,7 @@ function generatePrerenderedHtml(path: string, baseUrl: string): string {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "USD",
-          "description": "60-day free trial with full access"
+          "description": "30-day free trial of Orbit's core features"
         },
         "author": {
           "@type": "Organization",
@@ -170,9 +170,9 @@ function getPageContent(path: string): string {
               <p>Go-to-Market Intelligence Platform</p>
               <h1>From insight to action <span>in one platform</span></h1>
               <p>Orbit unifies competitive intelligence, marketing planning, and product management—giving GTM teams the clarity to compete, plan, and build with confidence.</p>
-              <a href="/auth/signup">Start your 60-day trial</a>
+              <a href="/auth/signup">Start your 30-day trial</a>
               <a href="/auth/signin">Log in</a>
-              <p>No credit card required. No sales call needed. Full access for 60 days.</p>
+              <p>No credit card required. No sales call needed. 30 days of core features.</p>
               <ul>
                 <li>SOC 2 Type II</li>
                 <li>Microsoft Entra SSO</li>
@@ -229,7 +229,7 @@ function getPageContent(path: string): string {
               <p>Generate marketing plans with AI-suggested activities and timelines</p>
               <h3>Execute</h3>
               <p>Generate social posts, email campaigns, and align product roadmaps with market intelligence</p>
-              <a href="/auth/signup">Start your 60-day trial</a>
+              <a href="/auth/signup">Start your 30-day trial</a>
             </section>
 
             <section aria-label="What's New">
@@ -328,20 +328,20 @@ function getPageContent(path: string): string {
             </section>
 
             <section aria-label="Pricing Preview">
-              <h2>Start with a 60-day free trial</h2>
-              <p>Full access to Orbit's competitive intelligence, marketing planning, and product management capabilities. No credit card required.</p>
+              <h2>Start with a 30-day free trial</h2>
+              <p>Try Orbit's core competitive intelligence, campaign, GTM planning and product roadmap features. No credit card required.</p>
               <h3>Free</h3><p>Basic competitive monitoring. 1 competitor, 1 analysis/month, Core features.</p>
               <h3>Pro</h3><p>Full intelligence suite. Up to 10 competitors, Unlimited analysis, Marketing Planner.</p>
               <h3>Enterprise</h3><p>Complete GTM platform. Unlimited competitors, Product Management, Multi-market support.</p>
-              <a href="/auth/signup">Start your 60-day trial</a>
+              <a href="/auth/signup">Start your 30-day trial</a>
               <p>Questions? Contact us at <a href="mailto:contactus@synozur.com">contactus@synozur.com</a></p>
             </section>
 
             <section aria-label="Call to Action">
               <h2>Ready to transform your GTM?</h2>
               <p>Join teams who compete with intelligence, plan with precision, and build what wins.</p>
-              <a href="/auth/signup">Start your 60-day trial</a>
-              <p>No credit card required. Full access for 60 days.</p>
+              <a href="/auth/signup">Start your 30-day trial</a>
+              <p>No credit card required. 30 days of core features.</p>
             </section>
           </article>
         </main>
@@ -457,11 +457,11 @@ function getPageContent(path: string): string {
         <main>
           <section aria-label="Pricing">
             <h1>Simple, transparent pricing</h1>
-            <p>Start with a 60-day free trial. Upgrade when you're ready.</p>
+            <p>Start with a 30-day free trial. Upgrade when you're ready.</p>
           </section>
           <section aria-label="Plan comparison">
             <h2>Trial Plan</h2>
-            <p>Free — 60 days full access</p>
+            <p>Free — 30 days of core features</p>
             <ul>
               <li>3 competitors tracked</li>
               <li>5 AI analyses per month</li>
@@ -645,7 +645,7 @@ function getPageContent(path: string): string {
             <li>PDF Report Generation — Export branded PDF reports for stakeholders (In Progress)</li>
             <li>Web Crawling Service — Automated competitor website monitoring (In Progress)</li>
             <li>Competitor Change Alerts — Get notified when competitors update their messaging (Planned)</li>
-            <li>Trial &amp; Feature Gating — 14-day free trial with tier-based features (Planned)</li>
+            <li>Trial &amp; Feature Gating — 30-day free trial with plan-based features</li>
           </ul>
           <h2>On the Horizon — Q2-Q4 2026</h2>
           <ul>

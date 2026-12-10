@@ -189,136 +189,123 @@ export const PASSWORD_RESET_EMAIL = {
 // TRIAL REMINDER EMAILS
 // ============================================
 export const TRIAL_REMINDER_EMAILS = {
-  day7: {
+  // 30-day trial. Keys are stored on the tenant (lastTrialReminderSent), so
+  // rename them only together with TRIAL_REMINDER_SCHEDULE in trial-service.ts.
+  week1: {
     subject: (name: string) => `How's your first week with Orbit, ${name}?`,
     heading: 'Your First Week with Orbit',
     greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: `You've been exploring Orbit for a week now! We hope you're discovering valuable insights about your competitive landscape.`,
+    intro: `You've been using Orbit for a week. Here are a few quick ways to get more from your trial.`,
     tipsTitle: 'Quick tips to get more value:',
     features: [
       {
-        title: 'Add more competitors',
-        description: 'The more competitors you track, the richer your competitive intelligence becomes.',
+        title: 'Add your competitors',
+        description: 'Orbit watches their websites and social channels and tells you what changed.',
       },
       {
-        title: 'Upload positioning documents',
-        description: 'Add your brand guidelines or pitch decks to get AI-powered gap analysis.',
+        title: 'Build your GTM plan and messaging',
+        description: 'Turn what Orbit learns about your market into a go-to-market plan and a messaging framework.',
       },
       {
-        title: 'Generate a report',
-        description: 'Create a branded PDF report to share insights with your team or leadership.',
+        title: 'Create a campaign',
+        description: 'Draft social posts and newsletters from your own positioning, ready to review and schedule.',
       },
     ],
-    closing: (daysRemaining: number) => `You have <span class="highlight">${daysRemaining} days</span> remaining in your trial. Make the most of it!`,
+    closing: (daysRemaining: number) => `You have <span class="highlight">${daysRemaining} days</span> left in your trial.`,
     includeContactCta: false,
   },
-  
-  day30: {
+
+  halfway: {
     subject: (name: string) => `You're halfway through your Orbit trial, ${name}`,
     heading: 'Halfway Through Your Trial',
     greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: `You've reached the midpoint of your 60-day Orbit trial! By now, you should have a solid understanding of how your competitive landscape looks.`,
-    tipsTitle: 'Have you tried these features yet?',
+    intro: `You're halfway through your 30-day Orbit trial. Have you tried these yet?`,
+    tipsTitle: 'Worth trying before your trial ends:',
     features: [
       {
-        title: 'AI Battle Cards',
-        description: 'Generate competitive battle cards with key differentiators and talk tracks for your sales team.',
+        title: 'Battle cards',
+        description: 'Key differences and talk tracks for each competitor, ready for your sales team.',
       },
       {
-        title: 'Change Monitoring',
-        description: 'Track when competitors update their websites or social media presence.',
+        title: 'Intelligence briefings',
+        description: 'A regular summary of what changed in your market and what it means for you.',
       },
       {
-        title: 'Side-by-Side Comparison',
-        description: 'See how your messaging stacks up against each competitor.',
+        title: 'Product roadmap',
+        description: 'Plan features against competitor moves and customer feedback.',
       },
     ],
-    closing: (daysRemaining: number) => `You have <span class="highlight">${daysRemaining} days</span> remaining to explore everything Orbit has to offer.`,
+    closing: (daysRemaining: number) => `You have <span class="highlight">${daysRemaining} days</span> left in your trial.`,
     includeContactCta: false,
   },
-  
-  day46: {
-    subject: '14 days left in your Orbit trial',
-    heading: 'Your Trial Ends in 14 Days',
+
+  week_left: {
+    subject: '7 days left in your Orbit trial',
+    heading: 'Your Trial Ends in 7 Days',
     greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: (companyName: string) => `Your Orbit trial for <span class="highlight">${companyName}</span> will end in <span class="highlight">14 days</span>. After your trial expires, your account will transition to our Free tier with limited functionality.`,
-    tipsTitle: 'What happens after your trial?',
+    intro: (companyName: string) => `Your Orbit trial for <span class="highlight">${companyName}</span> ends in <span class="highlight">7 days</span>. After that, your account moves to the Free plan automatically unless you upgrade.`,
+    tipsTitle: 'What happens when your trial ends:',
     features: [
       {
-        title: 'Free Tier Limitations',
-        description: `You'll be limited to 1 competitor and 1 analysis. Premium features like battle cards and change monitoring will be unavailable.`,
+        title: 'Free plan limits',
+        description: 'The Free plan covers 1 competitor and 1 analysis. Battle cards, reports, monitoring, campaigns and the other trial features stop working.',
       },
       {
-        title: 'Your Data is Safe',
-        description: 'All your existing analysis, reports, and competitor data will remain accessible.',
+        title: 'Your data is kept',
+        description: 'Nothing is deleted. Everything you created is available again as soon as you upgrade.',
+      },
+      {
+        title: 'Before it ends',
+        description: 'Download any PDF reports or battle cards you want to keep.',
       },
     ],
     includeContactCta: true,
   },
-  
-  day53: {
-    subject: '7 days left - Your Orbit trial is ending soon',
-    heading: 'Only 7 Days Left',
+
+  three_days: {
+    subject: '3 days left in your Orbit trial',
+    heading: 'Only 3 Days Left',
     greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: (companyName: string) => `Your Orbit trial for <span class="highlight">${companyName}</span> expires in just <span class="highlight">7 days</span>. This is a great time to generate any reports or battle cards you'd like to keep.`,
-    tipsTitle: 'Before your trial ends:',
-    features: [
-      {
-        title: 'Download Reports',
-        description: 'Generate and download any PDF reports you want to keep for your records.',
-      },
-      {
-        title: 'Export Battle Cards',
-        description: 'Save your competitive battle cards before transitioning to the Free tier.',
-      },
-    ],
+    intro: (companyName: string) => `Your Orbit trial for <span class="highlight">${companyName}</span> ends in <span class="highlight">3 days</span>. After that, your account moves to the Free plan automatically.`,
+    closing: `If Orbit has been useful, we'd love to keep working with you.`,
     includeContactCta: true,
   },
-  
-  day57: {
-    subject: '3 days left - Your Orbit trial is almost over',
-    heading: 'Only 3 Days Remaining',
-    greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: (companyName: string) => `Your Orbit trial for <span class="highlight">${companyName}</span> ends in <span class="highlight">3 days</span>. After that, your account will automatically transition to the Free tier.`,
-    closing: `If you've found value in Orbit's competitive intelligence capabilities, we'd love to continue working with you.`,
-    includeContactCta: true,
-  },
-  
-  day59: {
-    subject: 'Tomorrow: Your Orbit trial expires',
+
+  last_day: {
+    subject: 'Tomorrow: your Orbit trial ends',
     heading: 'Your Trial Ends Tomorrow',
     greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: (companyName: string) => `This is a final reminder that your Orbit trial for <span class="highlight">${companyName}</span> expires <span class="highlight">tomorrow</span>.`,
-    postTrialNote: `After your trial ends, you'll still have access to Orbit on our Free tier, but with limited functionality (1 competitor, 1 analysis).`,
-    closing: `If you want to continue using all of Orbit's features, reach out to us today.`,
+    intro: (companyName: string) => `This is a final reminder that your Orbit trial for <span class="highlight">${companyName}</span> ends <span class="highlight">tomorrow</span>.`,
+    postTrialNote: `After that you can keep using Orbit on the Free plan (1 competitor, 1 analysis). Your data is kept and comes back when you upgrade.`,
+    closing: `To keep every feature you've been using, reach out to us today.`,
     includeContactCta: true,
   },
-  
-  day60: {
+
+  ended: {
     subject: 'Your Orbit trial has ended',
-    heading: 'Your Trial Has Expired',
+    heading: 'Your Trial Has Ended',
     greeting: (name: string) => `Hi <span class="highlight">${name}</span>,`,
-    intro: (companyName: string) => `Your 60-day Orbit trial for <span class="highlight">${companyName}</span> has ended. Your account has been transitioned to the Free tier.`,
-    transitionNote: `Your account has been transitioned to our <span class="highlight">Free tier</span>. You can still access Orbit with limited functionality:`,
+    intro: (companyName: string) => `Your 30-day Orbit trial for <span class="highlight">${companyName}</span> has ended.`,
+    transitionNote: `Your account is now on the <span class="highlight">Free plan</span>:`,
     tipsTitle: 'What this means:',
     features: [
       {
-        title: 'Limited Access',
-        description: 'You can now track 1 competitor and run 1 analysis. Premium features are no longer available.',
+        title: 'Limited access',
+        description: 'You can track 1 competitor and run 1 analysis. Trial features such as battle cards, reports, monitoring and campaigns are paused.',
       },
       {
-        title: 'Data Preserved',
-        description: 'All your existing data, reports, and analysis remain accessible in read-only mode.',
+        title: 'Your data is kept',
+        description: 'Nothing was deleted. Everything you created comes back as soon as you upgrade.',
       },
     ],
-    closing: `We'd love to hear about your experience and how we can better serve your competitive intelligence needs.`,
+    closing: `We'd love to hear how Orbit worked for you.`,
     includeContactCta: true,
   },
-  
-  // Contact CTA shown in final 14 days
+
+  // Contact CTA shown in the final week
   contactCta: {
     title: 'Ready to upgrade?',
-    body: `If you'd like to continue using Orbit's full competitive intelligence capabilities, we'd be happy to discuss how we can support your organization.`,
+    body: `If you'd like to keep using everything from your trial, we'd be happy to discuss how we can support your organization.`,
     description: (contactEmail: string) => `Contact us at <a href="mailto:${contactEmail}" class="link" style="font-size: 14px;">${contactEmail}</a> to discuss upgrading to a Pro or Enterprise plan.`,
   },
   
@@ -332,7 +319,7 @@ export const TRIAL_REMINDER_EMAILS = {
       const contactText = includeContactCta 
         ? `\n\nTo continue using Orbit's full features, contact us at ${contactEmail}.`
         : '';
-      return `Hi ${name},\n\n${heading}\n\nYou have ${daysRemaining} days remaining in your Orbit trial for ${companyName}.${contactText}\n\nLog in: ${loginLink}\n\nContact: ${contactEmail}`;
+      return `Hi ${name},\n\n${heading}\n\n${daysRemaining > 0 ? `You have ${daysRemaining} days left in your Orbit trial for ${companyName}.` : `Your Orbit trial for ${companyName} has ended and your account is now on the Free plan.`}${contactText}\n\nLog in: ${loginLink}\n\nContact: ${contactEmail}`;
     },
   },
 };

@@ -37,7 +37,7 @@ const landingJsonLd = [
       "@type": "Offer",
       "price": "0",
       "priceCurrency": "USD",
-      "description": "60-day free trial with full access"
+      "description": "30-day free trial of Orbit's core features"
     },
     "author": {
       "@type": "Organization",
@@ -74,7 +74,7 @@ const AUDIENCES = [
 ];
 
 const PLANS = [
-  { plan: "Trial", desc: "60 days of full access", features: ["Every area of Orbit", "No credit card required"], highlight: true },
+  { plan: "Trial", desc: "30 days of core features", features: ["Intelligence, campaigns, GTM planning and product roadmaps", "No credit card required"], highlight: true },
   { plan: "Free", desc: "Basic competitive monitoring", features: ["1 competitor", "Core features"] },
   { plan: "Pro & Enterprise", desc: "For Synozur clients", features: ["Full platform", "Multiple markets and brands"] },
 ];
@@ -89,7 +89,7 @@ function TrialCta({ size = "lg" }: { size?: "lg" | "md" }) {
       )}
       data-testid="link-start-trial"
     >
-      Start your 60-day trial <ArrowRight size={size === "lg" ? 20 : 18} />
+      Start your 30-day trial <ArrowRight size={size === "lg" ? 20 : 18} />
     </Link>
   );
 }
@@ -146,7 +146,7 @@ export default function Landing() {
                   Log in
                 </Link>
               </div>
-              <p className="text-sm text-muted-foreground">No credit card required. No sales call needed. Full access for 60 days.</p>
+              <p className="text-sm text-muted-foreground">No credit card required. No sales call needed. 30 days of core features.</p>
             </div>
 
             <OrbitDiagram />
@@ -393,7 +393,7 @@ export default function Landing() {
           <div className="relative z-10 mx-auto max-w-4xl text-center">
             <h2 className="mb-4 text-4xl font-bold">See your whole go-to-market in one place</h2>
             <p className="mx-auto mb-10 max-w-2xl text-lg text-muted-foreground">
-              Start with a 60-day trial of everything: intelligence, campaigns, automation, outreach and product.
+              Start with a 30-day trial of Orbit's core features: competitive intelligence, campaigns, GTM planning and product roadmaps. Sales outreach and marketing automation are part of Enterprise.
             </p>
             <div className="mb-10 grid gap-4 text-left md:grid-cols-3">
               {PLANS.map(tier => (

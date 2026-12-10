@@ -25,7 +25,7 @@ const plans: Plan[] = [
   {
     name: "Trial",
     price: "Free",
-    description: "60 days full access",
+    description: "30 days of core features",
     cta: "Start Trial",
     ctaLink: "/auth/signup",
     features: {
@@ -168,7 +168,7 @@ export default function Pricing() {
     <PublicLayout>
       <SEOHead
         title="Pricing"
-        description="Simple, transparent pricing for Orbit. Start with a 60-day free trial. Plans for individuals, teams, and enterprises. No credit card required."
+        description="Simple, transparent pricing for Orbit. Start with a 30-day free trial. Plans for individuals, teams, and enterprises. No credit card required."
         path="/pricing"
       />
       <section className="py-24 px-6">
@@ -178,7 +178,7 @@ export default function Pricing() {
               Simple, transparent pricing
             </h1>
             <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-              Start with a 60-day free trial. Upgrade when you're ready.
+              Start with a 30-day free trial. Upgrade when you're ready.
             </p>
           </div>
 
