@@ -1174,6 +1174,16 @@ export default function EmailNewslettersPage() {
     }
   }, [editorFontStack, editMode, editingEmail?.id]);
 
+  // The generator links each selected asset; anything it could not place is
+  // called out so the user can add the link before sending.
+  const warnUnlinkedAssets = (titles: unknown) => {
+    if (!Array.isArray(titles) || titles.length === 0) return;
+    toast({
+      title: titles.length === 1 ? "One asset isn't linked" : `${titles.length} assets aren't linked`,
+      description: `This draft has no link to ${titles.map(t => `"${t}"`).join(", ")}. Add a button or link for it before sending.`,
+    });
+  };
+
   // Regenerate the open email from its sources. Fills the editor only; nothing
   // is saved until the user clicks Save Changes.
   const handleRegenerateEditingEmail = async () => {
@@ -1201,6 +1211,7 @@ export default function EmailNewslettersPage() {
       setEditSubject(data.subject);
       setEditBody(email.platform === "hubspot-marketing" ? data.htmlBody : (data.textBody || data.htmlBody));
       toast({ title: "Email regenerated", description: "Review the new draft, then save to keep it." });
+      warnUnlinkedAssets(data.unlinkedAssets);
     } catch (err: any) {
       if (isCurrent()) toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
@@ -1293,6 +1304,7 @@ export default function EmailNewslettersPage() {
         coachingTips: data.coachingTips,
       });
       setCoachingTipsOpen(false);
+      warnUnlinkedAssets(data.unlinkedAssets);
     } catch (err: any) {
       if (isActionContextCurrent(context)) toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {

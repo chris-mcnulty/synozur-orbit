@@ -5,20 +5,12 @@
  * with click counts, copying the redirect URL, and archiving (soft-deleting)
  * stale links. UTM defaults are pre-filled from the campaign name.
  */
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
+import { NewTrackedLinkDialog } from "./NewTrackedLinkDialog";
 import { useToast } from "@/hooks/use-toast";
 import {
   Link2,
@@ -49,11 +41,7 @@ interface MarketingLink {
 }
 
 interface UtmDefaults {
-  utmSource: string;
-  utmMedium: string;
   utmCampaign: string;
-  utmContent: string;
-  utmTerm: string;
 }
 
 export function LinkBuilderTab({ campaignId, campaignName }: { campaignId: string; campaignName: string }) {
@@ -61,10 +49,6 @@ export function LinkBuilderTab({ campaignId, campaignName }: { campaignId: strin
   const qc = useQueryClient();
 
   const [open, setOpen] = useState(false);
-  const [destinationUrl, setDestinationUrl] = useState("");
-  const [label, setLabel] = useState("");
-  const [utm, setUtm] = useState<UtmDefaults>({ utmSource: "", utmMedium: "", utmCampaign: "", utmContent: "", utmTerm: "" });
-
   const { data: links = [], isLoading } = useQuery<MarketingLink[]>({
     queryKey: ["/api/marketing-links", { campaignId }],
     queryFn: async () => {
@@ -74,59 +58,13 @@ export function LinkBuilderTab({ campaignId, campaignName }: { campaignId: strin
     },
   });
 
-  const { data: defaults } = useQuery<UtmDefaults & { utmCampaign: string }>({
+  const { data: defaults } = useQuery<UtmDefaults>({
     queryKey: ["/api/campaigns/utm-defaults", campaignId],
     queryFn: async () => {
       const r = await fetch(`/api/campaigns/${campaignId}/utm-defaults`, { credentials: "include" });
       if (!r.ok) throw new Error("Failed to load UTM defaults");
       return r.json();
     },
-  });
-
-  // When the create dialog opens, seed UTM defaults from the campaign so the
-  // user only has to fill in source / medium for their specific channel.
-  useEffect(() => {
-    if (open && defaults) {
-      setUtm(prev => ({
-        ...prev,
-        utmCampaign: prev.utmCampaign || defaults.utmCampaign || "",
-      }));
-    }
-  }, [open, defaults]);
-
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      const r = await fetch("/api/marketing-links", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          destinationUrl,
-          label: label || `${campaignName} link`,
-          campaignId,
-          utmSource: utm.utmSource || undefined,
-          utmMedium: utm.utmMedium || undefined,
-          utmCampaign: utm.utmCampaign || undefined,
-          utmContent: utm.utmContent || undefined,
-          utmTerm: utm.utmTerm || undefined,
-          applyUtmsToDestination: true,
-        }),
-      });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        throw new Error(j.error || "Failed to create link");
-      }
-      return r.json();
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["/api/marketing-links"] });
-      setOpen(false);
-      setDestinationUrl("");
-      setLabel("");
-      setUtm({ utmSource: "", utmMedium: "", utmCampaign: defaults?.utmCampaign || "", utmContent: "", utmTerm: "" });
-      toast({ title: "Tracked link created" });
-    },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
   const archiveMutation = useMutation({
@@ -289,70 +227,13 @@ export function LinkBuilderTab({ campaignId, campaignName }: { campaignId: strin
         </details>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>New Tracked Link</DialogTitle>
-            <DialogDescription>
-              Build a UTM-tagged short link. The redirect URL is safe to paste anywhere — it appends the UTM params to your destination on click.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <Label htmlFor="link-destination">Destination URL</Label>
-              <Input
-                id="link-destination"
-                value={destinationUrl}
-                onChange={e => setDestinationUrl(e.target.value)}
-                placeholder="https://example.com/landing-page"
-                data-testid="input-link-destination"
-              />
-            </div>
-            <div>
-              <Label htmlFor="link-label">Label (optional)</Label>
-              <Input
-                id="link-label"
-                value={label}
-                onChange={e => setLabel(e.target.value)}
-                placeholder={`${campaignName} – LinkedIn`}
-                data-testid="input-link-label"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label htmlFor="utm-source" className="text-xs">UTM Source</Label>
-                <Input id="utm-source" value={utm.utmSource} onChange={e => setUtm(p => ({ ...p, utmSource: e.target.value }))} placeholder="linkedin" data-testid="input-utm-source" />
-              </div>
-              <div>
-                <Label htmlFor="utm-medium" className="text-xs">UTM Medium</Label>
-                <Input id="utm-medium" value={utm.utmMedium} onChange={e => setUtm(p => ({ ...p, utmMedium: e.target.value }))} placeholder="social" data-testid="input-utm-medium" />
-              </div>
-              <div>
-                <Label htmlFor="utm-campaign" className="text-xs">UTM Campaign</Label>
-                <Input id="utm-campaign" value={utm.utmCampaign} onChange={e => setUtm(p => ({ ...p, utmCampaign: e.target.value }))} placeholder="spring-launch" data-testid="input-utm-campaign" />
-              </div>
-              <div>
-                <Label htmlFor="utm-content" className="text-xs">UTM Content</Label>
-                <Input id="utm-content" value={utm.utmContent} onChange={e => setUtm(p => ({ ...p, utmContent: e.target.value }))} placeholder="hero-cta" data-testid="input-utm-content" />
-              </div>
-              <div className="col-span-2">
-                <Label htmlFor="utm-term" className="text-xs">UTM Term</Label>
-                <Input id="utm-term" value={utm.utmTerm} onChange={e => setUtm(p => ({ ...p, utmTerm: e.target.value }))} placeholder="optional keyword" data-testid="input-utm-term" />
-              </div>
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setOpen(false)} data-testid="button-cancel-link">Cancel</Button>
-            <Button
-              onClick={() => createMutation.mutate()}
-              disabled={!destinationUrl.trim() || createMutation.isPending}
-              data-testid="button-create-link"
-            >
-              {createMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Create Link"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <NewTrackedLinkDialog
+        open={open}
+        onOpenChange={setOpen}
+        campaignId={campaignId}
+        campaignName={campaignName}
+        defaultUtmCampaign={defaults?.utmCampaign}
+      />
     </div>
   );
 }

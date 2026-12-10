@@ -118,3 +118,4 @@
 - [No data files in Git](no-data-files-in-git.md) — dumps, backups and CSV/XLSX exports never go to GitHub; history was purged once, keep it clean.
 - [Password expiry sessions](password-expiry-sessions.md) — cut-off uses a per-session sign-in stamp; every sign-in path must stamp it; google/entra accounts count as SSO-only.
 - [AI model registry](ai-model-registry.md) — never call AI SDKs with literal model IDs; retire via per-provider alias + new migration; 5.x rejects sampling params.
+- [Email asset link matching](email-asset-links.md) — each selected asset gets its own button URL; repair only repeated links, never the first CTA use.

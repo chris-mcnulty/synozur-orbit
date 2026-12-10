@@ -9,7 +9,8 @@ import { getTabMarketId } from "@/lib/tabContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Download, Upload, Link2, MousePointerClick, ExternalLink } from "lucide-react";
+import { Loader2, Download, Upload, Link2, MousePointerClick, ExternalLink, Plus } from "lucide-react";
+import { NewTrackedLinkDialog } from "./NewTrackedLinkDialog";
 import { useToast } from "@/hooks/use-toast";
 
 interface AnalyticsLink {
@@ -72,6 +73,7 @@ export function LinkPerformanceTab() {
   const queryClient = useQueryClient();
   const importFileRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+  const [newLinkOpen, setNewLinkOpen] = useState(false);
 
   const { data, isLoading } = useQuery<AnalyticsResp>({
     queryKey: ["/api/marketing-links/analytics", getTabMarketId()],
@@ -131,6 +133,7 @@ export function LinkPerformanceTab() {
 
   return (
     <div className="space-y-4" data-testid="performance-tab-content">
+      <NewTrackedLinkDialog open={newLinkOpen} onOpenChange={setNewLinkOpen} />
       {data && (
         <div className="grid gap-3 md:grid-cols-3">
           <Card>
@@ -155,7 +158,7 @@ export function LinkPerformanceTab() {
               <Link2 className="w-10 h-10 mx-auto mb-3 text-muted-foreground/60" />
               <p className="text-sm font-medium">No tracked links yet</p>
               <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                Create tracked links from a campaign, import a CSV below, or enable "wrap outbound URLs" when generating posts and emails.
+                Create a tracked link below, import a CSV, or enable "wrap outbound URLs" when generating posts and emails.
               </p>
             </CardContent>
           </Card>
@@ -182,6 +185,9 @@ export function LinkPerformanceTab() {
           </Button>
           <Button size="sm" variant="outline" className="gap-1.5" onClick={handleExport} data-testid="button-export-csv">
             <Download className="w-3.5 h-3.5" /> Export CSV
+          </Button>
+          <Button size="sm" className="gap-1.5" onClick={() => setNewLinkOpen(true)} data-testid="button-new-link">
+            <Plus className="w-3.5 h-3.5" /> New Link
           </Button>
         </div>
       </div>

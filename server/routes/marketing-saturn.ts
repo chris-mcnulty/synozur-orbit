@@ -103,6 +103,7 @@ import { loadStrategicContext, formatStrategicContextForPrompt, formatPersonaCon
 import { loadCampaignGenerationSupplementalContext } from "../services/campaign-generation-context";
 import { captureFoundingSignals } from "../services/founding-signals";
 import { wrapOutboundLinksInText, slugifyForUtm } from "../services/marketing-links-helpers";
+import { buildAssetLinkRules, repairAssetLinks } from "../services/email-asset-links";
 import { generateBrandedPostGraphic } from "../services/conference-promotion-service";
 import { resolveBrandAssetUrl } from "../services/brand-asset-url";
 import { resolveSocialPostImages } from "../services/social-post-images";
@@ -5112,6 +5113,7 @@ VISUAL DESIGN RULES:
         return parts.join("\n");
       })
       .join("\n\n");
+    const assetLinkRules = buildAssetLinkRules(selectedAssets, callToAction);
 
     const prompt = `You are an expert B2B email marketing copywriter. Generate an email for the "${platformLabel[platformKey] || "Outlook"}" platform.
 
@@ -5124,7 +5126,7 @@ ${toneInstruction}
 ${callToAction ? `## Call to Action\nThe email should drive the reader toward this action: ${callToAction}\n\n` : ""}${recipientContext ? `## Recipient Context\n${recipientContext}\n\n` : ""}${brandContext ? `## Company & Brand Identity\n${brandContext}\nUse the company name and brand colors throughout the email. If a logo URL is provided, include it in the header.\n\n` : ""}${groundingContext ? `## Brand & Marketing Guidelines\n${groundingContext}\n\n` : ""}${strategicContext ? `${strategicContext}\n\n` : ""}${personaContext ? `${personaContext}\n\n` : ""}## Content Assets
 ${assetContext || "(no assets provided)"}
 
-${instructions ? `## Additional Instructions\n${instructions}\n\n` : ""}## Response Format
+${assetLinkRules ? `${assetLinkRules}\n\n` : ""}${instructions ? `## Additional Instructions\n${instructions}\n\n` : ""}## Response Format
 Structure your response using these exact delimiters:
 
 ===EMAIL_BODY_START===
@@ -5250,6 +5252,16 @@ Structure your response using these exact delimiters:
       emailBody = hardenCtaButtons(emailBody);
     }
 
+    // Buttons that promote a selected asset must go to that asset, not to a
+    // reused call-to-action URL. Runs before link wrapping so each distinct
+    // destination gets its own tracked link.
+    let unlinkedAssets: string[] = [];
+    if (platformKey === "hubspot-marketing" && selectedAssets.length > 0) {
+      const linkRepair = repairAssetLinks(emailBody, selectedAssets);
+      emailBody = linkRepair.html;
+      unlinkedAssets = linkRepair.unlinkedAssets;
+    }
+
     const coachingTipsMap: Record<string, string[]> = {
       "outlook": [
         "Keep subject lines under 60 characters for Outlook's preview pane",
@@ -5326,6 +5338,7 @@ Structure your response using these exact delimiters:
       platform: platformKey,
       usage: result.usage,
       wrappedLinks: wrapInfo?.createdSlugs.length ?? 0,
+      unlinkedAssets,
     });
   });
 
