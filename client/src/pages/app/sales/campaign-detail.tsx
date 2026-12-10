@@ -135,6 +135,9 @@ import {
 } from "@shared/linkedin-outreach";
 import type { ApolloRevealPreview as ApolloRevealPreviewType } from "@shared/apollo-reveal";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { CampaignBriefUpdate, replaceProposal, addProposal, appendProposal, type BriefProposal, type AcceptedBriefChanges } from "@/components/campaigns/CampaignBriefUpdate";
+import { matchPersonaIds } from "@/components/campaigns/CampaignBriefImport";
+import type { ExtractedCampaignBrief } from "@shared/campaign-brief";
 
 interface OutreachCampaign {
   id: string;
@@ -154,6 +157,7 @@ interface OutreachCampaign {
     namedAccounts?: string[];
     targetRoles?: string[];
   } | null;
+  interview?: { goal?: string; message?: string; callToAction?: string; notes?: string } | null;
   createdBy: string;
 }
 
@@ -822,6 +826,80 @@ export default function OutreachCampaignDetailPage() {
       toast({ title: "Campaign updated" });
     },
     onError: (err: any) => toast({ title: "Couldn't save changes", description: err?.message, variant: "destructive" }),
+  });
+
+  // ── Update from a brief: compare a new/revised brief with this campaign ──
+  const buildBriefProposals = (f: ExtractedCampaignBrief): BriefProposal[] => {
+    if (!campaign) return [];
+    const val = (k: keyof ExtractedCampaignBrief) => f[k]?.value;
+    const ev = (k: keyof ExtractedCampaignBrief) => f[k]?.evidence;
+    const tf = campaign.targetingFilter ?? {};
+    const personaIds = matchPersonaIds(personas, Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v!.value])));
+    const channels = Array.isArray(val("channels"))
+      ? (val("channels") as string[]).map(c => c.toLowerCase()).flatMap(c => c.includes("linkedin") ? ["linkedin"] : c.includes("email") || c.includes("e-mail") ? ["email"] : [])
+      : undefined;
+    const eventName = typeof val("eventName") === "string" ? (val("eventName") as string).toLowerCase() : "";
+    const event = eventName ? conferenceList.find(c => c.name.toLowerCase().includes(eventName) || eventName.includes(c.name.toLowerCase())) : undefined;
+    const currentEvent = conferenceList.find(c => c.id === campaign.conferenceId);
+    const out = [
+      replaceProposal("name", "Campaign name", campaign.name, val("name"), ev("name")),
+      replaceProposal("salesGoal", "Sales goal", campaign.salesGoal, val("goal") ?? val("objective"), ev("goal") ?? ev("objective"), "long"),
+      replaceProposal("message", "Key message", campaign.interview?.message, val("message"), ev("message"), "long"),
+      replaceProposal("callToAction", "Call to action", campaign.interview?.callToAction, val("callToAction"), ev("callToAction")),
+      addProposal("targetPersonaIds", "Target personas", campaign.targetPersonaIds ?? [], personaIds, ev("audience") ?? ev("targetRoles"),
+        Object.fromEntries(personas.map(p => [p.id, p.name]))),
+      addProposal("targetRoles", "Target roles", tf.targetRoles, val("targetRoles"), ev("targetRoles")),
+      addProposal("industries", "Industries", tf.industries, val("industries"), ev("industries")),
+      addProposal("geographies", "Locations", tf.geographies, val("geographies"), ev("geographies")),
+      addProposal("channels", "Channels", campaign.channels ?? [], channels ? Array.from(new Set(channels)) : undefined, ev("channels"),
+        { email: "Email", linkedin: "LinkedIn" }),
+      event && event.id !== campaign.conferenceId
+        ? { key: "conferenceId", label: "Event", kind: "replace" as const, current: currentEvent?.name ?? "", proposed: event.name, evidence: ev("eventName")! }
+        : null,
+      replaceProposal("eventDate", "Event date", campaign.eventDate ? new Date(campaign.eventDate).toISOString().split("T")[0] : "", val("eventDate"), ev("eventDate"), "date"),
+      appendProposal("notes", "Other requirements", campaign.interview?.notes, [
+        typeof val("notes") === "string" ? (val("notes") as string) : null,
+        Array.isArray(val("companySize")) ? `Company size: ${(val("companySize") as string[]).join(", ")}` : typeof val("companySize") === "string" ? `Company size: ${val("companySize")}` : null,
+      ], ev("notes") ?? ev("companySize") ?? ""),
+    ];
+    return out.filter((p): p is BriefProposal => !!p && !!p.evidence);
+  };
+  const briefUpdate = useMutation({
+    mutationFn: async (changes: AcceptedBriefChanges) => {
+      if (!campaign) throw new Error("Campaign not loaded");
+      const str = (k: string) => (typeof changes[k] === "string" ? (changes[k] as string) : undefined);
+      const merge = (cur: string[] | null | undefined, k: string) =>
+        Array.isArray(changes[k]) ? Array.from(new Set([...(cur ?? []), ...(changes[k] as string[])])) : undefined;
+      const payload: Record<string, unknown> = {};
+      if (str("name")) payload.name = str("name");
+      if (str("salesGoal")) payload.salesGoal = str("salesGoal");
+      if (str("eventDate")) payload.eventDate = str("eventDate");
+      if (str("conferenceId")) {
+        const ev = conferenceList.find(c => c.name === str("conferenceId"));
+        if (ev) payload.conferenceId = ev.id;
+      }
+      const personasMerged = merge(campaign.targetPersonaIds, "targetPersonaIds");
+      if (personasMerged) payload.targetPersonaIds = personasMerged;
+      const channelsMerged = merge(campaign.channels, "channels");
+      if (channelsMerged) payload.channels = channelsMerged;
+      const tf = campaign.targetingFilter ?? {};
+      const roles = merge(tf.targetRoles, "targetRoles"), inds = merge(tf.industries, "industries"), geos = merge(tf.geographies, "geographies");
+      if (roles || inds || geos) {
+        payload.targetingFilter = { ...tf, ...(roles && { targetRoles: roles }), ...(inds && { industries: inds }), ...(geos && { geographies: geos }) };
+      }
+      const interview: Record<string, string> = {};
+      if (str("message")) interview.message = str("message")!;
+      if (str("callToAction")) interview.callToAction = str("callToAction")!;
+      if (str("notes")) interview.notes = [campaign.interview?.notes?.trim(), str("notes")].filter(Boolean).join("\n\n");
+      if (Object.keys(interview).length) payload.interview = interview;
+      const res = await apiRequest("PATCH", `/api/sales-outreach/campaigns/${id}`, payload);
+      return res.json();
+    },
+    onSuccess: (updated: OutreachCampaign) => {
+      queryClient.setQueryData(campaignKey, updated);
+      toast({ title: "Campaign updated from the brief" });
+    },
+    onError: (err: any) => toast({ title: "Couldn't save the changes", description: err?.message, variant: "destructive" }),
   });
 
   const archiveCampaign = useMutation({
@@ -1707,7 +1785,15 @@ export default function OutreachCampaignDetailPage() {
         </section>
         <section id="campaign-panel-setup" role="tabpanel" aria-labelledby="campaign-tab-setup" hidden={campaignTab !== "setup"} className="space-y-4">
         {canEdit && <div className="flex justify-end">
-          <Button variant="outline" size="sm" onClick={openEdit} data-testid="button-edit-campaign"><Pencil className="mr-1.5 h-4 w-4" />Edit campaign configuration</Button>
+          <div className="flex gap-2">
+            <CampaignBriefUpdate
+              purpose="sales"
+              buildProposals={buildBriefProposals}
+              onApply={async changes => { await briefUpdate.mutateAsync(changes); }}
+              saving={briefUpdate.isPending}
+            />
+            <Button variant="outline" size="sm" onClick={openEdit} data-testid="button-edit-campaign"><Pencil className="mr-1.5 h-4 w-4" />Edit campaign configuration</Button>
+          </div>
         </div>}
         <CampaignMessagingBriefs campaignId={campaign.id} canEdit={canEditOutreach} />
         <CollateralPackCard campaignId={campaign.id} canEdit={canEditOutreach} />

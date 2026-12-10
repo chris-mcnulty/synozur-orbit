@@ -23,7 +23,7 @@ import {
 /** Confirmed values: text/date fields as strings, list fields as string arrays. */
 export type ConfirmedBrief = Partial<Record<CampaignBriefFieldKey, string | string[]>>;
 
-type Purpose = "marketing" | "content" | "sales";
+export type Purpose = "marketing" | "content" | "sales";
 
 function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -32,6 +32,88 @@ function toBase64(file: File): Promise<string> {
     reader.onerror = () => reject(new Error("Couldn't read that file"));
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Upload or paste a brief and get back the details Orbit read from it.
+ * Shared by "Start from a brief" (new campaigns) and "Update from a brief".
+ */
+export function BriefUploadStep({ purpose, onExtracted }: { purpose: Purpose; onExtracted: (data: CampaignBriefExtractResponse) => void }) {
+  const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [pasteMode, setPasteMode] = useState(false);
+  const [pasted, setPasted] = useState("");
+
+  const extract = async (payload: { fileName?: string; fileBase64?: string; text?: string }) => {
+    setBusy(true);
+    try {
+      const r = await fetch("/api/campaign-brief/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ purpose, ...payload }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "Couldn't read that brief");
+      const data = j as CampaignBriefExtractResponse;
+      if (!CAMPAIGN_BRIEF_FIELD_KEYS.some(k => data.fields[k])) {
+        toast({ title: "No campaign details found", description: "Orbit couldn't find campaign details in that brief." });
+        return;
+      }
+      onExtracted(data);
+    } catch (err: any) {
+      toast({ title: "Couldn't read the brief", description: err.message, variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > CAMPAIGN_BRIEF_MAX_BYTES) {
+      toast({ title: "File too large", description: "Upload a brief under 10 MB.", variant: "destructive" });
+      return;
+    }
+    await extract({ fileName: file.name, fileBase64: await toBase64(file) });
+  };
+
+  if (busy) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 py-10 text-sm text-muted-foreground" data-testid="status-brief-reading">
+        <Loader2 className="w-6 h-6 animate-spin" /> Reading your brief…
+      </div>
+    );
+  }
+  if (pasteMode) {
+    return (
+      <div className="space-y-3">
+        <Textarea value={pasted} onChange={e => setPasted(e.target.value)} rows={12} placeholder="Paste the brief text here" data-testid="input-brief-text" />
+        <div className="flex justify-between">
+          <Button variant="ghost" size="sm" onClick={() => setPasteMode(false)}>Upload a file instead</Button>
+          <Button size="sm" disabled={pasted.trim().length < 40} onClick={() => extract({ text: pasted })} data-testid="button-read-pasted-brief">Read brief</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <button
+        type="button"
+        className="w-full rounded-lg border-2 border-dashed p-8 text-center hover:bg-muted/40 transition-colors"
+        onClick={() => fileRef.current?.click()}
+        onDragOver={e => e.preventDefault()}
+        onDrop={e => { e.preventDefault(); onFile(e.dataTransfer.files?.[0]); }}
+        data-testid="dropzone-brief"
+      >
+        <Upload className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
+        <p className="text-sm font-medium">Drop your brief here or click to choose a file</p>
+        <p className="text-xs text-muted-foreground mt-1">PDF, Word (.docx), text or Markdown · up to 10 MB</p>
+      </button>
+      <input ref={fileRef} type="file" className="hidden" accept=".pdf,.docx,.txt,.md" onChange={e => { onFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="input-brief-file" />
+      <Button variant="ghost" size="sm" onClick={() => setPasteMode(true)} data-testid="button-paste-brief">Or paste the text</Button>
+    </div>
+  );
 }
 
 export function CampaignBriefImport({
@@ -47,56 +129,21 @@ export function CampaignBriefImport({
   className?: string;
 }) {
   const { toast } = useToast();
-  const fileRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [pasteMode, setPasteMode] = useState(false);
-  const [pasted, setPasted] = useState("");
   const [result, setResult] = useState<CampaignBriefExtractResponse | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [checked, setChecked] = useState<Set<CampaignBriefFieldKey>>(new Set());
 
-  const reset = () => {
-    setResult(null); setValues({}); setChecked(new Set()); setPasted(""); setPasteMode(false); setBusy(false);
-  };
+  const reset = () => { setResult(null); setValues({}); setChecked(new Set()); };
 
-  const extract = async (payload: { fileName?: string; fileBase64?: string; text?: string }) => {
-    setBusy(true);
-    try {
-      const r = await fetch("/api/campaign-brief/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ purpose, ...payload }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || "Couldn't read that brief");
-      const data = j as CampaignBriefExtractResponse;
-      const keys = CAMPAIGN_BRIEF_FIELD_KEYS.filter(k => data.fields[k]);
-      if (keys.length === 0) {
-        toast({ title: "No campaign details found", description: "Orbit couldn't find campaign details in that brief. You can fill the form in yourself." });
-        return;
-      }
-      setResult(data);
-      setValues(Object.fromEntries(keys.map(k => {
-        const v = data.fields[k]!.value;
-        return [k, Array.isArray(v) ? v.join("\n") : v];
-      })));
-      setChecked(new Set(keys.filter(k => usedFields.includes(k))));
-    } catch (err: any) {
-      toast({ title: "Couldn't read the brief", description: err.message, variant: "destructive" });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (file.size > CAMPAIGN_BRIEF_MAX_BYTES) {
-      toast({ title: "File too large", description: "Upload a brief under 10 MB.", variant: "destructive" });
-      return;
-    }
-    await extract({ fileName: file.name, fileBase64: await toBase64(file) });
+  const onExtracted = (data: CampaignBriefExtractResponse) => {
+    const keys = CAMPAIGN_BRIEF_FIELD_KEYS.filter(k => data.fields[k]);
+    setResult(data);
+    setValues(Object.fromEntries(keys.map(k => {
+      const v = data.fields[k]!.value;
+      return [k, Array.isArray(v) ? v.join("\n") : v];
+    })));
+    setChecked(new Set(keys.filter(k => usedFields.includes(k))));
   };
 
   const apply = () => {
@@ -130,40 +177,7 @@ export function CampaignBriefImport({
             </DialogDescription>
           </DialogHeader>
 
-          {!result && (
-            <div className="space-y-3">
-              {busy ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-10 text-sm text-muted-foreground" data-testid="status-brief-reading">
-                  <Loader2 className="w-6 h-6 animate-spin" /> Reading your brief…
-                </div>
-              ) : pasteMode ? (
-                <>
-                  <Textarea value={pasted} onChange={e => setPasted(e.target.value)} rows={12} placeholder="Paste the brief text here" data-testid="input-brief-text" />
-                  <div className="flex justify-between">
-                    <Button variant="ghost" size="sm" onClick={() => setPasteMode(false)}>Upload a file instead</Button>
-                    <Button size="sm" disabled={pasted.trim().length < 40} onClick={() => extract({ text: pasted })} data-testid="button-read-pasted-brief">Read brief</Button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="w-full rounded-lg border-2 border-dashed p-8 text-center hover:bg-muted/40 transition-colors"
-                    onClick={() => fileRef.current?.click()}
-                    onDragOver={e => e.preventDefault()}
-                    onDrop={e => { e.preventDefault(); onFile(e.dataTransfer.files?.[0]); }}
-                    data-testid="dropzone-brief"
-                  >
-                    <Upload className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
-                    <p className="text-sm font-medium">Drop your brief here or click to choose a file</p>
-                    <p className="text-xs text-muted-foreground mt-1">PDF, Word (.docx), text or Markdown · up to 10 MB</p>
-                  </button>
-                  <input ref={fileRef} type="file" className="hidden" accept=".pdf,.docx,.txt,.md" onChange={e => { onFile(e.target.files?.[0]); e.target.value = ""; }} data-testid="input-brief-file" />
-                  <Button variant="ghost" size="sm" onClick={() => setPasteMode(true)} data-testid="button-paste-brief">Or paste the text</Button>
-                </>
-              )}
-            </div>
-          )}
+          {!result && <BriefUploadStep purpose={purpose} onExtracted={onExtracted} />}
 
           {result && (
             <div className="space-y-2">

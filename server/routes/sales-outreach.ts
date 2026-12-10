@@ -343,6 +343,14 @@ export function registerSalesOutreachRoutes(app: Express) {
       namedAccounts: z.array(z.string()).optional(),
       targetRoles: z.array(z.string()).optional(),
     }).optional(),
+    eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    // Wording the composer uses; merged into the saved interview answers.
+    interview: z.object({
+      goal: z.string().max(1000).optional(),
+      message: z.string().max(4000).optional(),
+      callToAction: z.string().max(1000).optional(),
+      notes: z.string().max(8000).optional(),
+    }).optional(),
   });
 
   // Update editable campaign fields (goal, targeting, name, etc.).
@@ -379,6 +387,11 @@ export function registerSalesOutreachRoutes(app: Express) {
       if (body.status !== undefined) update.status = body.status;
       if (body.targetingFilter !== undefined) {
         update.targetingFilter = body.targetingFilter;
+      }
+      if (body.eventDate !== undefined) update.eventDate = body.eventDate ? new Date(body.eventDate) : null;
+      if (body.interview !== undefined) {
+        const changes = Object.fromEntries(Object.entries(body.interview).map(([k, v]) => [k, v?.trim() || undefined]));
+        update.interview = { ...(campaign.interview ?? {}), ...changes };
       }
 
       const [updated] = await db

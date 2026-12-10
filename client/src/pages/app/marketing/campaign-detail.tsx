@@ -119,6 +119,9 @@ import {
 import { format, addDays } from "date-fns";
 import { CampaignRotationPlanner } from "@/components/marketing/CampaignRotationPlanner";
 import { matchesTopicFilter } from "@/components/marketing/catalog-selection";
+import { CampaignBriefUpdate, replaceProposal, addProposal, appendProposal, type BriefProposal, type AcceptedBriefChanges } from "@/components/campaigns/CampaignBriefUpdate";
+import { matchPersonaIds } from "@/components/campaigns/CampaignBriefImport";
+import type { ExtractedCampaignBrief } from "@shared/campaign-brief";
 
 interface CampaignRollup {
   emailCount: number;
@@ -1621,6 +1624,77 @@ export default function CampaignDetailPage() {
   };
 
 
+  // ── Update from a brief: compare a new/revised brief with this campaign ──
+  const briefDay = (iso?: string | null) => (iso ? new Date(iso).toISOString().split("T")[0] : "");
+  const buildBriefProposals = (f: ExtractedCampaignBrief): BriefProposal[] => {
+    if (!campaign) return [];
+    const val = (k: keyof ExtractedCampaignBrief) => f[k]?.value;
+    const ev = (k: keyof ExtractedCampaignBrief) => f[k]?.evidence;
+    const list = (k: keyof ExtractedCampaignBrief) => { const v = val(k); return Array.isArray(v) ? v.join(", ") : ""; };
+    const text = (k: keyof ExtractedCampaignBrief) => { const v = val(k); return typeof v === "string" ? v : ""; };
+    const objectiveKey = f.objective ? "objective" : "message";
+    const personaIds = matchPersonaIds(availablePersonas, Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v!.value])));
+    const detailKeys = ["message", "audience", "targetRoles", "industries", "geographies", "themes", "callToAction", "eventName", "notes"] as const;
+    const detailEvidence = detailKeys.map(k => ev(k)).filter(Boolean).slice(0, 3).join(" … ");
+    const out = [
+      replaceProposal("name", "Campaign name", campaign.name, val("name"), ev("name")),
+      replaceProposal("objective", "Objective", campaign.objective, val(objectiveKey), ev(objectiveKey), "long"),
+      replaceProposal("goal", "Goal", campaign.goal, val("goal"), ev("goal")),
+      addProposal("audiencePersonaIds", "Audience (ICP personas)", campaign.audiencePersonaIds ?? [], personaIds, ev("audience") ?? ev("targetRoles"),
+        Object.fromEntries(availablePersonas.map(p => [p.id, p.name]))),
+      ...(rotationMode ? [] : [
+        replaceProposal("startDate", "Start date", briefDay(campaign.startDate), val("startDate"), ev("startDate"), "date"),
+        replaceProposal("endDate", "End date", briefDay(campaign.endDate), val("endDate"), ev("endDate"), "date"),
+      ]),
+      appendProposal("description", "Campaign details", campaign.description, [
+        f.objective && f.message && `Key message: ${text("message")}`,
+        f.audience && `Audience: ${text("audience")}`,
+        f.targetRoles && `Target roles: ${list("targetRoles")}`,
+        f.industries && `Industries: ${list("industries")}`,
+        f.geographies && `Locations: ${list("geographies")}`,
+        f.themes && `Themes: ${list("themes")}`,
+        f.callToAction && `Call to action: ${text("callToAction")}`,
+        f.eventName && `Event: ${text("eventName")}${f.eventDate ? ` (${text("eventDate")})` : ""}`,
+        f.notes && `Other requirements: ${text("notes")}`,
+      ], detailEvidence),
+    ];
+    return out.filter((p): p is BriefProposal => !!p);
+  };
+  const briefUpdateMutation = useMutation({
+    mutationFn: async (changes: AcceptedBriefChanges) => {
+      if (!campaign) throw new Error("Campaign not loaded");
+      const payload: Record<string, unknown> = {};
+      for (const key of ["name", "objective", "goal", "startDate", "endDate"] as const) {
+        if (typeof changes[key] === "string") payload[key] = changes[key];
+      }
+      if (Array.isArray(changes.audiencePersonaIds)) {
+        payload.audiencePersonaIds = Array.from(new Set([...(campaign.audiencePersonaIds ?? []), ...changes.audiencePersonaIds]));
+      }
+      if (typeof changes.description === "string") {
+        payload.description = [campaign.description?.trim(), changes.description].filter(Boolean).join("\n\n");
+      }
+      const start = (payload.startDate as string | undefined) ?? briefDay(campaign.startDate);
+      const end = (payload.endDate as string | undefined) ?? briefDay(campaign.endDate);
+      if ((payload.startDate || payload.endDate) && start && end && end >= start) {
+        payload.numberOfDays = Math.round((new Date(`${end}T00:00:00Z`).getTime() - new Date(`${start}T00:00:00Z`).getTime()) / 86_400_000) + 1;
+      }
+      const r = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't save the changes");
+      return r.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/campaigns/${id}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
+      toast({ title: "Campaign updated from the brief" });
+    },
+    onError: (err: Error) => toast({ title: "Couldn't save the changes", description: err.message, variant: "destructive" }),
+  });
+
   const duplicateCampaignMutation = useMutation({
     mutationFn: async () => {
       const r = await fetch(`/api/campaigns/${id}/duplicate`, {
@@ -2617,6 +2691,12 @@ export default function CampaignDetailPage() {
               <Pencil className="w-3.5 h-3.5" />
               Edit
             </Button>
+            <CampaignBriefUpdate
+              purpose="marketing"
+              buildProposals={buildBriefProposals}
+              onApply={async changes => { await briefUpdateMutation.mutateAsync(changes); }}
+              saving={briefUpdateMutation.isPending}
+            />
             <Button
               variant="outline"
               size="sm"
