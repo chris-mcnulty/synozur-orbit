@@ -16,6 +16,7 @@ export interface CollateralItemDto {
   injectAtStep: number | null;
   sortOrder: number;
   keyPoints: string[];
+  keyPointsReviewed: boolean;
   asset: { id: string; title: string; url: string | null; isExternal: boolean; assetType: string } | null;
   link: string | null;
   /** An uploaded file, sent through each person's own Orbit link. */
@@ -43,7 +44,7 @@ export function useCollateralPack(campaignId: string) {
 // apiRequest errors carry the server's message.
 const errorText = (err: unknown) => (err instanceof Error && err.message) || "Something went wrong.";
 
-function KeyPointsEditor({ item, canEdit, busy, onSave }: { item: CollateralItemDto; canEdit: boolean; busy: boolean; onSave: (points: string[]) => void }) {
+function KeyPointsEditor({ item, canEdit, busy, onSave, onConfirm }: { item: CollateralItemDto; canEdit: boolean; busy: boolean; onSave: (points: string[]) => void; onConfirm: () => void }) {
   const initial = item.keyPoints.join("\n");
   const [text, setText] = useState(initial);
   useEffect(() => setText(initial), [initial]);
@@ -55,6 +56,12 @@ function KeyPointsEditor({ item, canEdit, busy, onSave }: { item: CollateralItem
   }
   return (
     <div className="space-y-1.5">
+      {!item.keyPointsReviewed && item.keyPoints.length > 0 && !dirty && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/[0.06] px-2.5 py-1.5 text-xs" data-testid={`key-points-unreviewed-${item.id}`}>
+          <span>Not reviewed yet. Orbit suggested these from the summary; check they frame the piece the way you want before drafts use them.</span>
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={onConfirm} data-testid={`button-confirm-key-points-${item.id}`}>Looks right</Button>
+        </div>
+      )}
       <Textarea
         rows={Math.min(6, Math.max(2, item.keyPoints.length + 1))}
         value={text}
@@ -148,7 +155,7 @@ export function CollateralPackCard({ campaignId, canEdit }: { campaignId: string
   const change = useMutation({
     mutationFn: async (action:
       | { type: "add"; assetId: string }
-      | { type: "update"; id: string; patch: { keyPoints?: string[]; injectAtStep?: number | null } }
+      | { type: "update"; id: string; patch: { keyPoints?: string[]; keyPointsReviewed?: true; injectAtStep?: number | null } }
       | { type: "remove"; id: string }
       | { type: "order"; itemIds: string[] }) => {
       const base = collateralPath(campaignId);
@@ -240,7 +247,8 @@ export function CollateralPackCard({ campaignId, canEdit }: { campaignId: string
                     )}
                   </div>
                 </div>
-                <KeyPointsEditor item={item} canEdit={canEdit} busy={busy} onSave={(keyPoints) => change.mutate({ type: "update", id: item.id, patch: { keyPoints } })} />
+                <KeyPointsEditor item={item} canEdit={canEdit} busy={busy} onSave={(keyPoints) => change.mutate({ type: "update", id: item.id, patch: { keyPoints } })}
+                  onConfirm={() => change.mutate({ type: "update", id: item.id, patch: { keyPointsReviewed: true } })} />
               </li>
             ))}
           </ol>

@@ -53,7 +53,7 @@ export function registerOutreachCollateralRoutes(app: Express) {
   }));
   app.patch(`${base}/:itemId`, handle(true, async (req, res, scope) => {
     const body = z.object({
-      label: z.string().trim().max(200).nullable().optional(), keyPoints: keyPoints.optional(), injectAtStep: step.optional(),
+      label: z.string().trim().max(200).nullable().optional(), keyPoints: keyPoints.optional(), keyPointsReviewed: z.literal(true).optional(), injectAtStep: step.optional(),
     }).strict().parse(req.body);
     res.json(await updatePackItem(scope, req.params.itemId, body));
   }));

@@ -19,6 +19,7 @@ function itemDto(resource: OutreachCampaignResource, asset: ContentAsset | null,
     injectAtStep: resource.injectAtStep,
     sortOrder: resource.sortOrder,
     keyPoints: resource.keyPoints ?? [],
+    keyPointsReviewed: resource.keyPointsReviewed,
     asset: asset ? { id: asset.id, title: asset.title, url: asset.url, isExternal: asset.isExternal, assetType: asset.assetType } : null,
     link,
     /** An uploaded file, sent through each person's own Orbit link. */
@@ -130,6 +131,7 @@ export async function addToPack(scope: PackScope, input: { contentAssetId: strin
         contentAssetId: asset.id,
         injectAtStep: input.injectAtStep ?? null,
         keyPoints: input.keyPoints ? normalizeKeyPoints(input.keyPoints) : suggestKeyPoints(asset.aiSummary),
+        keyPointsReviewed: !!input.keyPoints,
         sortOrder: existing.reduce((max, r) => Math.max(max, r.sortOrder), -1) + 1,
       });
     });
@@ -140,12 +142,14 @@ export async function addToPack(scope: PackScope, input: { contentAssetId: strin
   return loadPack(campaign.id);
 }
 
-export async function updatePackItem(scope: PackScope, itemId: string, patch: { label?: string | null; keyPoints?: string[]; injectAtStep?: number | null }) {
+export async function updatePackItem(scope: PackScope, itemId: string, patch: { label?: string | null; keyPoints?: string[]; keyPointsReviewed?: true; injectAtStep?: number | null }) {
   const campaign = await campaignFor(scope);
   const item = await itemFor(scope, itemId);
   const update: Partial<typeof outreachCampaignResources.$inferInsert> = {};
   if (patch.label !== undefined) update.label = patch.label?.trim() || null;
   if (patch.keyPoints !== undefined) update.keyPoints = normalizeKeyPoints(patch.keyPoints);
+  // Saving the points, or confirming them as they are, means a person checked the framing.
+  if (patch.keyPoints !== undefined || patch.keyPointsReviewed) update.keyPointsReviewed = true;
   if (patch.injectAtStep !== undefined) update.injectAtStep = patch.injectAtStep;
   if (Object.keys(update).length) {
     await db.transaction(async (tx) => {

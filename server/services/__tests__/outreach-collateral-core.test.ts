@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assetLinkUrl, collateralPromptLines, engagementPromptLines, isAssetLinkToken, isCompleteReorder, isHostedFile, missingCollateralLinkFlag,
-  normalizeKeyPoints, packAddProblem, pickCollateral, shareableLink, shouldRecordTimelineOpen, suggestKeyPoints, withAdvisory, type CollateralItem,
+  normalizeKeyPoints, packAddProblem, pickCollateral, shareableLink, shouldRecordTimelineOpen, stripDocumentFraming, suggestKeyPoints, withAdvisory, type CollateralItem,
 } from "../outreach-collateral-core";
 import { buildOutreachContextBlock } from "../outreach-context-core";
 import { nextComposeStep } from "../cadence-core";
@@ -55,7 +55,24 @@ describe("key points", () => {
   });
 });
 
+describe("document framing in suggested key points", () => {
+  it("states the idea instead of describing the document", () => {
+    expect(suggestKeyPoints("This page argues those controls still depend on leadership decisions. It also lays out a governance split between finance and IT.")).toEqual([
+      "Those controls still depend on leadership decisions.",
+      "A governance split between finance and IT.",
+    ]);
+    expect(stripDocumentFraming("The white paper explains how leaders decide where AI creates value.")).toBe("How leaders decide where AI creates value.");
+    expect(stripDocumentFraming("Leaders review spend against outcomes monthly.")).toBe("Leaders review spend against outcomes monthly.");
+  });
+});
+
 describe("collateral in the draft prompt", () => {
+  it("keeps mentions conversational instead of summarizing the piece", () => {
+    const text = collateralPromptLines(item({ title: "AI FinOps", keyPoints: ["A", "B"] })).join("\n");
+    expect(text).toContain("Do not summarize or review it");
+    expect(text).toContain("the core argument is");
+    expect(text).toContain("at most one idea");
+  });
   it("sends it as a link, grounds claims in its key points, and never calls it attached", () => {
     const text = collateralPromptLines(item({ title: "AI FinOps", keyPoints: ["Inference is 70% of cost."] })).join("\n");
     expect(text).toContain("Link: https://example.com/p");

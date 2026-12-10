@@ -124,3 +124,4 @@
 - [Outreach say-it-once](outreach-say-it-once.md) — campaign goal/notes feed every draft; per-person input optional; never add required per-person goal fields.
 - [Outreach batch drafting](outreach-batch-drafting.md) — background runs one-at-a-time; never auto-confirm context review; pending drafts not duplicated; review queue next/prev.
 - [Paused-company one-off refresh](paused-company-one-off-refresh.md) — refreshing a paused competitor must neither count failures nor reset flags; outreach intel freshness keys on lastFullCrawl.
+- [Collateral framing in outreach](collateral-framing.md) — mention papers conversationally, never summarize; key points state ideas; FinOps for AI = outcomes/operating model, not controls.

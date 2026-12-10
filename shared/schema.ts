@@ -5638,6 +5638,8 @@ export const outreachCampaignResources = pgTable("outreach_campaign_resources", 
   injectAtStep: integer("inject_at_step"),
   // What the asset says, in points drafts may draw on (seller-editable).
   keyPoints: text("key_points").array(),
+  // False while the points are Orbit's automatic suggestion; a person saving or confirming them sets it.
+  keyPointsReviewed: boolean("key_points_reviewed").notNull().default(false),
   // Pack order: unpinned items are featured one per step in this order.
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
