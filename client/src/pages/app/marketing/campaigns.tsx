@@ -1239,7 +1239,7 @@ export default function CampaignsPage() {
 
         {isLoading && !campaignsPage ? (
           <CampaignGridSkeleton count={6} />
-        ) : campaignsTotal === 0 && !debouncedCampaignSearch ? (
+        ) : campaignsTotal === 0 && !debouncedCampaignSearch && statusFilter === "all" ? (
           <Card>
             <CardContent className="py-12 text-center text-muted-foreground" data-testid="text-empty-campaigns">
               No campaigns yet. Create your first campaign to start generating content.
@@ -1247,8 +1247,17 @@ export default function CampaignsPage() {
           </Card>
         ) : campaigns.length === 0 ? (
           <Card>
-            <CardContent className="py-12 text-center text-muted-foreground" data-testid="text-no-campaign-search-results">
-              No campaigns match your search.
+            <CardContent className="space-y-3 py-12 text-center text-muted-foreground" data-testid="text-no-campaign-search-results">
+              <p>
+                {statusFilter !== "all" && !debouncedCampaignSearch
+                  ? `No ${statusFilter} campaigns. Campaigns move to Completed automatically after their end date.`
+                  : statusFilter !== "all"
+                    ? `No ${statusFilter} campaigns match your search.`
+                    : "No campaigns match your search."}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => { setStatusFilter("all"); setCampaignSearch(""); }} data-testid="button-show-all-campaigns">
+                Show all campaigns
+              </Button>
             </CardContent>
           </Card>
         ) : (

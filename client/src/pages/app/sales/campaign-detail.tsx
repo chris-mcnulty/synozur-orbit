@@ -1004,7 +1004,7 @@ export default function OutreachCampaignDetailPage() {
   });
   const pendingDrafts = usePendingDrafts(id);
   const latestBatch = useLatestDraftBatch(id, canEditOutreach);
-  const batchDraftedCount = latestBatch.data?.items.filter(item => item.status === "drafted").length ?? 0;
+  const batchDraftedCount = (latestBatch.data?.items ?? []).filter(item => item.status === "drafted").length ?? 0;
   const batchStatus = latestBatch.data?.status;
   useEffect(() => {
     // New drafts landed (or the run ended): refresh the review count and statuses.

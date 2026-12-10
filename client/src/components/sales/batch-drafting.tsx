@@ -43,7 +43,11 @@ async function getJson<T>(url: string): Promise<T> {
 export function useLatestDraftBatch(campaignId: string, enabled: boolean) {
   return useQuery<DraftBatchRun | null>({
     queryKey: draftBatchKey(campaignId),
-    queryFn: () => getJson(`/api/sales-outreach/campaigns/${encodeURIComponent(campaignId)}/draft-batches/latest`),
+    queryFn: async () => {
+      const batch = await getJson<DraftBatchRun | null>(`/api/sales-outreach/campaigns/${encodeURIComponent(campaignId)}/draft-batches/latest`);
+      // No run yet (or an unexpected shape): show nothing rather than break the page.
+      return batch && Array.isArray(batch.items) ? batch : null;
+    },
     enabled,
     refetchInterval: (query) => query.state.data?.status === "running" ? 3000 : false,
   });
@@ -52,7 +56,10 @@ export function useLatestDraftBatch(campaignId: string, enabled: boolean) {
 export function usePendingDrafts(campaignId: string) {
   return useQuery<PendingDraft[]>({
     queryKey: pendingDraftsKey(campaignId),
-    queryFn: () => getJson(`/api/sales-outreach/campaigns/${encodeURIComponent(campaignId)}/pending-drafts`),
+    queryFn: async () => {
+      const drafts = await getJson<PendingDraft[]>(`/api/sales-outreach/campaigns/${encodeURIComponent(campaignId)}/pending-drafts`);
+      return Array.isArray(drafts) ? drafts : [];
+    },
   });
 }
 
