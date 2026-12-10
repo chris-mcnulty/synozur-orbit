@@ -4,7 +4,7 @@ import { getRequestContext } from "../context";
 import { guardFeature } from "./helpers";
 import { requestPublicBaseUrl } from "./outreach-asset-links";
 import {
-  DRAFT_BATCH_MAX, DraftBatchError, campaignPendingDrafts, cancelDraftBatch, latestDraftBatch, startDraftBatch,
+  DISCARD_DRAFTS_MAX, DRAFT_BATCH_MAX, DraftBatchError, campaignPendingDrafts, discardPendingDrafts, cancelDraftBatch, latestDraftBatch, startDraftBatch,
 } from "../services/outreach-draft-batch-service";
 import { getCampaign } from "../services/outreach-interview-service";
 
@@ -67,5 +67,18 @@ export function registerOutreachDraftBatchRoutes(app: Express) {
       if (!campaign) return res.status(404).json({ error: "Campaign not found" });
       res.json(await campaignPendingDrafts(ctx.tenantDomain, campaign.id));
     } catch (err) { sendError(res, err, "pending"); }
+  });
+
+  // Discard pending drafts (kept in history as skipped; never sent or approvable).
+  app.post("/api/sales-outreach/campaigns/:id/pending-drafts/discard", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "salesOutreachCampaigns"))) return;
+      const ctx = await getRequestContext(req);
+      const parsed = z.object({ touchIds: z.array(z.string().min(1).max(100)).min(1).max(DISCARD_DRAFTS_MAX) }).safeParse(req.body ?? {});
+      if (!parsed.success) return res.status(400).json({ error: "Select at least one draft to discard." });
+      const campaign = await getCampaign(ctx.tenantDomain, req.params.id);
+      if (!campaign) return res.status(404).json({ error: "Campaign not found" });
+      res.json(await discardPendingDrafts(ctx.tenantDomain, campaign.id, parsed.data.touchIds));
+    } catch (err) { sendError(res, err, "discard"); }
   });
 }

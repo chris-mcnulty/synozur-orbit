@@ -77,6 +77,7 @@ import { useHubspotPreview, type InterpretedProspectRequest } from "@/components
 import ProspectRequestSummary from "@/components/sales/prospect-request-summary";
 import CampaignDraftingBrief from "@/components/sales/campaign-drafting-brief";
 import { MissingReachBadges, roleLine } from "@/components/sales/contact-reach";
+import { PendingDraftsDialog } from "@/components/sales/pending-drafts-dialog";
 import { BatchDraftButton, DraftBatchPanel, pendingDraftsKey, useLatestDraftBatch, usePendingDrafts, type PendingDraft } from "@/components/sales/batch-drafting";
 import { SharpenDiffPanel } from "@/components/SharpenDiffPanel";
 import { Badge } from "@/components/ui/badge";
@@ -602,6 +603,7 @@ export default function OutreachCampaignDetailPage() {
   const [draftProspect, setDraftProspect] = useState<Prospect | null>(null);
   // One-after-another review of every pending draft in the campaign.
   const [reviewQueue, setReviewQueue] = useState<{ drafts: PendingDraft[]; index: number } | null>(null);
+  const [allDraftsOpen, setAllDraftsOpen] = useState(false);
   const [savedDraftContact, setSavedDraftContact] = useState<{ person: Prospect; scope: string; draftId?: string } | null>(null);
   const draftSearch = useSearch();
   const handledDraftLink = useRef("");
@@ -1970,8 +1972,12 @@ export default function OutreachCampaignDetailPage() {
           />
         </section>}
         <section id="campaign-panel-prospects" role="tabpanel" aria-labelledby="campaign-tab-prospects" hidden={campaignTab !== "prospects"} className="space-y-4">
+        <PendingDraftsDialog campaignId={id} drafts={pendingDrafts.data ?? []} open={allDraftsOpen} canEdit={canEditOutreach}
+          onOpenChange={setAllDraftsOpen}
+          onOpenDraft={index => { setAllDraftsOpen(false); openQueuedDraft(pendingDrafts.data ?? [], index); }}
+          onChanged={() => queryClient.invalidateQueries({ queryKey: prospectsKey })} />
         <DraftBatchPanel campaignId={id} people={batchPeople} batch={latestBatch.data} pendingCount={pendingDrafts.data?.length ?? 0} canEdit={canEditOutreach}
-          onReview={startReviewQueue}
+          onReview={startReviewQueue} onSeeAll={() => { void pendingDrafts.refetch(); setAllDraftsOpen(true); }}
           onReviewContact={prospectId => {
             const person = prospects.find(p => p.id === prospectId);
             if (!person) { toast({ title: "Contact no longer available", description: "Refresh the campaign to see the latest contacts." }); return; }

@@ -39,6 +39,11 @@ export interface PendingDraft {
   id: string;
   prospectId: string;
   prospectName: string;
+  prospectTitle?: string | null;
+  prospectCompany?: string | null;
+  prospectEmail?: string | null;
+  prospectLinkedinUrl?: string | null;
+  complianceFlags?: { pass?: boolean } | null;
   channel: "email" | "linkedin";
   subject: string | null;
   body: string | null;
@@ -150,13 +155,15 @@ export function BatchDraftButton({ campaignId, selectedIds, channels, canEdit, r
 }
 
 /** Progress of the latest run plus the entry point to review drafts one after another. */
-export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onReview, onReviewContact, people }: {
+export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onReview, onReviewContact, onSeeAll, people }: {
   campaignId: string;
   batch: DraftBatchRun | null | undefined;
   pendingCount: number;
   canEdit: boolean;
   onReview: () => void;
   onReviewContact: (prospectId: string) => void;
+  /** Opens the full list of waiting drafts (approve / discard in bulk). */
+  onSeeAll?: () => void;
   people?: BatchPeople;
 }) {
   const queryClient = useQueryClient();
@@ -208,6 +215,9 @@ export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onRe
           <div className="flex gap-2">
             {running && canEdit && <Button size="sm" variant="outline" onClick={() => cancel.mutate()} disabled={cancel.isPending} data-testid="button-draft-batch-stop">
               <Square className="mr-1.5 h-3.5 w-3.5" />Stop
+            </Button>}
+            {pendingCount > 0 && onSeeAll && <Button size="sm" variant="outline" onClick={onSeeAll} data-testid="button-see-all-drafts">
+              See all drafts
             </Button>}
             {pendingCount > 0 && <Button size="sm" onClick={onReview} data-testid="button-review-drafts">
               <ClipboardCheck className="mr-1.5 h-4 w-4" />Review drafts ({pendingCount})

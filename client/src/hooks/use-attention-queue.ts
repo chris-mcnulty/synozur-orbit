@@ -125,12 +125,14 @@ export function useAttentionQueue() {
     const failed = posts.filter((p) => p.status === "publish_failed" || p.publishError);
     const unscheduled = posts.filter((p) => p.status === "approved" && !p.scheduledDate && p.deliveryMode !== "csv");
     const highSignals = activity.filter((a) => a.impact === "High");
-    // Action items that plausibly need someone now: assigned to me, starred,
-    // or high impact. The full list (and its filters) lives on Action Items.
-    const urgentActions = actionItems.filter((i) =>
-      i.status !== "dismissed" && i.status !== "hidden" && i.status !== "accepted" &&
-      ((user?.id && i.assignedTo === user.id) || i.isPriority || i.impact === "High"),
-    );
+    // Action items that need someone now. Items assigned to me or starred are
+    // real commitments; high-impact suggestions nobody has accepted or assigned
+    // are listed separately so they are never presented as assigned work.
+    // The full list (and its filters) lives on Action Items.
+    const openActions = actionItems.filter((i) => i.status !== "dismissed" && i.status !== "hidden" && i.status !== "accepted");
+    const isMine = (i: ActionItemRow) => !!user?.id && i.assignedTo === user.id;
+    const myActions = openActions.filter((i) => isMine(i) || i.isPriority);
+    const suggestedActions = openActions.filter((i) => !isMine(i) && !i.isPriority && !i.assignedTo && i.impact === "High");
 
     const staleRow = (s: StaleItem): AttentionItem => ({
       id: s.id,
@@ -208,16 +210,23 @@ export function useAttentionQueue() {
         })),
       },
       {
-        key: "action-items", group: "actions", label: "Action items assigned to you, starred, or high impact", icon: Lightbulb,
+        key: "action-items", group: "actions", label: "Action items assigned to you or starred", icon: Lightbulb,
         area: "Research", areaIcon: Telescope, tone: "sky", viewAllHref: "/app/action-items",
-        items: urgentActions.map((i) => ({
+        items: myActions.map((i) => ({
           id: i.id,
           title: i.title,
-          subtitle: [
-            user?.id && i.assignedTo === user.id ? "Assigned to you" : i.isPriority ? "Starred" : `${i.impact} impact`,
-            i.source,
-            i.productName,
-          ].filter(Boolean).join(" · "),
+          subtitle: [isMine(i) ? "Assigned to you" : "Starred", i.source, i.productName].filter(Boolean).join(" · "),
+          href: `/app/action-items?id=${encodeURIComponent(i.id)}`,
+          when: i.createdAt,
+        })),
+      },
+      {
+        key: "suggested-actions", group: "actions", label: "Suggested action items to review (not assigned)", icon: Lightbulb,
+        area: "Research", areaIcon: Telescope, tone: "sky", viewAllHref: "/app/action-items",
+        items: suggestedActions.map((i) => ({
+          id: i.id,
+          title: i.title,
+          subtitle: ["Suggestion · high impact · accept, assign or dismiss", i.productName].filter(Boolean).join(" · "),
           href: `/app/action-items?id=${encodeURIComponent(i.id)}`,
           when: i.createdAt,
         })),

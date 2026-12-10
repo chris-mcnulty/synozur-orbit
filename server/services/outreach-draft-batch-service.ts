@@ -1,7 +1,7 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
-  outreachCampaigns, outreachDraftBatches, outreachTouches,
+  outreachCampaigns, outreachDraftBatches, outreachTouches, prospects,
   type OutreachChannel, type OutreachDraftBatch, type OutreachDraftBatchItem,
 } from "@shared/schema";
 import {
@@ -237,7 +237,54 @@ export async function campaignPendingDrafts(tenantDomain: string, campaignId: st
     eq(outreachTouches.tenantDomain, tenantDomain), eq(outreachTouches.campaignId, campaignId),
     eq(outreachTouches.status, "draft_pending_approval"),
   )).orderBy(outreachTouches.generatedAt);
-  return rows.filter(t => people.has(t.prospectId)).map(t => ({ ...t, prospectName: people.get(t.prospectId)!.name }));
+  return rows.filter(t => people.has(t.prospectId)).map(t => {
+    const person = people.get(t.prospectId)!;
+    return {
+      ...t,
+      prospectName: person.name,
+      prospectTitle: person.title ?? null,
+      prospectCompany: person.companyName ?? null,
+      prospectEmail: person.email ?? null,
+      prospectLinkedinUrl: person.linkedinUrl ?? null,
+    };
+  });
+}
+
+export const DISCARD_DRAFTS_MAX = 500;
+
+/**
+ * Discard pending drafts in one campaign. Drafts are closed as "skipped" (kept
+ * in history, never approvable again), not deleted. A person whose last pending
+ * draft is discarded goes back to the state they were in before drafting:
+ * "cadence_step_due" if Orbit already reached them, otherwise "researched".
+ */
+export async function discardPendingDrafts(tenantDomain: string, campaignId: string, touchIds: string[]) {
+  const ids = [...new Set(touchIds)].slice(0, DISCARD_DRAFTS_MAX);
+  if (!ids.length) return { discarded: 0 };
+  return db.transaction(async (tx) => {
+    const closed = await tx.update(outreachTouches).set({ status: "skipped" }).where(and(
+      eq(outreachTouches.tenantDomain, tenantDomain),
+      eq(outreachTouches.campaignId, campaignId),
+      eq(outreachTouches.status, "draft_pending_approval"),
+      inArray(outreachTouches.id, ids),
+    )).returning({ prospectId: outreachTouches.prospectId });
+    const affected = [...new Set(closed.map(c => c.prospectId))];
+    for (const prospectId of affected) {
+      const others = await tx.select({ status: outreachTouches.status }).from(outreachTouches).where(and(
+        eq(outreachTouches.tenantDomain, tenantDomain),
+        eq(outreachTouches.campaignId, campaignId),
+        eq(outreachTouches.prospectId, prospectId),
+      ));
+      if (others.some(t => t.status === "draft_pending_approval")) continue;
+      const reached = others.some(t => t.status === "approved" || t.status === "sent" || t.status === "replied" || t.status === "bounced");
+      await tx.update(prospects).set({ status: reached ? "cadence_step_due" : "researched", updatedAt: new Date() }).where(and(
+        eq(prospects.id, prospectId),
+        eq(prospects.campaignId, campaignId),
+        eq(prospects.status, "draft_pending_approval"),
+      ));
+    }
+    return { discarded: closed.length };
+  });
 }
 
 export { DRAFT_BATCH_MAX };
