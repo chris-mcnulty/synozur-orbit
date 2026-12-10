@@ -10,6 +10,21 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { DRAFT_BATCH_MAX, draftBatchCounts } from "@shared/outreach-draft-batch";
 import type { OutreachDraftBatchItem } from "@shared/schema";
+import { lacksChannel, roleLine } from "@/components/sales/contact-reach";
+
+/** What the panel can show about each person in a run, looked up from the campaign's contacts. */
+export interface BatchPerson {
+  title?: string | null;
+  companyName?: string | null;
+  email?: string | null;
+  linkedinUrl?: string | null;
+}
+export type BatchPeople = Map<string, BatchPerson>;
+
+function PersonLabel({ name, person }: { name: string; person?: BatchPerson }) {
+  const role = roleLine(person);
+  return <><span className="font-medium">{name}</span>{role && <span className="text-xs text-muted-foreground"> · {role}</span>}</>;
+}
 
 export interface DraftBatchRun {
   id: string;
@@ -81,14 +96,15 @@ function useStartBatch(campaignId: string, onStarted?: () => void) {
 }
 
 /** "Draft for selected" button + confirmation, placed with the other bulk actions. */
-export function BatchDraftButton({ campaignId, selectedIds, channels, canEdit, running, onStarted }: {
-  campaignId: string; selectedIds: string[]; channels: string[]; canEdit: boolean; running: boolean; onStarted: () => void;
+export function BatchDraftButton({ campaignId, selectedIds, channels, canEdit, running, onStarted, people }: {
+  campaignId: string; selectedIds: string[]; channels: string[]; canEdit: boolean; running: boolean; onStarted: () => void; people?: BatchPeople;
 }) {
   const [ids, setIds] = useState<string[] | null>(null);
   const [channel, setChannel] = useState<"email" | "linkedin">(channels.includes("email") ? "email" : "linkedin");
   const start = useStartBatch(campaignId, () => { setIds(null); onStarted(); });
   const tooMany = selectedIds.length > DRAFT_BATCH_MAX;
   const count = ids?.length ?? 0;
+  const missing = (ids ?? []).filter(id => { const person = people?.get(id); return !!person && lacksChannel(person, channel); });
   return <>
     <Button size="sm" className="mb-3 h-8 text-xs" disabled={!canEdit || !selectedIds.length || tooMany || running}
       title={running ? "Orbit is already drafting for this campaign." : tooMany ? `Select up to ${DRAFT_BATCH_MAX} contacts.` : undefined}
@@ -112,6 +128,10 @@ export function BatchDraftButton({ campaignId, selectedIds, channels, canEdit, r
             </label>
           ))}
         </fieldset>}
+        {missing.length > 0 && <div className="rounded-md border border-amber-500/30 bg-amber-500/[0.06] p-3 text-sm" data-testid="batch-draft-missing-reach">
+          <p className="font-medium">{missing.length} of {count} {missing.length === 1 ? "has" : "have"} no {channel === "email" ? "email address" : "LinkedIn profile"}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Orbit can still draft for them, but you will need to add the {channel === "email" ? "email address" : "LinkedIn profile"} before sending.</p>
+        </div>}
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
           <li>Drafting takes about 15–30 seconds per person and runs in the background.</li>
           <li>People who already have a draft waiting are not drafted again.</li>
@@ -130,13 +150,14 @@ export function BatchDraftButton({ campaignId, selectedIds, channels, canEdit, r
 }
 
 /** Progress of the latest run plus the entry point to review drafts one after another. */
-export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onReview, onReviewContact }: {
+export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onReview, onReviewContact, people }: {
   campaignId: string;
   batch: DraftBatchRun | null | undefined;
   pendingCount: number;
   canEdit: boolean;
   onReview: () => void;
   onReviewContact: (prospectId: string) => void;
+  people?: BatchPeople;
 }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -160,6 +181,7 @@ export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onRe
   const needsReview = batch?.items.filter(i => i.status === "needs_review") ?? [];
   const failed = batch?.items.filter(i => i.status === "failed") ?? [];
   const skipped = batch?.items.filter(i => i.status === "skipped") ?? [];
+  const drafted = batch?.items.filter(i => i.status === "drafted") ?? [];
   const questions = [...new Set(needsInput.flatMap(i => i.questions ?? []))].slice(0, 6);
   const current = batch?.items.find(i => i.status === "drafting");
 
@@ -172,7 +194,7 @@ export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onRe
               <p className="flex items-center gap-2 text-sm font-medium">
                 {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
                 {running ? `Drafting ${finished + 1 > total ? total : finished + 1} of ${total}` : batch!.status === "cancelled" ? "Drafting stopped" : "Drafting finished"}
-                {current && running && <span className="truncate font-normal text-muted-foreground">· {current.name}</span>}
+                {current && running && <span className="truncate font-normal text-muted-foreground">· {current.name}{roleLine(people?.get(current.prospectId)) && ` (${roleLine(people?.get(current.prospectId))})`}</span>}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground" data-testid="text-draft-batch-summary">
                 {counts!.drafted} drafted
@@ -217,18 +239,27 @@ export function DraftBatchPanel({ campaignId, batch, pendingCount, canEdit, onRe
             <p className="text-xs text-muted-foreground">They have past emails, notes, a messaging group, or event details to check. Open one to review and draft it.</p>
             <ul className="divide-y rounded-md border">
               {needsReview.map(item => <li key={item.prospectId} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                <span className="min-w-0"><span className="font-medium">{item.name}</span>{item.message && <span className="block text-xs text-muted-foreground">{item.message}</span>}</span>
+                <span className="min-w-0"><PersonLabel name={item.name} person={people?.get(item.prospectId)} />{item.message && <span className="block text-xs text-muted-foreground">{item.message}</span>}</span>
                 <Button size="sm" variant="outline" className="shrink-0" disabled={!canEdit} onClick={() => onReviewContact(item.prospectId)}>Review and draft</Button>
               </li>)}
             </ul>
           </div>
         )}
 
+        {showBatch && drafted.length > 0 && (
+          <details className="text-sm" data-testid="draft-batch-drafted-list">
+            <summary className="cursor-pointer text-muted-foreground">{drafted.length} drafted</summary>
+            <ul className="mt-2 space-y-1">
+              {drafted.map(item => <li key={item.prospectId}><PersonLabel name={item.name} person={people?.get(item.prospectId)} /></li>)}
+            </ul>
+          </details>
+        )}
+
         {showBatch && !running && (failed.length > 0 || skipped.length > 0) && (
           <details className="text-sm">
             <summary className="cursor-pointer text-muted-foreground">{failed.length + skipped.length} not drafted</summary>
             <ul className="mt-2 space-y-1">
-              {[...failed, ...skipped].map(item => <li key={item.prospectId}><span className="font-medium">{item.name}</span>{item.message && <span className="text-muted-foreground"> · {item.message}</span>}</li>)}
+              {[...failed, ...skipped].map(item => <li key={item.prospectId}><PersonLabel name={item.name} person={people?.get(item.prospectId)} />{item.message && <span className="text-muted-foreground"> · {item.message}</span>}</li>)}
             </ul>
             {failed.length > 0 && canEdit && <Button size="sm" variant="outline" className="mt-2" disabled={start.isPending}
               onClick={() => start.mutate({ prospectIds: failed.map(i => i.prospectId), channel: batch!.channel })}>Retry {failed.length} failed</Button>}

@@ -76,6 +76,7 @@ import DiscoveryImportSettings from "@/components/sales/discovery-import-setting
 import { useHubspotPreview, type InterpretedProspectRequest } from "@/components/sales/use-hubspot-preview";
 import ProspectRequestSummary from "@/components/sales/prospect-request-summary";
 import CampaignDraftingBrief from "@/components/sales/campaign-drafting-brief";
+import { MissingReachBadges, roleLine } from "@/components/sales/contact-reach";
 import { BatchDraftButton, DraftBatchPanel, pendingDraftsKey, useLatestDraftBatch, usePendingDrafts, type PendingDraft } from "@/components/sales/batch-drafting";
 import { SharpenDiffPanel } from "@/components/SharpenDiffPanel";
 import { Badge } from "@/components/ui/badge";
@@ -1021,6 +1022,7 @@ export default function OutreachCampaignDetailPage() {
   });
   const pendingDrafts = usePendingDrafts(id);
   const latestBatch = useLatestDraftBatch(id, canEditOutreach);
+  const batchPeople = useMemo(() => new Map(prospects.map(p => [p.id, { title: p.title, companyName: p.companyName, email: p.email, linkedinUrl: p.linkedinUrl }])), [prospects]);
   const batchDraftedCount = (latestBatch.data?.items ?? []).filter(item => item.status === "drafted").length ?? 0;
   const batchStatus = latestBatch.data?.status;
   useEffect(() => {
@@ -1968,7 +1970,7 @@ export default function OutreachCampaignDetailPage() {
           />
         </section>}
         <section id="campaign-panel-prospects" role="tabpanel" aria-labelledby="campaign-tab-prospects" hidden={campaignTab !== "prospects"} className="space-y-4">
-        <DraftBatchPanel campaignId={id} batch={latestBatch.data} pendingCount={pendingDrafts.data?.length ?? 0} canEdit={canEditOutreach}
+        <DraftBatchPanel campaignId={id} people={batchPeople} batch={latestBatch.data} pendingCount={pendingDrafts.data?.length ?? 0} canEdit={canEditOutreach}
           onReview={startReviewQueue}
           onReviewContact={prospectId => {
             const person = prospects.find(p => p.id === prospectId);
@@ -2099,7 +2101,7 @@ export default function OutreachCampaignDetailPage() {
                 }}
                 onClear={clearPeopleFilters} uniqueCount={classification.filteredPeople.length}
                 membershipCount={classification.membershipCount} />
-              {canEditOutreach && <BatchDraftButton campaignId={id} selectedIds={classification.selectedIds} channels={composeChannels}
+              {canEditOutreach && <BatchDraftButton campaignId={id} people={batchPeople} selectedIds={classification.selectedIds} channels={composeChannels}
                 canEdit={canEditOutreach} running={latestBatch.data?.status === "running"} onStarted={classification.clearSelection} />}
               {classification.canEdit && <BulkMessagingEditor key={JSON.stringify([classification.selectionScope, classification.selectedIds])}
                 campaignId={id} selectedIds={classification.selectedIds} canEdit={classification.canEdit} onSaved={classification.clearSelection} />}
@@ -2187,6 +2189,7 @@ export default function OutreachCampaignDetailPage() {
                           } else setHistoryContact(p);
                         }} />
                         <DiscoveryConfidenceBadge confidence={p.signals?.discoveryConfidence} />
+                        <MissingReachBadges person={p} channels={composeChannels} testId={`missing-reach-${p.id}`} />
                       </TableCell>
                       <TableCell className="text-sm">{p.companyName ?? "—"}</TableCell>
                       <TableCell className={`text-center font-semibold ${scoreColor(p.icpScore)}`}>
@@ -3502,7 +3505,7 @@ export default function OutreachCampaignDetailPage() {
         <DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             {reviewQueue && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" data-testid="review-queue-nav">
-              <span>Draft {reviewQueue.index + 1} of {reviewQueue.drafts.length}{draftProspect ? ` · ${draftProspect.name}` : ""}</span>
+              <span>Draft {reviewQueue.index + 1} of {reviewQueue.drafts.length}{draftProspect ? ` · ${draftProspect.name}${roleLine(draftProspect) ? ` (${roleLine(draftProspect)})` : ""}` : ""}</span>
               <span className="flex gap-1">
                 <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={reviewQueue.index === 0 || saveDraft.isPending || approve.isPending} onClick={() => moveInQueue(-1)} data-testid="button-review-prev">Previous</Button>
                 <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={saveDraft.isPending || approve.isPending} onClick={() => moveInQueue(1)} data-testid="button-review-next">
