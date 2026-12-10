@@ -8,6 +8,7 @@ import { registerOutreachContextRoutes } from "./outreach-context";
 import { registerOutreachWorkspaceRoutes } from "./outreach-workspace";
 import { registerEmailThreadRoutes } from "./email-thread";
 import { registerOutreachDraftBatchRoutes } from "./outreach-draft-batches";
+import { registerOutreachCampaignMoveRoutes } from "./outreach-campaign-move";
 import { newProspectMetadata } from "@shared/outreach-campaign-workspace";
 import { editCampaignContact } from "../services/campaign-contact-edit-service";
 import { contactChangeActor, setContactChangeActor } from "../services/contact-change-history";
@@ -189,6 +190,7 @@ export function registerSalesOutreachRoutes(app: Express) {
   registerOutreachDraftBatchRoutes(app);
   registerRoughContactImportRoutes(app);
   registerApolloRevealRoutes(app);
+  registerOutreachCampaignMoveRoutes(app);
   // Readiness — informational, ungated (matches /api/marketing/context-readiness).
   app.get("/api/sales-outreach/readiness", async (req, res) => {
     try {

@@ -8,6 +8,7 @@ import NewProspectClassification, { newProspectClassificationPayload, type NewPr
 import CampaignNextSteps, { CampaignSummary, useCampaignSnapshotInvalidation, type CampaignNextStep } from "@/components/sales/campaign-next-steps";
 import CampaignOverview from "@/components/sales/campaign-overview";
 import CampaignMarketNotice from "@/components/sales/campaign-market-notice";
+import CampaignMoveMarketDialog from "@/components/sales/campaign-move-market-dialog";
 import CampaignWorkspaceTabs, { type CampaignWorkspaceTab } from "@/components/sales/campaign-workspace-tabs";
 import CampaignContactActions from "@/components/sales/campaign-contact-actions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,7 @@ import {
   Pause,
   Play,
   Megaphone,
+  ArrowRightLeft,
 } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
 import ConferenceMeetings from "@/components/sales/conference-meetings";
@@ -589,6 +591,7 @@ export default function OutreachCampaignDetailPage() {
   const [meetingContact, setMeetingContact] = useState<{ campaignId: string; contactId: string } | null>(null);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [moveMarketOpen, setMoveMarketOpen] = useState(false);
   const [dossier, setDossier] = useState<Prospect | null>(null);
   const [scoreContact, setScoreContact] = useState<{ scope: string; person: Prospect } | null>(null);
   const scoreScope = JSON.stringify([getTabTenantId(), user?.id, id]);
@@ -1830,6 +1833,10 @@ export default function OutreachCampaignDetailPage() {
                 <DropdownMenuContent align="end">
                   <DropdownMenuLabel>Campaign actions</DropdownMenuLabel>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => setMoveMarketOpen(true)} data-testid="button-move-campaign-market">
+                    <ArrowRightLeft className="w-4 h-4 mr-2" />
+                    Move to another market
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => archiveCampaign.mutate()}
                     disabled={archiveCampaign.isPending}
@@ -3715,6 +3722,7 @@ export default function OutreachCampaignDetailPage() {
       </Dialog>
 
       {/* Delete campaign confirmation */}
+      <CampaignMoveMarketDialog open={moveMarketOpen} onOpenChange={setMoveMarketOpen} campaignId={campaign.id} campaignName={campaign.name} campaignMarketId={campaign.marketId} />
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
