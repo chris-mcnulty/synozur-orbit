@@ -277,12 +277,22 @@ export async function monitorCompetitorWebsite(
   userId?: string,
   tenantDomain?: string,
   signal?: AbortSignal,
-  options?: { profileRefreshIntervalMs?: number }
+  options?: {
+    profileRefreshIntervalMs?: number;
+    /**
+     * One-off refresh of a paused competitor: neither count a failure toward
+     * auto-pause nor clear the failure/flag state, so the pause (and its
+     * entry in the paused list) is left exactly as it was.
+     */
+    preserveCrawlHealth?: boolean;
+  }
 ): Promise<WebsiteMonitoringResult> {
   const competitor = await storage.getCompetitor(competitorId);
   if (!competitor) {
     throw new Error("Competitor not found");
   }
+  const preserveHealth = options?.preserveCrawlHealth === true;
+  const countFailure = () => preserveHealth ? Promise.resolve() : storage.incrementCompetitorCrawlFailures(competitor.id);
   
   const now = new Date();
   
@@ -292,7 +302,7 @@ export async function monitorCompetitorWebsite(
     const crawlResult = await crawlCompetitorWebsite(competitor.url, { signal });
     
     if (crawlResult.pages.length === 0) {
-      await storage.incrementCompetitorCrawlFailures(competitor.id);
+      await countFailure();
       // Stamp lastWebsiteMonitor even on failure so the sweep freshness gate
       // (now - lastWebsiteMonitor < intervalMs) engages and prevents re-queueing
       // on every sweep — mirrors the pricing monitor's explicit non-success stamping.
@@ -318,7 +328,7 @@ export async function monitorCompetitorWebsite(
     // skip change detection + alert creation and leave the stored baseline
     // untouched so a transient blank fetch never overwrites a good snapshot.
     if (isEmptyOrCollapsedCrawl(newContent, previousContentAtLoad, crawlResult.totalWordCount)) {
-      await storage.incrementCompetitorCrawlFailures(competitor.id).catch(() => {});
+      await countFailure().catch(() => {});
       await storage.updateCompetitor(competitor.id, { lastWebsiteMonitor: now }).catch(() => {});
       return {
         competitorId: competitor.id,
@@ -348,7 +358,7 @@ export async function monitorCompetitorWebsite(
       };
     }
 
-    await storage.resetCompetitorCrawlFailures(competitor.id);
+    if (!preserveHealth) await storage.resetCompetitorCrawlFailures(competitor.id);
 
     // Re-read previousWebsiteContent from the DB now that the network crawl is
     // done.  A crawl can take 10-30 s; during that window an accept-baseline
@@ -573,7 +583,7 @@ export async function monitorCompetitorWebsite(
   } catch (error: any) {
     console.error(`Error monitoring website for ${competitor.name}:`, error);
     if (!signal?.aborted) {
-      await storage.incrementCompetitorCrawlFailures(competitor.id).catch(() => {});
+      await countFailure().catch(() => {});
       await storage.updateCompetitor(competitor.id, { lastWebsiteMonitor: now }).catch(() => {});
     }
     return {

@@ -123,3 +123,4 @@
 - [Public home page content](public-home-page.md) — five product areas for prospects; confirmed claims list; LinkedIn posting stays "coming soon" until approved.
 - [Outreach say-it-once](outreach-say-it-once.md) — campaign goal/notes feed every draft; per-person input optional; never add required per-person goal fields.
 - [Outreach batch drafting](outreach-batch-drafting.md) — background runs one-at-a-time; never auto-confirm context review; pending drafts not duplicated; review queue next/prev.
+- [Paused-company one-off refresh](paused-company-one-off-refresh.md) — refreshing a paused competitor must neither count failures nor reset flags; outreach intel freshness keys on lastFullCrawl.

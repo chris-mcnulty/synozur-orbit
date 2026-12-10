@@ -63,6 +63,7 @@ import ProspectScoreDialog, { ProspectScoreButton } from "@/components/sales/pro
 import { ClassificationToolbar, ClassificationRows, ClassificationSelect, ClassificationBadges, ClassificationSource, ClassificationEditor } from "@/components/sales/campaign-classification";
 import { campaignSourceLabel, type CampaignClassification } from "@shared/campaign-classification";
 import ComposeClarificationDialog from "@/components/sales/compose-clarification";
+import { CompanyIntelComposeControl, companyIntelKey, effectiveIncludeCompanyIntel, type CompanyIntelResponse } from "@/components/sales/company-intel-compose-control";
 import { useComposeClarifications } from "@/hooks/use-compose-clarifications";
 import PasteContactsDialog, { type ParsedContact } from "@/components/sales/paste-contacts-dialog";
 import EmailThreadDialog from "@/components/sales/email-thread-dialog";
@@ -124,7 +125,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CollateralPackCard, collateralTitle, useCollateralPack } from "@/components/sales/collateral-pack";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, ApiError } from "@/lib/queryClient";
 import { getTabMarketId, getTabTenantId } from "@/lib/tabContext";
 import { useUser } from "@/lib/userContext";
 import { parseCSV } from "@/lib/csv-export";
@@ -628,7 +629,7 @@ export default function OutreachCampaignDetailPage() {
   const [draftBody, setDraftBody] = useState("");
   const [sharpenResult, setSharpenResult] = useState<{ body: string; subject: string | null; changelog: string[] } | null>(null);
   const [sharpenOriginal, setSharpenOriginal] = useState<{ body: string; subject: string }>({ body: "", subject: "" });
-  type ComposeVars = { prospect: Prospect; channel?: "email" | "linkedin"; linkedinFormat?: LinkedInFormat; intent?: OutreachIntent; additionalContext?: string; rememberContext?: boolean; contextFingerprint?: string; collateral?: string };
+  type ComposeVars = { prospect: Prospect; channel?: "email" | "linkedin"; linkedinFormat?: LinkedInFormat; intent?: OutreachIntent; additionalContext?: string; rememberContext?: boolean; contextFingerprint?: string; collateral?: string; includeCompanyIntel?: boolean; companyIntelFingerprint?: string };
   const composeScope = JSON.stringify([getTabTenantId(), user?.id, id]);
   useCampaignSnapshotInvalidation(id, composeScope);
   useEffect(() => { setEditingProspect(null); }, [composeScope, canEditOutreach]);
@@ -1222,6 +1223,15 @@ export default function OutreachCampaignDetailPage() {
     onError: (err: any) => toast({ title: "Research failed", description: err?.message, variant: "destructive" }),
   });
 
+  // Per-person "Include company intelligence" choice; unset follows freshness.
+  const [companyIntelChoice, setCompanyIntelChoice] = useState<Record<string, boolean>>({});
+  const companyIntelVars = (person: Prospect): Pick<ComposeVars, "includeCompanyIntel" | "companyIntelFingerprint"> => {
+    const company = queryClient.getQueryData<CompanyIntelResponse>(companyIntelKey(person.id))?.company;
+    return company && effectiveIncludeCompanyIntel(company, companyIntelChoice[person.id])
+      ? { includeCompanyIntel: true, companyIntelFingerprint: company.fingerprint }
+      : {};
+  };
+
   const compose = useMutation({
     onMutate: () => ({ scope: composeScope }),
     mutationFn: async (vars: ComposeVars) => {
@@ -1241,6 +1251,7 @@ export default function OutreachCampaignDetailPage() {
             ...(vars.collateral && vars.collateral !== "auto" ? { collateral: vars.collateral } : {}),
             ...(vars.additionalContext !== undefined ? { additionalContext: vars.additionalContext } : {}),
             ...(vars.rememberContext ? { rememberContext: true } : {}),
+            ...(vars.includeCompanyIntel ? { includeCompanyIntel: true, companyIntelFingerprint: vars.companyIntelFingerprint } : {}),
           });
           return await res.json();
         },
@@ -1263,6 +1274,11 @@ export default function OutreachCampaignDetailPage() {
     onError: (err: unknown, vars, request) => {
       if (request?.scope !== composeScopeRef.current) return;
       if (err instanceof OutreachPreflightCancelled) return;
+      if (err instanceof ApiError && err.code === "COMPANY_INTEL_CHANGED") {
+        queryClient.invalidateQueries({ queryKey: companyIntelKey(vars.prospect.id) });
+        toast({ title: "Company intelligence changed", description: "The company data was updated. Check its freshness and compose again." });
+        return;
+      }
       if (isOutreachContextError(err)) {
         setOutreachBlocked({ vars, message: err.code === "OUTREACH_ON_HOLD" ? "Outreach is on hold across campaigns. Review contact settings before drafting again." : "The contact’s outreach context changed again. Drafting stopped. Review the latest history before trying again." });
         return;
@@ -1851,7 +1867,7 @@ export default function OutreachCampaignDetailPage() {
             if (!canEditOutreach) return;
             if (item.action === "review_draft") setSavedDraftContact({ person, scope: composeScope, draftId: item.touchId });
             else if (item.action === "research") research.mutate(person.id);
-            else if (item.action === "compose") compose.mutate({ prospect: person, channel: composeChannels.includes("email") ? "email" : "linkedin", intent: "outreach" });
+            else if (item.action === "compose") compose.mutate({ prospect: person, ...companyIntelVars(person), channel: composeChannels.includes("email") ? "email" : "linkedin", intent: "outreach" });
           }} />
         </section>
         <section id="campaign-panel-setup" role="tabpanel" aria-labelledby="campaign-tab-setup" hidden={campaignTab !== "setup"} className="space-y-4">
@@ -2219,6 +2235,12 @@ export default function OutreachCampaignDetailPage() {
                               </Button>
                             </DropdownMenuSubTrigger>
                             <DropdownMenuSubContent className="w-64">
+                              <CompanyIntelComposeControl
+                                prospectId={p.id}
+                                choice={companyIntelChoice[p.id]}
+                                onChoiceChange={(include) => setCompanyIntelChoice((prev) => ({ ...prev, [p.id]: include }))}
+                                canManage={canEditOutreach}
+                              />
                               {collateralPack.length > 0 && (
                                 <>
                                   <DropdownMenuLabel className="text-xs text-muted-foreground">Collateral to feature</DropdownMenuLabel>
@@ -2235,20 +2257,20 @@ export default function OutreachCampaignDetailPage() {
                               {composeChannels.includes("email") && (
                                 <>
                                   <DropdownMenuLabel className="flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" /> Email</DropdownMenuLabel>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "email", intent: "outreach" })} data-testid={`compose-${p.id}-email-outreach`}>Outreach</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "email", intent: "engagement" })}>Engagement</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, ...companyIntelVars(p), collateral: composeCollateral, channel: "email", intent: "outreach" })} data-testid={`compose-${p.id}-email-outreach`}>Outreach</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, ...companyIntelVars(p), collateral: composeCollateral, channel: "email", intent: "engagement" })}>Engagement</DropdownMenuItem>
                                 </>
                               )}
                               {composeChannels.includes("linkedin") && (
                                 <>
                                   {composeChannels.includes("email") && <DropdownMenuSeparator />}
                                   <DropdownMenuLabel className="flex items-center gap-1.5"><Linkedin className="w-3.5 h-3.5" /> Connect request</DropdownMenuLabel>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "connect_request", intent: "outreach" })} data-testid={`compose-${p.id}-connect-outreach`}>Outreach</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "connect_request", intent: "engagement" })}>Engagement</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, ...companyIntelVars(p), collateral: composeCollateral, channel: "linkedin", linkedinFormat: "connect_request", intent: "outreach" })} data-testid={`compose-${p.id}-connect-outreach`}>Outreach</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, ...companyIntelVars(p), collateral: composeCollateral, channel: "linkedin", linkedinFormat: "connect_request", intent: "engagement" })}>Engagement</DropdownMenuItem>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuLabel className="flex items-center gap-1.5"><Linkedin className="w-3.5 h-3.5" /> Direct message</DropdownMenuLabel>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "direct_message", intent: "outreach" })} data-testid={`compose-${p.id}-dm-outreach`}>Outreach</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, collateral: composeCollateral, channel: "linkedin", linkedinFormat: "direct_message", intent: "engagement" })}>Engagement</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, ...companyIntelVars(p), collateral: composeCollateral, channel: "linkedin", linkedinFormat: "direct_message", intent: "outreach" })} data-testid={`compose-${p.id}-dm-outreach`}>Outreach</DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => compose.mutate({ prospect: p, ...companyIntelVars(p), collateral: composeCollateral, channel: "linkedin", linkedinFormat: "direct_message", intent: "engagement" })}>Engagement</DropdownMenuItem>
                                 </>
                               )}
                             </DropdownMenuSubContent>

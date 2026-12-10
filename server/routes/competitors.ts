@@ -14,6 +14,7 @@ import { monitorCompetitorWebsite, monitorCompanyProfileWebsite, monitorProductW
 import { crawlCompetitorWebsite, getCombinedContent, buildCrawlData } from "../services/web-crawler";
 import { captureVisualAssets } from "../services/visual-capture";
 import { enqueueCrawl } from "../services/job-queue";
+import { runCompetitorManualRefresh } from "../services/competitor-refresh-service";
 import { testBlogUrl, monitorBlogForCompetitor, monitorBlogForCompanyProfile } from "../services/rss-service";
 import { validateCompetitorUrl, validateBlogUrl } from "../utils/url-validator";
 import { logAiUsage } from "./helpers";
@@ -599,7 +600,10 @@ export function registerCompetitorRoutes(app: Express) {
         const crawlResult = await crawlCompetitorWebsite(competitor.url, { signal });
 
         if (crawlResult.pages.length === 0) {
-          await storage.incrementCompetitorCrawlFailures(competitor.id).catch(() => {});
+          // A failed one-off refresh of a paused competitor must not count
+          // toward auto-pause (re-read: it may have been paused since queueing).
+          const current = await storage.getCompetitor(competitor.id).catch(() => undefined);
+          if (!current?.excludeFromCrawl) await storage.incrementCompetitorCrawlFailures(competitor.id).catch(() => {});
           console.log(`[Manual Crawl] No pages crawled for ${competitor.name} - website could not be crawled`);
           return { success: false, message: "Website could not be crawled" };
         }
@@ -676,62 +680,10 @@ export function registerCompetitorRoutes(app: Express) {
 
       // Full / full_with_change: merged monitor pass — one fetch performs
       // change detection + profile AI refresh (bypasses all freshness gates).
-      captureVisualAssets(competitor.url, competitor.id).then(async (visualAssets) => {
-        if (visualAssets.faviconUrl || visualAssets.screenshotUrl) {
-          await storage.updateCompetitor(competitor.id, {
-            faviconUrl: visualAssets.faviconUrl,
-            screenshotUrl: visualAssets.screenshotUrl,
-          });
-          if (competitor.organizationId) {
-            await storage.updateOrganization(competitor.organizationId, {
-              faviconUrl: visualAssets.faviconUrl || undefined,
-              screenshotUrl: visualAssets.screenshotUrl || undefined,
-            }).catch(() => {});
-          }
-        }
-      }).catch(err => console.error("Visual capture failed:", err));
-
-      const monitorResult = await monitorCompetitorWebsite(
-        competitor.id,
-        ctx.userId,
-        ctx.tenantDomain,
-        signal,
-        { profileRefreshIntervalMs: 0 }, // bypass freshness gate — manual always refreshes
-      );
-
-      const lastCrawl = new Date().toISOString();
-      await storage.updateCompetitorLastCrawl(competitor.id, lastCrawl).catch(() => {});
-
-      if (monitorResult.status === "no_content") {
-        return {
-          success: false,
-          analysisType,
-          message: monitorResult.message || "Website could not be crawled",
-        };
-      }
-
-      // For full_with_change, also trigger social media monitoring
-      let socialMonitoringResult = null;
-      if (analysisType === "full_with_change") {
-        if (competitor.linkedInUrl || competitor.instagramUrl) {
-          try {
-            socialMonitoringResult = await monitorCompetitorSocialMedia(competitor.id, ctx.userId, ctx.tenantDomain);
-          } catch (socialError) {
-            console.error("Social monitoring failed:", socialError);
-            socialMonitoringResult = { error: "Social monitoring unavailable" };
-          }
-        }
-      }
-
-      return {
-        success: true,
-        lastCrawl,
-        analysisType,
-        pagesCrawled: monitorResult.pagesMonitored,
-        changeScore: monitorResult.changeScore,
-        hasChanges: monitorResult.hasChanges,
-        socialMonitoring: socialMonitoringResult,
-      };
+      // A one-off refresh never changes a paused competitor's pause state.
+      return runCompetitorManualRefresh(competitor.id, {
+        userId: ctx.userId, tenantDomain: ctx.tenantDomain, signal, analysisType: analysisType as "full" | "full_with_change",
+      });
         },
         undefined,
         { tenantDomain: ctx.tenantDomain, targetId: competitor.id, targetName: competitor.name },

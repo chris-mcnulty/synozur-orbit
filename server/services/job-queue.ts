@@ -443,6 +443,15 @@ export function getJobStatusByLabel(labelPrefix: string, tenantDomain?: string):
   return { status: "not_found" };
 }
 
+/** True while a crawl job for this exact target (ctx.targetId) is queued or running. */
+export function isCrawlQueuedForTarget(targetId: string, tenantDomain?: string): boolean {
+  const matches = (job: QueuedJob) =>
+    job.type === "crawl" && job.ctx?.targetId === targetId &&
+    (!tenantDomain || job.ctx?.tenantDomain === tenantDomain);
+  for (const job of activeJobs.values()) if (matches(job)) return true;
+  return pendingQueue.some(matches);
+}
+
 export interface ActiveJobInfo {
   label: string;
   status: "active" | "pending";

@@ -27,7 +27,7 @@ describe("product release consistency", () => {
     expect(splash).toContain("browser-local");
     expect(splash).toContain("monthly");
     expect(splash).toContain("approve");
-    expect(read("client/src/pages/landing.tsx")).toContain("New in Orbit {CURRENT_APP_VERSION}");
+    expect(read("client/src/pages/landing.tsx")).toContain("New in {CURRENT_APP_VERSION}");
     expect(read("client/src/pages/changelog.tsx")).toContain("version: CURRENT_APP_VERSION");
     expect(read("shared/schema.ts")).toContain('export { CURRENT_APP_VERSION, WHATS_NEW_HIGHLIGHTS, WHATS_NEW_SUMMARY } from "./release"');
   });

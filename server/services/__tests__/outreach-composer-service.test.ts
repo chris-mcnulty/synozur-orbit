@@ -102,6 +102,10 @@ vi.mock("../outreach-composer-core", async (importOriginal) => ({
   COMPOSER_SYSTEM_PROMPT: "system prompt",
 }));
 
+vi.mock("../company-intel-service", () => ({
+  loadProspectCompanyIntel: vi.fn(),
+}));
+
 vi.mock("../compliance-core", () => ({
   scanCompliance: vi.fn().mockReturnValue({ pass: true, flags: [], suggestedFixes: [] }),
 }));
@@ -113,6 +117,7 @@ import { getProspectWithContact } from "../prospect-contact-service";
 import { completeForFeature } from "../ai-provider";
 import { scanCompliance } from "../compliance-core";
 import { buildComposePrompt } from "../outreach-composer-core";
+import { loadProspectCompanyIntel } from "../company-intel-service";
 import { getOrCreateAssetLink, prospectAssetOpens } from "../outreach-asset-links-service";
 
 // ── Shared fixtures ───────────────────────────────────────────────────────────
@@ -321,6 +326,49 @@ describe("composeTouch — recipient guard", () => {
       body: expect.stringContaining("any Microsoft work"),
     }));
     expect(writes).toHaveBeenCalledTimes(2);
+  });
+
+  describe("optional company intelligence", () => {
+    const INTEL = {
+      kind: "competitor", id: "c-1", name: "Fund Co", basis: "domain", freshAt: new Date("2026-12-07T00:00:00Z"),
+      stale: false, paused: false, refreshQueued: false, summary: "Recent changes:\n- Opened a Denver office", fingerprint: "f".repeat(64),
+    } as any;
+    const run = async (opts: Record<string, unknown>) => {
+      const realCore = await vi.importActual<typeof import("../outreach-composer-core")>("../outreach-composer-core");
+      vi.mocked(buildComposePrompt).mockImplementationOnce(realCore.buildComposePrompt);
+      vi.mocked(getProspectWithContact).mockResolvedValue({ ...PROSPECT_NO_EMAIL, email: "jane@fund.com", researchDossier: "DOSSIER" } as any);
+      vi.mocked(loadProspectCompanyIntel).mockResolvedValue(INTEL);
+      pushDb(CAMPAIGN); pushDb(); pushDb(); pushDb();
+      pushDb({ ...TOUCH_ROW, channel: "email" }); pushDb(UPDATED_PROSPECT);
+      vi.mocked(completeForFeature).mockResolvedValue({
+        text: "===SUBJECT===\nHello\n===BODY===\nHi Jane, congrats on the new office. Can we talk?\nSam",
+        usage: { inputTokens: 1, outputTokens: 1 }, model: "test", provider: "test",
+      } as any);
+      await composeTouch("acme.com", "prospect-1", { channel: "email", ...opts });
+      return vi.mocked(completeForFeature).mock.calls[0]?.[1] as string | undefined;
+    };
+
+    it("adds the labelled company background below the dossier only when the flag is set", async () => {
+      const prompt = await run({ includeCompanyIntel: true, companyIntelFingerprint: INTEL.fingerprint });
+      expect(prompt).toContain("## Company background");
+      expect(prompt).toContain("Opened a Denver office");
+      expect(prompt!.indexOf("DOSSIER")).toBeLessThan(prompt!.indexOf("## Company background"));
+      expect(loadProspectCompanyIntel).toHaveBeenCalledWith("acme.com", expect.objectContaining({ id: "prospect-1" }), "market-1", undefined);
+    });
+
+    it("never loads or includes company intelligence when the flag is off", async () => {
+      const prompt = await run({});
+      expect(loadProspectCompanyIntel).not.toHaveBeenCalled();
+      expect(prompt).not.toContain("## Company background");
+      expect(prompt).not.toContain("Denver");
+    });
+
+    it("rejects a stale preview whose company-intel fingerprint no longer matches", async () => {
+      await expect(run({ includeCompanyIntel: true, companyIntelFingerprint: "0".repeat(64) }))
+        .rejects.toMatchObject({ code: "COMPANY_INTEL_CHANGED" });
+      expect(completeForFeature).not.toHaveBeenCalled();
+      expect(writes).not.toHaveBeenCalled();
+    });
   });
 
   it("composes a LinkedIn touch for a prospect with no email address", async () => {

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { PaginationFooter, type PaginatedEnvelope, usePersistedPageSize } from "@/components/ui/pagination-footer";
-import { Plus, MoreHorizontal, ExternalLink, RefreshCw, Building2, Loader2, ChevronDown, ChevronUp, Brain, Target, MessageSquare, Tags, FolderKanban, Search, Sparkles, Check, X, ClipboardPaste, Rss, Pencil, Lock, AlertTriangle, Ban, Linkedin, Twitter, Instagram, Facebook } from "lucide-react";
+import { Plus, MoreHorizontal, ExternalLink, RefreshCw, Building2, Loader2, ChevronDown, ChevronUp, Brain, Target, MessageSquare, Tags, FolderKanban, Search, Sparkles, Check, X, ClipboardPaste, Rss, Pencil, Lock, AlertTriangle, Ban, Linkedin, Twitter, Instagram, Facebook, Play } from "lucide-react";
 import { PlanLimitBadge, PlanLimitBanner } from "@/components/UpgradePrompt";
 import { ManualResearchDialog } from "@/components/ManualResearchDialog";
 import RefreshStrategyDialog from "@/components/RefreshStrategyDialog";
@@ -28,10 +28,15 @@ import EmptyPageState from "@/components/EmptyPageState";
 import { CompetitorListSkeleton } from "@/components/ui/skeletons";
 import { formatCompactUsd, formatLifecycleStage } from "@/lib/hubspot-format";
 import { getTabMarketId } from "@/lib/tabContext";
+import { useTrackedCompanyRefresh } from "@/hooks/use-tracked-company-refresh";
+import { useUser } from "@/lib/userContext";
 
 export default function Competitors() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { user: currentUser } = useUser();
+  const canManageCrawl = ["Global Admin", "Domain Admin", "Analyst"].includes(currentUser?.role ?? "");
+  const pausedActions = useTrackedCompanyRefresh();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -1335,6 +1340,26 @@ export default function Competitors() {
                                       <RefreshCw className="w-4 h-4 mr-2" />
                                       Refresh
                                     </DropdownMenuItem>
+                                    {competitor.excludeFromCrawl && canManageCrawl && (
+                                      <>
+                                        <DropdownMenuItem
+                                          onClick={() => pausedActions.refreshOnce.mutate({ kind: "competitor", id: competitor.id, name: competitor.name })}
+                                          disabled={pausedActions.refreshOnce.isPending}
+                                          data-testid={`button-refresh-once-${competitor.id}`}
+                                        >
+                                          <RefreshCw className="w-4 h-4 mr-2" />
+                                          Refresh once (stays paused)
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => pausedActions.reactivate.mutate({ kind: "competitor", id: competitor.id, name: competitor.name })}
+                                          disabled={pausedActions.reactivate.isPending}
+                                          data-testid={`button-resume-crawl-${competitor.id}`}
+                                        >
+                                          <Play className="w-4 h-4 mr-2" />
+                                          Resume crawling
+                                        </DropdownMenuItem>
+                                      </>
+                                    )}
                                     <DropdownMenuItem 
                                       onClick={() => {
                                         setManualResearchTarget({ id: competitor.id, name: competitor.name, url: competitor.url });

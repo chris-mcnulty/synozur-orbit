@@ -44,6 +44,8 @@ import { nextComposeStep, STEP_DONE_TOUCH_STATUSES } from "./cadence-core";
 import { getOrCreateAssetLink, prospectAssetOpens } from "./outreach-asset-links-service";
 import { scanCompliance, type ComplianceResult } from "./compliance-core";
 import { generateVerifiedOutreachDraft } from "./outreach-generation-service";
+import { loadProspectCompanyIntel } from "./company-intel-service";
+import { buildCompanyIntelBlock } from "./company-intel-core";
 import { OutreachContextError, outreachCompositionContext, validateOutreachContext } from "./outreach-context-service";
 import type { LinkedInFormat, OutreachIntent } from "@shared/linkedin-outreach";
 
@@ -63,6 +65,12 @@ export interface ComposeTouchOptions {
   collateral?: CollateralChoice;
   /** Public base URL for the person's own collateral links (e.g. https://orbit.example.com). */
   publicBaseUrl?: string;
+  /** Opt-in: add Orbit's research on the prospect's tracked company as background. */
+  includeCompanyIntel?: boolean;
+  /** Fingerprint of the company intel the seller reviewed; a mismatch rejects the stale preview. */
+  companyIntelFingerprint?: string;
+  /** Active market, used when the campaign itself has no market. */
+  marketId?: string | null;
 }
 
 export interface ComposeTouchResult {
@@ -338,12 +346,24 @@ export async function composeTouch(
     }
   }
 
+  // Optional company intelligence: only when the seller opted in. Nothing from
+  // the tracked company reaches the prompt otherwise.
+  let companyIntelBlock: string | null = null;
+  if (opts.includeCompanyIntel) {
+    const intel = await loadProspectCompanyIntel(tenantDomain, prospect, campaign.marketId || opts.marketId || null, opts.isDefaultMarket);
+    if (!intel || (opts.companyIntelFingerprint && opts.companyIntelFingerprint !== intel.fingerprint)) {
+      throw new OutreachContextError("The company intelligence for this contact changed. Review the latest freshness and compose again.", 409, "COMPANY_INTEL_CHANGED");
+    }
+    companyIntelBlock = buildCompanyIntelBlock({ name: intel.name, summary: intel.summary, freshAt: intel.freshAt }) || null;
+  }
+
   const prompt = buildComposePrompt({
     channel,
     stepNumber,
     purpose,
     prospect: { name: prospect.name, title: prospect.title, companyName: prospect.companyName },
     dossier: prospect.researchDossier,
+    companyIntelBlock,
     salesGoal: outreachContext.brief?.goal || campaign.salesGoal,
     callToAction: outreachContext.brief?.ask || campaign.interview?.callToAction || null,
     campaignBrief: {

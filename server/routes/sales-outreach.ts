@@ -81,6 +81,8 @@ import { getLinkedInCapabilities, sendLinkedInMessage } from "../services/linked
 import { getCampaignPerformance } from "../services/outreach-performance-service";
 import { emitOutreachTouchJourneyEvent } from "../services/marketing-contact-service";
 
+import { loadProspectCompanyIntel } from "../services/company-intel-service";
+
 function domainOf(email: string | null | undefined): string | null {
   if (!email) return null;
   const at = email.lastIndexOf("@");
@@ -823,6 +825,27 @@ export function registerSalesOutreachRoutes(app: Express) {
     }
   });
 
+  // Tracked-company match + freshness for the optional "Include company
+  // intelligence" compose control. Read-only and unmetered; tenant + market
+  // scoped through the campaign. `company: null` when nothing matches.
+  app.get("/api/sales-outreach/prospects/:id/company-intel", async (req, res) => {
+    try {
+      if (!(await guardFeature(req, res, "outreachComposer"))) return;
+      const ctx = await getRequestContext(req);
+      const p = await getProspectWithContact(req.params.id);
+      if (!p || p.tenantDomain !== ctx.tenantDomain) return res.status(404).json({ error: "Prospect not found" });
+      const { campaign } = await outreachContextPerson(ctx.tenantDomain, p.id, ctx.marketId);
+      const intel = await loadProspectCompanyIntel(ctx.tenantDomain, p, campaign.marketId || ctx.marketId, ctx.isDefaultMarket);
+      if (!intel) return res.json({ company: null });
+      const { summary: _summary, ...company } = intel;
+      res.json({ company: { ...company, freshAt: company.freshAt?.toISOString() ?? null, hasSummary: !!_summary.trim() } });
+    } catch (err: any) {
+      if (err instanceof OutreachContextError) return res.status(err.status).json({ error: err.message, code: err.code });
+      console.error("[sales-outreach] GET company-intel failed:", err.message);
+      res.status(500).json({ error: "Failed to load company intelligence" });
+    }
+  });
+
   // Research + ICP-score a prospect (AI dossier). Metered.
   app.post("/api/sales-outreach/prospects/:id/research", async (req, res) => {
     try {
@@ -953,6 +976,8 @@ export function registerSalesOutreachRoutes(app: Express) {
       const intent = isOutreachIntent(req.body?.intent) ? req.body.intent : undefined;
       // Which collateral-pack item to feature: "auto" (default), "none" or an item id.
       const collateral = z.string().trim().min(1).max(100).optional().parse(req.body?.collateral);
+      const includeCompanyIntel = z.boolean().optional().parse(req.body?.includeCompanyIntel) === true;
+      const companyIntelFingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional().parse(req.body?.companyIntelFingerprint);
 
       const result = await composeTouch(ctx.tenantDomain, req.params.id, {
         userId: ctx.userId,
@@ -965,6 +990,9 @@ export function registerSalesOutreachRoutes(app: Express) {
         isDefaultMarket: ctx.isDefaultMarket,
         collateral,
         publicBaseUrl: requestPublicBaseUrl(req),
+        includeCompanyIntel,
+        companyIntelFingerprint,
+        marketId: ctx.marketId,
       });
       await logAiUsage(
         { tenantDomain: ctx.tenantDomain, marketId: ctx.marketId, userId: ctx.userId },

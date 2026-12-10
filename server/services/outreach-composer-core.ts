@@ -103,6 +103,12 @@ export interface ComposePromptInput {
   purpose: CadenceStepPurpose | string;
   prospect: { name: string; title?: string | null; companyName?: string | null };
   dossier?: string | null;
+  /**
+   * Opt-in, pre-formatted background on the prospect's company from Orbit's
+   * own research (crawl, battlecard, activity). Absent unless the seller
+   * included it; placed below the dossier as relevance-only source data.
+   */
+  companyIntelBlock?: string | null;
   salesGoal?: string | null;
   callToAction?: string | null;
   /** Pre-formatted strategic context block (voice/positioning/objections). */
@@ -243,6 +249,7 @@ export function buildComposePrompt(input: ComposePromptInput): string {
     input.eventBlock,
     campaignBriefBlock(input.campaignBrief),
     prospectBlock,
+    input.companyIntelBlock || "",
     stepBlock,
     collateralBlock,
     input.additionalContext

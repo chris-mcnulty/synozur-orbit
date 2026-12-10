@@ -884,12 +884,31 @@ export default function AdminPage() {
         method: "POST",
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Failed to resume");
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "Failed to resume");
       return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/flagged-crawls"] });
+      toast({ title: "Crawling resumed", description: "Scheduled crawls will include this site again." });
     },
+    onError: (err: Error) => toast({ title: "Failed to resume", description: err.message, variant: "destructive" }),
+  });
+
+  // One-off refresh: queues a single crawl; the site stays paused.
+  const refreshOnceMutation = useMutation({
+    mutationFn: async ({ id }: { id: string }) => {
+      const response = await fetch(`/api/admin/flagged-crawls/competitor/${id}/refresh`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.error || "Failed to queue refresh");
+      return body as { message?: string };
+    },
+    onSuccess: (data) => {
+      toast({ title: "Refresh queued", description: data?.message ?? "Crawling stays paused; data will update when the refresh completes." });
+    },
+    onError: (err: Error) => toast({ title: "Refresh failed", description: err.message, variant: "destructive" }),
   });
 
   const resumeAllCrawlsMutation = useMutation({
@@ -1895,7 +1914,7 @@ export default function AdminPage() {
                 <h4 className="text-sm font-semibold flex items-center gap-2 text-muted-foreground">
                   <Ban className="h-4 w-4" /> Paused Crawls ({(flaggedCrawls?.pausedCompetitors?.length ?? 0) + (flaggedCrawls?.pausedProducts?.length ?? 0)})
                 </h4>
-                <p className="text-xs text-muted-foreground mb-2">These sites are excluded from all scheduled crawls. Resume monitoring once the site is back online.</p>
+                <p className="text-xs text-muted-foreground mb-2">These sites are excluded from all scheduled crawls. Refresh once to update their data while staying paused, or Resume to restore scheduled crawls.</p>
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -1923,7 +1942,10 @@ export default function AdminPage() {
                         <TableCell className="text-muted-foreground text-xs max-w-[180px] truncate" title={c.lastError || undefined}>
                           {c.lastError ?? "—"}
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right space-x-2 whitespace-nowrap">
+                          <Button variant="outline" size="sm" onClick={() => refreshOnceMutation.mutate({ id: c.id })} disabled={refreshOnceMutation.isPending && refreshOnceMutation.variables?.id === c.id} data-testid={`refresh-once-competitor-${c.id}`}>
+                            <RefreshCw className="h-3 w-3 mr-1" /> Refresh once
+                          </Button>
                           <Button variant="outline" size="sm" onClick={() => resumeCrawlMutation.mutate({ type: "competitor", id: c.id })} disabled={resumeCrawlMutation.isPending} data-testid={`resume-competitor-${c.id}`}>
                             <Play className="h-3 w-3 mr-1" /> Resume
                           </Button>

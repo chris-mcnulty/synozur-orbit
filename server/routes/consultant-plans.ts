@@ -3,7 +3,8 @@ import { storage } from "../storage";
 import { db } from "../db";
 import { sql, eq, and, count } from "drizzle-orm";
 import { getRequestContext, ContextError, getActiveTenantId } from "../context";
-import { hasAdminAccess, hasContentAccess, grantConsultantAccessSchema } from "./helpers";
+import { hasAdminAccess, hasContentAccess, grantConsultantAccessSchema, guardManualAction } from "./helpers";
+import { queueCompetitorManualRefresh } from "../services/competitor-refresh-service";
 import { invalidatePlanCache, FEATURE_REGISTRY, FEATURE_CATEGORIES } from "../services/plan-policy";
 import { fromError } from "zod-validation-error";
 import { getAllProviderStatuses, getAvailableModelsByProvider, invalidateAIConfigCache } from "../services/ai-provider";
@@ -761,6 +762,40 @@ export function registerConsultantPlansRoutes(app: Express) {
       } else {
         res.status(400).json({ error: "Invalid type. Must be 'competitor' or 'product'" });
       }
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // One-off refresh of a paused company: queue a single crawl without
+  // unpausing it. Same permission checks as Resume, metered like a manual
+  // crawl. A failed refresh does not count toward auto-pause.
+  app.post("/api/admin/flagged-crawls/:type/:id/refresh", async (req, res) => {
+    try {
+      if (!req.session.userId) return res.status(401).json({ error: "Not authenticated" });
+      const user = await storage.getUser(req.session.userId);
+      if (!user) return res.status(401).json({ error: "Not authenticated" });
+      if (!hasContentAccess(user.role)) return res.status(403).json({ error: "Access denied - Admin only" });
+
+      const { type, id } = req.params;
+      if (type !== "competitor") return res.status(400).json({ error: "One-off refresh is available for companies only" });
+      const isGlobalAdmin = user.role === "Global Admin";
+      const userDomain = user.email.split("@")[1]?.toLowerCase();
+      const competitor = await storage.getCompetitor(id);
+      if (!competitor) return res.status(404).json({ error: "Competitor not found" });
+      if (!isGlobalAdmin && competitor.tenantDomain !== userDomain) return res.status(403).json({ error: "Access denied" });
+      if (!(await guardManualAction(req, res, "manualCrawl"))) return;
+
+      queueCompetitorManualRefresh(competitor, {
+        userId: user.id,
+        tenantDomain: competitor.tenantDomain ?? userDomain ?? "",
+        analysisType: "full",
+      });
+      res.status(202).json({
+        success: true,
+        queued: true,
+        message: `Refresh queued for ${competitor.name}. Crawling stays paused; data will update when it completes.`,
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
