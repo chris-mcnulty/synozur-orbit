@@ -1618,15 +1618,19 @@ export default function OutreachCampaignDetailPage() {
       const res = await apiRequest("POST", `/api/sales-outreach/touches/${draft!.id}/approve`, {});
       return res.json();
     },
-    onSuccess: (data: { webLink?: string; deliveryNote?: string }) => {
+    onSuccess: (data: { webLink?: string; deliveryNote?: string; closedDrafts?: number }) => {
       queryClient.invalidateQueries({ queryKey: prospectsKey });
       queryClient.invalidateQueries({ queryKey: ["saved-outreach-drafts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/sales-outreach/pending-approvals"] });
       queryClient.invalidateQueries({ queryKey: pendingDraftsKey(id) });
       if (reviewQueue) {
         // Approving in the review list moves straight to the next draft.
-        const remaining = reviewQueue.drafts.filter((_, i) => i !== reviewQueue.index);
-        if (remaining.length) openQueuedDraft(remaining, Math.min(reviewQueue.index, remaining.length - 1));
+        // The server closed this person's other drafts of the same step too.
+        const approvedDraft = reviewQueue.drafts[reviewQueue.index];
+        const remaining = reviewQueue.drafts.filter((d, i) => i !== reviewQueue.index && !(approvedDraft
+          && d.prospectId === approvedDraft.prospectId && d.channel === approvedDraft.channel && d.stepNumber === approvedDraft.stepNumber));
+        const before = reviewQueue.drafts.slice(0, reviewQueue.index).filter(d => remaining.includes(d)).length;
+        if (remaining.length) openQueuedDraft(remaining, Math.min(before, remaining.length - 1));
         else { setReviewQueue(null); setDraft(null); }
       } else setDraft(null);
       toast({
@@ -1637,6 +1641,9 @@ export default function OutreachCampaignDetailPage() {
             ? "Draft created in your Outlook — review and send."
             : "Draft approved.",
       });
+      if (data.closedDrafts) {
+        toast({ title: `Closed ${data.closedDrafts} older ${data.closedDrafts === 1 ? "draft" : "drafts"} for this step`, description: "They were replaced by the draft you approved, so they can't be sent by mistake." });
+      }
     },
     onError: (err: any) => toast({ title: "Approval blocked", description: err?.message, variant: "destructive" }),
   });

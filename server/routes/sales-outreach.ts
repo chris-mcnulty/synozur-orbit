@@ -1233,11 +1233,17 @@ export function registerSalesOutreachRoutes(app: Express) {
         }
       }
 
-      const [updated] = await db
-        .update(outreachTouches)
-        .set({ status: "approved", outlookDraftId, linkedinThreadRef, approvedBy: ctx.userId })
-        .where(eq(outreachTouches.id, touch.id))
-        .returning();
+      const { closeLeftoverDrafts } = await import("../services/outreach-superseded-drafts");
+      const { updated, closedDrafts } = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(outreachTouches)
+          .set({ status: "approved", outlookDraftId, linkedinThreadRef, approvedBy: ctx.userId })
+          .where(eq(outreachTouches.id, touch.id))
+          .returning();
+        // Older or alternative drafts of this same step are now leftovers.
+        const closed = await closeLeftoverDrafts(tx, touch);
+        return { updated: row, closedDrafts: closed.length };
+      });
 
       // LinkedIn direct send: flow the send into the marketing contact journey
       // immediately (fire-and-forget). Email touches are handled later by
@@ -1301,7 +1307,7 @@ export function registerSalesOutreachRoutes(app: Express) {
         }
       }
 
-      res.json({ touch: updated, webLink, deliveryNote });
+      res.json({ touch: updated, webLink, deliveryNote, closedDrafts });
     } catch (err: any) {
       console.error("[sales-outreach:approve]", err);
       res.status(500).json({ error: err.message || "Failed to approve draft" });
