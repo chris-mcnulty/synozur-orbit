@@ -57,7 +57,7 @@ function PreflightBody({ contact, canEdit, onConfirm, onCancel }: { contact: Con
   const acknowledgedCurrent = !!context && acknowledged === context.fingerprint;
   const groupBrief = context?.briefs.find((brief) => brief.group === context.messagingGroup);
   if (query.isLoading) return <div aria-label="Loading outreach context" className="space-y-3"><div className="h-16 animate-pulse rounded bg-muted" /><div className="h-40 animate-pulse rounded bg-muted" /></div>;
-  if (query.isError || !context) return <div role="alert" className="space-y-3"><p className="text-sm">Outreach context is unavailable. Drafting is paused until it can be checked.</p><Button variant="outline" onClick={() => query.refetch()}>Retry context</Button></div>;
+  if (query.isError || !context) return <div role="alert" className="space-y-3"><p className="text-sm">Outreach context is unavailable{query.error ? `: ${outreachError(query.error)}` : "."} Drafting is paused until it can be checked.</p><Button variant="outline" onClick={() => query.refetch()}>Retry context</Button></div>;
   return <div className="space-y-4">
     <p className="text-xs leading-relaxed text-muted-foreground">History and outreach hold apply to this contact across campaigns. Follow-up dates are reminders only, never automatic sends.</p>
     {context.hold && <div role="alert" className="flex gap-2 rounded-lg border border-amber-400/60 bg-amber-500/10 p-3 text-sm"><ShieldAlert className="h-5 w-5 shrink-0" /><p><strong>Outreach is on hold.</strong> Drafting and approval are blocked in every campaign. An editor must release the hold before continuing.</p></div>}

@@ -126,3 +126,4 @@
 - [Paused-company one-off refresh](paused-company-one-off-refresh.md) — refreshing a paused competitor must neither count failures nor reset flags; outreach intel freshness keys on lastFullCrawl.
 - [Collateral framing in outreach](collateral-framing.md) — mention papers conversationally, never summarize; key points state ideas; FinOps for AI = outcomes/operating model, not controls.
 - [Marketing ↔ sales campaign link](marketing-sales-campaign-link.md) — outreach optionally links to one marketing campaign; Hub shows people-based results separately, never merged into content totals.
+- [Outreach campaign market scope](outreach-campaign-market-scope.md) — campaigns list across markets, but contact actions only work from the campaign's own market.

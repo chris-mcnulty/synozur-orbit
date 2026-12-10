@@ -7,6 +7,7 @@ import SavedOutreachDrafts from "@/components/sales/saved-outreach-drafts";
 import NewProspectClassification, { newProspectClassificationPayload, type NewProspectClassificationValue } from "@/components/sales/new-prospect-classification";
 import CampaignNextSteps, { CampaignSummary, useCampaignSnapshotInvalidation, type CampaignNextStep } from "@/components/sales/campaign-next-steps";
 import CampaignOverview from "@/components/sales/campaign-overview";
+import CampaignMarketNotice from "@/components/sales/campaign-market-notice";
 import CampaignWorkspaceTabs, { type CampaignWorkspaceTab } from "@/components/sales/campaign-workspace-tabs";
 import CampaignContactActions from "@/components/sales/campaign-contact-actions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -148,6 +149,7 @@ import type { ExtractedCampaignBrief } from "@shared/campaign-brief";
 
 interface OutreachCampaign {
   id: string;
+  marketId?: string | null;
   name: string;
   goalType: string;
   salesGoal: string | null;
@@ -1729,6 +1731,7 @@ export default function OutreachCampaignDetailPage() {
         <Button variant="ghost" size="sm" asChild className="-ml-2">
           <Link href="/app/sales/outreach"><ArrowLeft className="w-4 h-4 mr-1" /> Campaigns</Link>
         </Button>
+        <CampaignMarketNotice campaignMarketId={campaign.marketId} />
 
         <div className="flex min-w-0 flex-col items-stretch gap-3">
           <div className="min-w-0">

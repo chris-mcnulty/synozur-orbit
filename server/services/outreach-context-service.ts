@@ -15,8 +15,9 @@ export async function outreachContextPerson(tenantDomain: string, prospectId: st
     .innerJoin(marketingContacts, and(eq(marketingContacts.id, prospects.contactId), eq(marketingContacts.tenantDomain, tenantDomain)))
     .innerJoin(outreachCampaigns, and(eq(outreachCampaigns.id, prospects.campaignId), eq(outreachCampaigns.tenantDomain, tenantDomain)))
     .where(and(eq(prospects.id, prospectId), eq(prospects.tenantDomain, tenantDomain)));
-  if (!row || (marketId && row.campaign.marketId && row.campaign.marketId !== marketId)) {
-    throw new OutreachContextError("Contact not found in this campaign and market.", 404);
+  if (!row) throw new OutreachContextError("Contact not found in this campaign and market.", 404);
+  if (marketId && row.campaign.marketId && row.campaign.marketId !== marketId) {
+    throw new OutreachContextError("This campaign belongs to a different market. Switch to the campaign's market to work on its contacts.", 404, "OUTREACH_OTHER_MARKET");
   }
   return row;
 }
