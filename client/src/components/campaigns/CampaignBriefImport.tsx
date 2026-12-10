@@ -121,15 +121,18 @@ export function CampaignBriefImport({
   onApply,
   usedFields,
   className,
+  defaultOpen = false,
 }: {
   purpose: Purpose;
   onApply: (values: ConfirmedBrief) => void;
   /** Fields this form can use; others are shown greyed as "not used here". */
   usedFields: CampaignBriefFieldKey[];
   className?: string;
+  /** Open the brief dialog right away (used by "New from a brief" links). */
+  defaultOpen?: boolean;
 }) {
   const { toast } = useToast();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [result, setResult] = useState<CampaignBriefExtractResponse | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [checked, setChecked] = useState<Set<CampaignBriefFieldKey>>(new Set());

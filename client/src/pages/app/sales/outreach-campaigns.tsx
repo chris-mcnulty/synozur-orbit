@@ -6,7 +6,7 @@ import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId } from "@/lib/tabContext";
 import { formatDistanceToNow } from "date-fns";
-import { Send, Plus, ArrowRight, AlertTriangle, CheckCircle2, Settings, MoreHorizontal, Archive, Trash2 } from "lucide-react";
+import { Send, Plus, ArrowRight, AlertTriangle, CheckCircle2, Settings, MoreHorizontal, Archive, Trash2, FileText } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -161,6 +161,11 @@ export default function OutreachCampaignsPage() {
           <div className="flex items-center gap-2">
             <Button variant="outline" size="icon" asChild data-testid="button-outreach-settings" title="Outreach settings">
               <Link href="/app/sales/outreach/settings"><Settings className="w-4 h-4" /></Link>
+            </Button>
+            <Button variant="outline" asChild data-testid="button-new-campaign-from-brief">
+              <Link href="/app/sales/outreach/new?brief=1">
+                <FileText className="w-4 h-4 mr-1.5" /> New from a brief
+              </Link>
             </Button>
             <Button asChild data-testid="button-new-campaign">
               <Link href="/app/sales/outreach/new">

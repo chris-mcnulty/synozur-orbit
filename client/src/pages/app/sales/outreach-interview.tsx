@@ -70,7 +70,9 @@ export default function OutreachInterviewPage() {
   const [stepIdx, setStepIdx] = useState(0);
 
   // Seed the goal from an "Act on this insight" handoff (?goal=...).
-  const initialGoal = new URLSearchParams(useSearch()).get("goal") ?? "";
+  const searchParams = new URLSearchParams(useSearch());
+  const initialGoal = searchParams.get("goal") ?? "";
+  const startFromBrief = searchParams.get("brief") === "1";
 
   // Form state
   const [name, setName] = useState("");
@@ -199,6 +201,7 @@ export default function OutreachInterviewPage() {
             </p>
             <CampaignBriefImport
               purpose="sales"
+              defaultOpen={startFromBrief}
               onApply={applyBrief}
               usedFields={["name", "goal", "message", "objective", "audience", "targetRoles", "geographies", "industries", "companySize", "callToAction", "eventName", "eventDate", "channels"]}
             />

@@ -1758,6 +1758,14 @@ export default function OutreachCampaignDetailPage() {
               </Button>
             )}
             {canEdit && (
+              <CampaignBriefUpdate
+                purpose="sales"
+                buildProposals={buildBriefProposals}
+                onApply={async changes => { await briefUpdate.mutateAsync(changes); }}
+                saving={briefUpdate.isPending}
+              />
+            )}
+            {canEdit && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" data-testid="button-campaign-detail-menu">
@@ -1879,15 +1887,7 @@ export default function OutreachCampaignDetailPage() {
         </section>
         <section id="campaign-panel-setup" role="tabpanel" aria-labelledby="campaign-tab-setup" hidden={campaignTab !== "setup"} className="space-y-4">
         {canEdit && <div className="flex justify-end">
-          <div className="flex gap-2">
-            <CampaignBriefUpdate
-              purpose="sales"
-              buildProposals={buildBriefProposals}
-              onApply={async changes => { await briefUpdate.mutateAsync(changes); }}
-              saving={briefUpdate.isPending}
-            />
-            <Button variant="outline" size="sm" onClick={openEdit} data-testid="button-edit-campaign"><Pencil className="mr-1.5 h-4 w-4" />Edit campaign configuration</Button>
-          </div>
+          <Button variant="outline" size="sm" onClick={openEdit} data-testid="button-edit-campaign"><Pencil className="mr-1.5 h-4 w-4" />Edit campaign configuration</Button>
         </div>}
         <CampaignDraftingBrief campaignId={campaign.id} queryKey={campaignKey} canEdit={canEdit}
           goal={campaign.salesGoal || campaign.interview?.goal || null} message={campaign.interview?.message}
