@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Sparkles, X, ArrowRight } from "lucide-react";
@@ -5,7 +6,20 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
 
+const OPEN_EVENT = "orbit:open-whats-new";
+
+/** Reopen the What's New dialog on demand (e.g. from the Help menu), even after it was dismissed. */
+export function openWhatsNew() {
+  window.dispatchEvent(new Event(OPEN_EVENT));
+}
+
 export default function WhatsNewModal() {
+  const [reopened, setReopened] = useState(false);
+  useEffect(() => {
+    const onOpen = () => setReopened(true);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
 
@@ -28,16 +42,18 @@ export default function WhatsNewModal() {
     },
   });
 
+  // Only the first, automatic showing records a dismissal; reopening is read-only.
   const handleDismiss = () => {
-    dismissMutation.mutate();
+    setReopened(false);
+    if (data?.showModal) dismissMutation.mutate();
   };
 
   const handleViewChangelog = () => {
-    dismissMutation.mutate();
+    handleDismiss();
     setLocation("/app/changelog");
   };
 
-  if (!data?.showModal) return null;
+  if (!data || !(data.showModal || reopened)) return null;
 
   return (
     <Dialog open={true} onOpenChange={(open) => { if (!open) handleDismiss(); }}>

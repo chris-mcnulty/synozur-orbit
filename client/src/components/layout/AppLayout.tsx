@@ -8,6 +8,7 @@ import {
   Plus,
   Loader2,
   HelpCircle,
+  Sparkles,
   Info,
   Lock,
   Rocket,
@@ -36,7 +37,8 @@ import ContextBar from "@/components/layout/ContextBar";
 import NotificationCentre from "@/components/layout/NotificationCentre";
 import { JobActivityIndicator, useJobCompletionToasts } from "@/components/layout/JobActivityIndicator";
 import CommandPalette from "@/components/CommandPalette";
-import WhatsNewModal from "@/components/WhatsNewModal";
+import WhatsNewModal, { openWhatsNew } from "@/components/WhatsNewModal";
+import { CURRENT_APP_VERSION } from "@shared/release";
 import { SynozurAppSwitcher } from "@/components/SynozurAppSwitcher";
 import { calculateStaleness } from "@/lib/staleness";
 import PageBreadcrumbs, { type BreadcrumbCrumb } from "@/components/layout/PageBreadcrumbs";
@@ -731,6 +733,10 @@ function AppLayoutShell({ children, breadcrumbs }: AppLayoutProps) {
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuLabel>Help</DropdownMenuLabel>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => openWhatsNew()} className="flex items-center gap-2 cursor-pointer" data-testid="mobile-help-whats-new">
+                  <Sparkles size={14} className="text-primary" />
+                  <span>What's new in v{CURRENT_APP_VERSION}</span>
+                </DropdownMenuItem>
                 {helpItems.map((item) => (
                   <DropdownMenuItem key={item.href} asChild>
                     <Link href={item.href} className="flex items-center gap-2 cursor-pointer" data-testid={`mobile-help-${item.label.toLowerCase().replace(/\s+/g, "-")}`}>
@@ -823,6 +829,10 @@ function AppLayoutShell({ children, breadcrumbs }: AppLayoutProps) {
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuLabel>Help</DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => openWhatsNew()} className="flex items-center gap-2 cursor-pointer" data-testid="desktop-help-whats-new">
+                <Sparkles size={14} className="text-primary" />
+                <span className="flex-1">What's new in v{CURRENT_APP_VERSION}</span>
+              </DropdownMenuItem>
               {helpItems.map((item) => {
                 const indicator = navIndicators[item.href];
                 return (
