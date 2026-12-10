@@ -14,7 +14,8 @@ export interface SeoTitleSuffix {
 }
 
 const MAX_SUFFIX_WORDS = 10;
-const MIN_CLIPPED_LENGTH = 8;
+// Product names can be short ("Vega | The Synozur Alliance"); the user reviews every clip.
+const MIN_CLIPPED_LENGTH = 3;
 
 function words(s: string): string[] {
   return s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);

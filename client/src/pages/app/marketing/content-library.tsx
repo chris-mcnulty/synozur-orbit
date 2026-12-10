@@ -43,6 +43,7 @@ import WebsiteMcpImportDialog from "@/components/marketing/WebsiteMcpImportDialo
 import { itemDeepLinkHref } from "@/lib/marketing-deep-links";
 import { CatalogBatchImportDialog } from "@/components/marketing/CatalogBatchImportDialog";
 import { SeoTitleSuffixHint } from "@/components/marketing/SeoTitleSuffixHint";
+import { ClipTitleSuffixesButton } from "@/components/marketing/ClipTitleSuffixesDialog";
 import { RegenerateSelectedSummaries } from "@/components/marketing/RegenerateSelectedSummaries";
 import { DraftWritingPerspectiveControl, useGenerationWritingPerspective } from "@/components/marketing/writing-perspective";
 import { selectionForContext, toggleSelectedId } from "@/components/marketing/catalog-selection";
@@ -1389,6 +1390,8 @@ export default function ContentLibraryPage() {
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+
+              <ClipTitleSuffixesButton contextSnapshot={contextSnapshot} />
 
               {/* Categories — icon only to save space */}
               <Button variant="outline" size="sm" onClick={() => setManageCategoriesOpen(true)} title="Manage categories" data-testid="button-manage-categories">

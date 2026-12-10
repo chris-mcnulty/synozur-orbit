@@ -184,6 +184,33 @@ describe.skipIf(process.env.RUN_CATALOG_DB_TESTS !== "1")("catalog import → pl
     const [row] = await db.select().from(schema.contentAssets).where(eq(schema.contentAssets.id, assets[0]));
     expect(row.tags).toEqual({ seasons: ["Winter"], locations: ["Oregon"], topics: ["Product", "Cityscapes"] });
   });
+  it("lists website-name title endings and clips only the exact suggested titles", async () => {
+    const seeded = await db.insert(schema.contentAssets).values([
+      { tenantDomain: domain, marketId, createdBy: userId, title: "Ocean Print Guide | Prints Example", url: "https://prints.example/guide" },
+      { tenantDomain: domain, marketId, createdBy: userId, title: "Coastal Series | Prints Example", url: "https://prints.example/coastal" },
+      { tenantDomain: domain, marketId: otherMarket, createdBy: userId, title: "Other Market Guide | Prints Example" },
+    ]).returning();
+    const listed = await request(app).get("/api/content-assets/title-suffixes");
+    expect(listed.status).toBe(200);
+    const ids = listed.body.items.map((i: any) => i.id);
+    expect(ids).toEqual(expect.arrayContaining([seeded[0].id, seeded[1].id]));
+    expect(ids).not.toContain(seeded[2].id);
+    // Someone renames the second asset after the list loaded; an arbitrary title is never accepted.
+    await db.update(schema.contentAssets).set({ title: "Coastal Series Renamed | Prints Example" }).where(eq(schema.contentAssets.id, seeded[1].id));
+    const result = await request(app).post("/api/content-assets/clip-titles").send({ items: [
+      { id: seeded[0].id, title: "Ocean Print Guide" },
+      { id: seeded[1].id, title: "Coastal Series" },
+      { id: seeded[2].id, title: "Other Market Guide" },
+      { id: assets[0], title: "Anything else" },
+    ] });
+    expect(result.body).toEqual({ updated: 1, skipped: 3 });
+    const rows = await db.select().from(schema.contentAssets).where(inArray(schema.contentAssets.id, seeded.map(r => r.id)));
+    const byId = new Map(rows.map(r => [r.id, r.title]));
+    expect(byId.get(seeded[0].id)).toBe("Ocean Print Guide");
+    expect(byId.get(seeded[1].id)).toBe("Coastal Series Renamed | Prints Example");
+    expect(byId.get(seeded[2].id)).toBe("Other Market Guide | Prints Example");
+    await db.delete(schema.contentAssets).where(inArray(schema.contentAssets.id, seeded.map(r => r.id)));
+  });
   it("deduplicates equivalent URLs, retains partial results, retries failures only, and imports once", async () => {
     const started = await request(app).post("/api/catalog-imports").send({ urls: [
       "https://prints.example/reviewed", "https://www.prints.example/reviewed/?utm_source=x",

@@ -4,7 +4,8 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { db } from "../db";
 import { getRequestContext } from "../context";
-import { catalogImports, catalogImportRows, contentAssets, contentTopicTags, campaigns, campaignRotationSlots } from "@shared/schema";
+import { catalogImports, catalogImportRows, contentAssets, contentTopicTags, campaigns, campaignRotationSlots, companyProfiles } from "@shared/schema";
+import { detectSeoTitleSuffix } from "@shared/seo-title-suffix";
 import { canonicalCatalogUrl, changeTopics, normalizeTopics, topicListSchema } from "@shared/catalog";
 import { extractContentFromUrl } from "../services/content-extraction";
 import { enqueue } from "../services/job-queue";
@@ -151,6 +152,49 @@ export function registerCatalogRoutes(app: Express, guard: CatalogGuard) {
         return rows.length;
       });
       res.json({ updated });
+    } catch (error) { catalogError(res, error); }
+  });
+  // Titles imported with website SEO endings ("… | The Synozur Alliance").
+  // Listing is read-only; clipping only accepts the exact clip Orbit would
+  // suggest for the asset's current title, so a stale list can't overwrite
+  // a title someone has since edited.
+  async function titleSuffixCandidates(ctx: CatalogContext) {
+    const [profile] = await db.select({ companyName: companyProfiles.companyName }).from(companyProfiles)
+      .where(catalogScope(companyProfiles, ctx)).limit(1);
+    const rows = await db.select({ id: contentAssets.id, title: contentAssets.title, url: contentAssets.url, status: contentAssets.status })
+      .from(contentAssets).where(and(catalogScope(contentAssets, ctx), ne(contentAssets.status, "deleted")));
+    return rows.flatMap(row => {
+      const found = detectSeoTitleSuffix(row.title, { url: row.url, brandNames: [profile?.companyName] });
+      return found ? [{ id: row.id, title: row.title, status: row.status, clipped: found.clipped, suffix: found.suffix.trim() }] : [];
+    });
+  }
+  app.get("/api/content-assets/title-suffixes", async (req, res) => {
+    if (!await guard(req, res, "contentLibrary")) return;
+    try {
+      const items = await titleSuffixCandidates(await getRequestContext(req));
+      items.sort((a, b) => (a.status === b.status ? a.title.localeCompare(b.title) : a.status === "active" ? -1 : 1));
+      res.json({ items });
+    } catch (error) { catalogError(res, error); }
+  });
+  app.post("/api/content-assets/clip-titles", async (req, res) => {
+    if (!await guard(req, res, "contentLibrary")) return;
+    try {
+      const ctx = await getRequestContext(req); requireCatalogWrite(ctx);
+      const body = z.object({ items: z.array(z.object({ id: z.string(), title: z.string() })).min(1).max(1000) }).parse(req.body);
+      const expected = new Map((await titleSuffixCandidates(ctx)).map(c => [c.id, c]));
+      let updated = 0;
+      let skipped = 0;
+      await db.transaction(async tx => {
+        for (const item of body.items) {
+          const candidate = expected.get(item.id);
+          if (!candidate || candidate.clipped !== item.title) { skipped++; continue; }
+          const rows = await tx.update(contentAssets).set({ title: candidate.clipped, updatedAt: new Date() })
+            .where(and(catalogScope(contentAssets, ctx), eq(contentAssets.id, item.id), eq(contentAssets.title, candidate.title)))
+            .returning({ id: contentAssets.id });
+          if (rows.length) updated++; else skipped++;
+        }
+      });
+      res.json({ updated, skipped });
     } catch (error) { catalogError(res, error); }
   });
   app.post("/api/catalog-imports", async (req, res) => {
