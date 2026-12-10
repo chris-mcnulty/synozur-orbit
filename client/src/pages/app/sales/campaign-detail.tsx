@@ -74,6 +74,7 @@ import DiscoveryImportSettings from "@/components/sales/discovery-import-setting
 import { useHubspotPreview, type InterpretedProspectRequest } from "@/components/sales/use-hubspot-preview";
 import ProspectRequestSummary from "@/components/sales/prospect-request-summary";
 import CampaignDraftingBrief from "@/components/sales/campaign-drafting-brief";
+import { BatchDraftButton, DraftBatchPanel, pendingDraftsKey, useLatestDraftBatch, usePendingDrafts, type PendingDraft } from "@/components/sales/batch-drafting";
 import { SharpenDiffPanel } from "@/components/SharpenDiffPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -594,6 +595,8 @@ export default function OutreachCampaignDetailPage() {
   // Draft review dialog state.
   const [draft, setDraft] = useState<Touch | null>(null);
   const [draftProspect, setDraftProspect] = useState<Prospect | null>(null);
+  // One-after-another review of every pending draft in the campaign.
+  const [reviewQueue, setReviewQueue] = useState<{ drafts: PendingDraft[]; index: number } | null>(null);
   const [savedDraftContact, setSavedDraftContact] = useState<{ person: Prospect; scope: string; draftId?: string } | null>(null);
   const draftSearch = useSearch();
   const handledDraftLink = useRef("");
@@ -998,6 +1001,16 @@ export default function OutreachCampaignDetailPage() {
       return r.json();
     },
   });
+  const pendingDrafts = usePendingDrafts(id);
+  const latestBatch = useLatestDraftBatch(id, canEditOutreach);
+  const batchDraftedCount = latestBatch.data?.items.filter(item => item.status === "drafted").length ?? 0;
+  const batchStatus = latestBatch.data?.status;
+  useEffect(() => {
+    // New drafts landed (or the run ended): refresh the review count and statuses.
+    queryClient.invalidateQueries({ queryKey: pendingDraftsKey(id) });
+    queryClient.invalidateQueries({ queryKey: prospectsKey });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, batchDraftedCount, batchStatus]);
 
   const uniqueSources = useMemo(() => {
     const s = new Set(prospects.map((p) => p.source).filter(Boolean) as string[]);
@@ -1122,6 +1135,34 @@ export default function OutreachCampaignDetailPage() {
     },
   });
 
+  function openQueuedDraft(drafts: PendingDraft[], index: number) {
+    const next = drafts[index];
+    if (!next) {
+      setReviewQueue(null);
+      setDraft(null);
+      toast({ title: "All drafts reviewed", description: "There are no more drafts in this review list." });
+      return;
+    }
+    setReviewQueue({ drafts, index });
+    openDraft(next as unknown as Touch, prospects.find(p => p.id === next.prospectId) ?? null);
+  }
+
+  async function startReviewQueue() {
+    const result = await pendingDrafts.refetch();
+    const drafts = result.data ?? [];
+    if (!drafts.length) { toast({ title: "No drafts waiting for review" }); return; }
+    openQueuedDraft(drafts, 0);
+  }
+
+  async function moveInQueue(step: 1 | -1) {
+    if (!reviewQueue || !draft) return;
+    // Keep edits: save the current draft before moving on.
+    if (draftBody !== (draft.body ?? "") || draftSubject !== (draft.subject ?? "")) {
+      try { await saveDraft.mutateAsync(); } catch { return; }
+    }
+    openQueuedDraft(reviewQueue.drafts, reviewQueue.index + step);
+  }
+
   function openDraft(t: Touch, p?: Prospect | null) {
     setSharpenResult(null);
     setDraft(t);
@@ -1209,6 +1250,7 @@ export default function OutreachCampaignDetailPage() {
       if (request?.scope !== composeScopeRef.current) return;
       queryClient.invalidateQueries({ queryKey: prospectsKey });
       if (data.rememberedContext) queryClient.invalidateQueries({ queryKey: campaignKey });
+      queryClient.invalidateQueries({ queryKey: pendingDraftsKey(id) });
       clarifications.succeeded(vars, request.scope);
       openDraft(data.touch, vars.prospect);
       toast({
@@ -1564,7 +1606,13 @@ export default function OutreachCampaignDetailPage() {
       queryClient.invalidateQueries({ queryKey: prospectsKey });
       queryClient.invalidateQueries({ queryKey: ["saved-outreach-drafts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/sales-outreach/pending-approvals"] });
-      setDraft(null);
+      queryClient.invalidateQueries({ queryKey: pendingDraftsKey(id) });
+      if (reviewQueue) {
+        // Approving in the review list moves straight to the next draft.
+        const remaining = reviewQueue.drafts.filter((_, i) => i !== reviewQueue.index);
+        if (remaining.length) openQueuedDraft(remaining, Math.min(reviewQueue.index, remaining.length - 1));
+        else { setReviewQueue(null); setDraft(null); }
+      } else setDraft(null);
       toast({
         title: "Approved",
         description: data.deliveryNote
@@ -1872,6 +1920,13 @@ export default function OutreachCampaignDetailPage() {
           />
         </section>}
         <section id="campaign-panel-prospects" role="tabpanel" aria-labelledby="campaign-tab-prospects" hidden={campaignTab !== "prospects"} className="space-y-4">
+        <DraftBatchPanel campaignId={id} batch={latestBatch.data} pendingCount={pendingDrafts.data?.length ?? 0} canEdit={canEditOutreach}
+          onReview={startReviewQueue}
+          onReviewContact={prospectId => {
+            const person = prospects.find(p => p.id === prospectId);
+            if (!person) { toast({ title: "Contact no longer available", description: "Refresh the campaign to see the latest contacts." }); return; }
+            compose.mutate({ prospect: person, channel: latestBatch.data?.channel ?? (composeChannels.includes("email") ? "email" : "linkedin"), intent: "outreach" });
+          }} />
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base">
@@ -1996,6 +2051,8 @@ export default function OutreachCampaignDetailPage() {
                 }}
                 onClear={clearPeopleFilters} uniqueCount={classification.filteredPeople.length}
                 membershipCount={classification.membershipCount} />
+              {canEditOutreach && <BatchDraftButton campaignId={id} selectedIds={classification.selectedIds} channels={composeChannels}
+                canEdit={canEditOutreach} running={latestBatch.data?.status === "running"} onStarted={classification.clearSelection} />}
               {classification.canEdit && <BulkMessagingEditor key={JSON.stringify([classification.selectionScope, classification.selectedIds])}
                 campaignId={id} selectedIds={classification.selectedIds} canEdit={classification.canEdit} onSaved={classification.clearSelection} />}
               <BulkCampaignRemoval campaignId={id} selectedIds={classification.selectedIds}
@@ -3362,9 +3419,18 @@ export default function OutreachCampaignDetailPage() {
       />}
 
       {/* Draft review dialog */}
-      <Dialog open={!!draft} onOpenChange={(o) => { if (!o) { setDraft(null); setSharpenResult(null); } }}>
+      <Dialog open={!!draft} onOpenChange={(o) => { if (!o) { setDraft(null); setSharpenResult(null); setReviewQueue(null); queryClient.invalidateQueries({ queryKey: pendingDraftsKey(id) }); } }}>
         <DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
+            {reviewQueue && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" data-testid="review-queue-nav">
+              <span>Draft {reviewQueue.index + 1} of {reviewQueue.drafts.length}{draftProspect ? ` · ${draftProspect.name}` : ""}</span>
+              <span className="flex gap-1">
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={reviewQueue.index === 0 || saveDraft.isPending || approve.isPending} onClick={() => moveInQueue(-1)} data-testid="button-review-prev">Previous</Button>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={saveDraft.isPending || approve.isPending} onClick={() => moveInQueue(1)} data-testid="button-review-next">
+                  {reviewQueue.index + 1 >= reviewQueue.drafts.length ? "Finish" : "Skip to next"}
+                </Button>
+              </span>
+            </div>}
             <DialogTitle className="flex items-center gap-2">
               {isLinkedInDraft ? <Linkedin className="w-4 h-4" /> : <Mail className="w-4 h-4" />}
               Review draft — step {draft?.stepNumber}

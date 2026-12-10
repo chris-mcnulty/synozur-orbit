@@ -5594,6 +5594,34 @@ export const outreachTouches = pgTable("outreach_touches", {
   tenantCampaignStatusIdx: index("outreach_touches_tenant_campaign_status_idx").on(table.tenantDomain, table.campaignId, table.status),
 }));
 
+// A "draft for selected contacts" run. Items are processed one at a time in the
+// background; each item records its own outcome so the seller can come back later.
+export type OutreachDraftBatchItemStatus = "queued" | "drafting" | "drafted" | "needs_input" | "needs_review" | "skipped" | "failed";
+export interface OutreachDraftBatchItem {
+  prospectId: string;
+  name: string;
+  status: OutreachDraftBatchItemStatus;
+  touchId?: string;
+  message?: string;
+  questions?: string[];
+}
+export const outreachDraftBatches = pgTable("outreach_draft_batches", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantDomain: text("tenant_domain").notNull(),
+  marketId: varchar("market_id"),
+  campaignId: varchar("campaign_id").notNull().references(() => outreachCampaigns.id, { onDelete: "cascade" }),
+  createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+  channel: text("channel").notNull().default("email"),
+  status: text("status").notNull().default("running"), // running | done | cancelled
+  items: jsonb("items").$type<OutreachDraftBatchItem[]>().notNull(),
+  heartbeatAt: timestamp("heartbeat_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => ({
+  campaignIdx: index("outreach_draft_batches_campaign_idx").on(table.tenantDomain, table.campaignId, table.createdAt),
+}));
+export type OutreachDraftBatch = typeof outreachDraftBatches.$inferSelect;
+
 export type OutreachResourceType = "product_info" | "scheduler" | "event_details" | "case_study" | "other";
 
 // Digital assets attached to a campaign, injected at the right cadence step.

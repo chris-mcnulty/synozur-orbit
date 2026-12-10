@@ -7,6 +7,7 @@ import { requestPublicBaseUrl } from "./outreach-asset-links";
 import { registerOutreachContextRoutes } from "./outreach-context";
 import { registerOutreachWorkspaceRoutes } from "./outreach-workspace";
 import { registerEmailThreadRoutes } from "./email-thread";
+import { registerOutreachDraftBatchRoutes } from "./outreach-draft-batches";
 import { newProspectMetadata } from "@shared/outreach-campaign-workspace";
 import { editCampaignContact } from "../services/campaign-contact-edit-service";
 import { contactChangeActor, setContactChangeActor } from "../services/contact-change-history";
@@ -182,6 +183,7 @@ export function registerSalesOutreachRoutes(app: Express) {
   registerCampaignClassificationRoutes(app);
   registerOutreachWorkspaceRoutes(app);
   registerEmailThreadRoutes(app);
+  registerOutreachDraftBatchRoutes(app);
   registerRoughContactImportRoutes(app);
   registerApolloRevealRoutes(app);
   // Readiness — informational, ungated (matches /api/marketing/context-readiness).
