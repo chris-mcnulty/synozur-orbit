@@ -53,6 +53,15 @@ export interface ScoredDiscoveryCandidate {
 export interface DiscoverResult {
   backend: DiscoveryBackendId;
   apolloPreviews?: ApolloSearchPreview[];
+  /**
+   * How the Apollo previews were found: `exact` filters, or a `broadened`
+   * retry that kept the industry/employer boundary (described by
+   * `relaxationApplied`). Previews from an industry-dropped retry are never
+   * returned.
+   */
+  apolloPreviewScope?: "exact" | "broadened";
+  /** Off-topic Apollo people withheld because only an industry-dropped retry found them. */
+  apolloOffTopicWithheldCount?: number;
   candidates: ScoredDiscoveryCandidate[];
   /** Raw count found before dedup/scoring — lets the UI explain "0 new". */
   foundCount: number;
@@ -212,6 +221,8 @@ export async function discoverProspects(
   let relaxationApplied: string | undefined;
   let accountCluster: string[] | undefined;
   let apolloPreviews: ApolloSearchPreview[] | undefined;
+  let apolloPreviewScope: DiscoverResult["apolloPreviewScope"];
+  let apolloOffTopicWithheldCount: number | undefined;
 
   if (backend === "salesnav") {
     try {
@@ -231,11 +242,31 @@ export async function discoverProspects(
   if (backend === "apollo") {
     try {
       const apolloResult = await searchApollo(tenantDomain, input);
-      found = apolloResult.candidates;
+      const offTopic = apolloResult.matchScope === "industry_dropped";
+      // Defensive boundary: nothing from an industry-dropped retry is shown.
+      found = offTopic ? [] : apolloResult.candidates;
       droppedCount = apolloResult.droppedCount;
       expansionSummary = apolloResult.expansionSummary;
-      relaxationApplied = apolloResult.relaxationApplied;
-      apolloPreviews = apolloResult.previews;
+      relaxationApplied = offTopic ? undefined : apolloResult.relaxationApplied;
+      // Never surface people found only after the industry filter was
+      // dropped — they answer "any senior leader in the area", not the request.
+      apolloPreviews = offTopic ? undefined : apolloResult.previews;
+      const unrevealedCount = offTopic ? 0 : apolloResult.unrevealedCount ?? 0;
+      if (apolloPreviews?.length) {
+        apolloPreviewScope = apolloResult.matchScope === "broadened" ? "broadened" : "exact";
+      }
+      if (offTopic && apolloResult.offTopicWithheldCount) {
+        apolloOffTopicWithheldCount = apolloResult.offTopicWithheldCount;
+      }
+      const filters = apolloResult.appliedFilters;
+      const industryText = filters?.industries?.length ? filters.industries.slice(0, 3).join(", ") : "this industry";
+      const areaText = filters?.locations?.length ? filters.locations.slice(0, 3).join(", ") : "the target area";
+      const offTopicNotice = offTopic
+        ? `Apollo had no matches in ${industryText} for ${areaText}. It only found people after dropping the industry filter, so ${apolloOffTopicWithheldCount ?? "those"} off-topic result${apolloOffTopicWithheldCount === 1 ? " was" : "s were"} withheld.`
+        : undefined;
+      const previewNoun = apolloPreviewScope === "broadened"
+        ? `previews from a broadened search (${apolloResult.relaxationApplied ?? "filters relaxed"})`
+        : "matching previews";
 
       // Companies-first pass for event campaigns: when the people-search
       // yields little, find fitting organizations in the target geography and
@@ -262,12 +293,14 @@ export async function discoverProspects(
       // so the user sees something useful rather than a blank list. Capture
       // the applied filters so the UI can explain which fields were too narrow.
       if (found.length === 0 && isWebSearchAvailable()) {
-        console.log(`[discovery] Apollo returned 0 importable contacts (${apolloResult.unrevealedCount ?? 0} unrevealed previews) — falling back to web discovery`);
+        console.log(`[discovery] Apollo returned 0 importable contacts (${unrevealedCount} unrevealed previews${offTopic ? `, ${apolloOffTopicWithheldCount ?? 0} off-topic withheld` : ""}) — falling back to web discovery`);
         // Hidden identities are not a filter failure; don't suggest changing
-        // campaign targeting when Apollo already returned matching previews.
-        apolloDiagnostics = apolloResult.unrevealedCount ? undefined : apolloResult.appliedFilters;
-        fallbackReason = apolloResult.unrevealedCount
-          ? `Apollo returned ${apolloResult.unrevealedCount} matching previews with hidden surnames, not importable contacts. Revealing them requires Apollo enrichment; no enrichment was requested. Showing web research${company ? " restricted to the selected company" : ""} instead.`
+        // campaign targeting when Apollo already returned previews.
+        apolloDiagnostics = unrevealedCount ? undefined : apolloResult.appliedFilters;
+        fallbackReason = offTopicNotice
+          ? `${offTopicNotice} Showing web research${company ? " restricted to the selected company" : ""} instead.`
+          : unrevealedCount
+          ? `Apollo returned ${unrevealedCount} ${previewNoun} with hidden surnames, not importable contacts. Revealing them requires Apollo enrichment; no enrichment was requested. Showing web research${company ? " restricted to the selected company" : ""} instead.`
           : company
           ? "Apollo returned no matches — showing web research restricted to the selected company."
           : "Apollo returned no matches for these filters — showing broadened web research results instead.";
@@ -275,6 +308,9 @@ export async function discoverProspects(
         // Web fallback researches broadly instead of mirroring the filters
         // that already failed.
         input.broaden = true;
+      } else if (found.length === 0 && offTopicNotice) {
+        apolloDiagnostics = apolloResult.appliedFilters;
+        fallbackReason = offTopicNotice;
       }
     } catch (err) {
       if (err instanceof ApolloDiscoveryError) {
@@ -306,7 +342,9 @@ export async function discoverProspects(
     } catch (err) {
       if (!apolloPreviews?.length) throw err;
       backend = "apollo";
-      fallbackReason = "Web research could not complete. Matching Apollo previews are available below for an optional, explicitly confirmed paid reveal.";
+      fallbackReason = apolloPreviewScope === "broadened"
+        ? "Web research could not complete. Apollo previews from a broadened search (not exact matches) are available below for an optional, explicitly confirmed paid reveal."
+        : "Web research could not complete. Matching Apollo previews are available below for an optional, explicitly confirmed paid reveal.";
     }
   }
 
@@ -333,7 +371,7 @@ export async function discoverProspects(
   }));
   scored.sort((a, b) => b.scored.score - a.scored.score);
 
-  return { backend, candidates: scored, foundCount, droppedCount, usage, searchCount, model, provider, fallbackReason, apolloDiagnostics, expansionSummary, relaxationApplied, intentExpansion, accountCluster, apolloPreviews };
+  return { backend, candidates: scored, foundCount, droppedCount, usage, searchCount, model, provider, fallbackReason, apolloDiagnostics, expansionSummary, relaxationApplied, intentExpansion, accountCluster, apolloPreviews, apolloPreviewScope, apolloOffTopicWithheldCount };
 }
 
 /**

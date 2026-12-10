@@ -31,6 +31,9 @@ describe("buildRelaxationTiers", () => {
     expect(tiers[2].body.q_keywords).toBeUndefined();
     expect(tiers[2].body.person_seniorities).toContain("c_suite");
     expect(tiers[2].body.person_locations).toEqual(["Seattle, Washington"]);
+
+    // Only the industry-dropped tier is classified as off-topic.
+    expect(tiers.map(t => t.scope)).toEqual(["broadened", "broadened", "industry_dropped"]);
   });
 
   it("skips tiers that have nothing to relax", () => {

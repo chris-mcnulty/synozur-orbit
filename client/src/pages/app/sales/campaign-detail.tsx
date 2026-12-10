@@ -70,7 +70,7 @@ import PasteContactsDialog, { type ParsedContact } from "@/components/sales/past
 import EmailThreadDialog from "@/components/sales/email-thread-dialog";
 import ContactEditDialog from "@/components/sales/contact-edit-dialog";
 import ContactMeetingIndicator, { type DirectoryMeeting } from "@/components/sales/contact-meeting-indicator";
-import ApolloRevealPreview from "@/components/sales/apollo-reveal-preview";
+import ApolloRevealPreview, { apolloPreviewPlacement } from "@/components/sales/apollo-reveal-preview";
 import HubspotCompanySearch, { DiscoveryHubspotCheck } from "@/components/sales/hubspot-company-search";
 import DiscoveryImportSettings from "@/components/sales/discovery-import-settings";
 import { useHubspotPreview, type InterpretedProspectRequest } from "@/components/sales/use-hubspot-preview";
@@ -375,6 +375,9 @@ interface DiscoverResult {
   interpretedRequest?: InterpretedProspectRequest | null;
   candidates: ScoredDiscoveryCandidate[];
   apolloPreviews?: ApolloRevealPreviewType[];
+  /** "broadened" when the previews came from a relaxed (same-industry) retry. */
+  apolloPreviewScope?: "exact" | "broadened";
+  apolloOffTopicWithheldCount?: number;
   foundCount: number;
   droppedCount: number;
   /** Set when the primary backend returned 0 results and was retried with a fallback. */
@@ -1700,6 +1703,25 @@ export default function OutreachCampaignDetailPage() {
   const addEmailValue = form.email.trim();
   const addEmailValid = !addEmailValue || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addEmailValue);
   const canAddProspect = !!(form.name.trim() || addEmailValue) && addEmailValid;
+
+  // Broadened Apollo previews are secondary and always sit below the
+  // candidates area; placement is fixed per result (see apolloPreviewPlacement).
+  const previewsBroadened = discoverResult?.apolloPreviewScope === "broadened";
+  const previewsAfterCandidates = apolloPreviewPlacement(discoverResult?.apolloPreviewScope) === "below";
+  const apolloPreviewSection = discoverResult?.apolloPreviews && discoverResult.apolloPreviews.length > 0 ? (
+    <ApolloRevealPreview
+      key={discoverResultGeneration}
+      campaignId={id}
+      previews={discoverResult.apolloPreviews}
+      broadenedLabel={previewsBroadened ? discoverResult.relaxationApplied ?? "filters relaxed" : undefined}
+      disabled={importDiscovered.isPending || discover.isPending}
+      onBusyChange={setApolloRevealBusy}
+      onRevealed={(candidates) => {
+        if (discoverResultGeneration !== discoveryGeneration.current || !discovering) return;
+        mergeRevealedCandidates(candidates);
+      }}
+    />
+  ) : null;
 
   return (
     <AppLayout>
@@ -3317,19 +3339,7 @@ export default function OutreachCampaignDetailPage() {
             </div>
           )}
 
-          {discoverResult?.apolloPreviews && discoverResult.apolloPreviews.length > 0 && (
-            <ApolloRevealPreview
-              key={discoverResultGeneration}
-              campaignId={id}
-              previews={discoverResult.apolloPreviews}
-              disabled={importDiscovered.isPending || discover.isPending}
-              onBusyChange={setApolloRevealBusy}
-              onRevealed={(candidates) => {
-                if (discoverResultGeneration !== discoveryGeneration.current || !discovering) return;
-                mergeRevealedCandidates(candidates);
-              }}
-            />
-          )}
+          {apolloPreviewSection && !previewsAfterCandidates && apolloPreviewSection}
 
           {/* Sales Navigator availability notice */}
           {salesNavBackend && !salesNavBackend.available && (
@@ -3419,7 +3429,9 @@ export default function OutreachCampaignDetailPage() {
               <p className="text-sm font-medium">{discoverResult.apolloPreviews?.length ? "Apollo previews are ready to review" : "No new prospects found"}</p>
               <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                 {discoverResult.apolloPreviews?.length
-                  ? "Apollo found masked matches. Select any you want to reveal above; they will appear here for manual import review only after a separate paid confirmation."
+                  ? discoverResult.apolloPreviewScope === "broadened"
+                    ? "Apollo found masked people from a broadened search, not exact matches. Select any you want to reveal below; they will appear here for manual import review only after a separate paid confirmation."
+                    : "Apollo found masked matches. Select any you want to reveal above; they will appear here for manual import review only after a separate paid confirmation."
                   : campaign.conferenceId && discoverResult.foundCount === 0
                   ? "No Orbit discovery results for this event. Research in Wiza or Sales Navigator outside Orbit, then import reviewed contacts above."
                   : discoverResult.fallbackReason
@@ -3433,6 +3445,7 @@ export default function OutreachCampaignDetailPage() {
               <p className="text-xs text-muted-foreground max-w-sm mx-auto">Choose an optional company filter, then search to find prospects for this campaign.</p>
             </div>
           )}
+          {apolloPreviewSection && previewsAfterCandidates && apolloPreviewSection}
           {discoverResult?.relaxationApplied && (
             <p className="text-[11px] text-muted-foreground border-t pt-2" data-testid="discovery-relaxation-notice">
               The exact filters returned no one, so the search was automatically broadened: {discoverResult.relaxationApplied}.

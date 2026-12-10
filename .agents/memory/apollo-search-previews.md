@@ -16,3 +16,10 @@ Revealing identities requires the separate enrichment API and may consume Apollo
 **How to apply:** Keep web fallback available and truthful without issuing enrichment calls implicitly. The user approved a **reviewed reveal step**, not automatic reveals: explicit person selection and a credit-use confirmation precede enrichment, and import remains a separate decision. This approval does not authorize live paid verification calls during development.
 
 See Apollo's official contract: https://docs.apollo.io/reference/people-api-search.
+
+## Off-topic relaxation results
+People found only after Apollo's relaxation drops the industry filter are withheld entirely (previews and importable rows); only a count is kept for the notice. Exact and same-industry/same-employer broadened results stay, labelled as broadened, never "matching".
+
+**Why:** A niche local request ("PNW home decorators") returned Satya Nadella/Jeff Bezos as "matching previews" above real web results, inviting wasted reveal credits.
+
+**How to apply:** Any new relaxation tier must declare whether it keeps the industry/employer boundary; broadened previews sit below web candidates.

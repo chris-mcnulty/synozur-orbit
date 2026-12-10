@@ -37,6 +37,22 @@ interface ApolloRevealPreviewProps {
   onRevealed: (candidates: RevealedCandidate[]) => void;
   onBusyChange?: (busy: boolean) => void;
   disabled?: boolean;
+  /**
+   * Set when the previews came from a broadened retry rather than the exact
+   * filters. Describes how the search was broadened; never call these matches.
+   */
+  broadenedLabel?: string;
+}
+
+/**
+ * Where the preview section sits relative to the importable candidates.
+ * Broadened previews are secondary and go below; exact previews go above.
+ * Depends only on the preview scope — never the live candidate count — so a
+ * reveal that adds candidates cannot move (and remount) the section, which
+ * would wipe its reveal outcomes and attempted-preview locks.
+ */
+export function apolloPreviewPlacement(scope: "exact" | "broadened" | undefined): "above" | "below" {
+  return scope === "broadened" ? "below" : "above";
 }
 
 function expirationLabel(expiresAt: string, now: number) {
@@ -63,6 +79,7 @@ export default function ApolloRevealPreview({
   onRevealed,
   onBusyChange,
   disabled = false,
+  broadenedLabel,
 }: ApolloRevealPreviewProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [confirming, setConfirming] = useState(false);
@@ -158,13 +175,19 @@ export default function ApolloRevealPreview({
 
   return (
     <section className="space-y-3 rounded-lg border border-border bg-muted/30 p-3" data-testid="apollo-reveal-preview">
+      {broadenedLabel && (
+        <p className="rounded-md border border-border bg-background/70 px-3 py-2 text-xs leading-relaxed text-muted-foreground" data-testid="apollo-preview-broadened-label">
+          <span className="font-medium text-foreground">Broadened search, not exact matches.</span>{" "}
+          Apollo found no one for the exact filters, so these previews come from a wider search: {broadenedLabel}.
+        </p>
+      )}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <Eye className="h-4 w-4 text-primary" /> Review Apollo contact previews
           </h3>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground">
-            These are masked matches, not contact records. Select people to reveal them; nothing is imported or sent.
+            {broadenedLabel ? "These are masked results, not contact records." : "These are masked matches, not contact records."} Select people to reveal them; nothing is imported or sent.
           </p>
         </div>
         <Badge variant="outline" className="shrink-0">{availablePreviews.length} available</Badge>
@@ -265,7 +288,7 @@ export default function ApolloRevealPreview({
               <span className="font-medium text-foreground">{statusLabel(outcome.status)}:</span> {outcome.message}
             </p>
           ))}
-          <p className="pt-1 text-xs text-muted-foreground">Revealed contacts are in the import review list below and are not selected automatically.</p>
+          <p className="pt-1 text-xs text-muted-foreground">Revealed contacts are added to the import review list and are not selected automatically.</p>
         </div>
       )}
     </section>

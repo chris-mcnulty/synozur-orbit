@@ -11,7 +11,7 @@
 - [Campaign statistics scope](campaign-stats-membership-scope.md) — exclude archived/removed/deleted contacts from all campaign performance calculations, including rate denominators.
 - [Meeting snapshot fingerprints](meeting-snapshot-fingerprints.md) — JSONB key reordering must not invalidate unchanged reviews; retain compatibility with issued fingerprints.
 - [Outreach discovery company scope](outreach-discovery-company-scope.md) — company filters and plain-language descriptions override one search only; never change campaign targeting.
-- [Apollo search preview contract](apollo-search-previews.md) — search returns masked identities and employer names without IDs; revealing contacts is a separate credit-consuming step.
+- [Apollo search preview contract](apollo-search-previews.md) — masked previews, separate paid reveal; industry-dropped relaxation results are withheld, broadened ones labelled.
 - [Cascadia social editorial direction](cascadia-social-editorial.md) — art-first storytelling, optional sales CTAs, and link-free Instagram captions; separate from Synozur B2B rules.
 - [Compositor font portability](compositor-font-portability.md) — SVG font declarations do not prove raster identity; use outlines, container checks, and independent glyph raster oracles.
 - [Event promotion identity](event-promotion-identity.md) — shared Visual Assets, not a separate event library; webinars need no sessions/logo; image variety must not control post volume.

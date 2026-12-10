@@ -376,6 +376,19 @@ export interface ApolloSearchResult {
    */
   relaxationApplied?: string;
   /**
+   * Which search produced the returned people: the exact filters, a
+   * broadening that kept the industry (or selected-employer) boundary, or the
+   * last-resort retry that dropped the industry filter. Industry-dropped
+   * people are withheld entirely (see `offTopicWithheldCount`), so callers
+   * never receive them as candidates or previews.
+   */
+  matchScope?: ApolloMatchScope;
+  /**
+   * People returned only after the industry filter was dropped. They answer
+   * "any senior leader in the area", not the request, so they are withheld.
+   */
+  offTopicWithheldCount?: number;
+  /**
    * Number of raw Apollo records dropped during normalization (bad names,
    * single-token names, role labels). Mirrors `droppedCount` in DiscoverResult.
    */
@@ -392,9 +405,20 @@ export interface ApolloSearchResult {
  */
 const DECISION_MAKER_SENIORITIES = ["owner", "founder", "c_suite", "partner", "vp", "head", "director"];
 
+/**
+ * - `exact`: the strict request produced the people.
+ * - `broadened`: a retry produced them but kept the industry filter (or, on
+ *   the selected-company path, the employer boundary).
+ * - `industry_dropped`: only the retry without any industry filter found
+ *   people — off-topic for the request.
+ */
+export type ApolloMatchScope = "exact" | "broadened" | "industry_dropped";
+
 export interface RelaxationTier {
   /** Human-readable description surfaced to the user. */
   label: string;
+  /** Whether this tier still honours the industry filter. */
+  scope: Exclude<ApolloMatchScope, "exact">;
   /** The modified request body for this tier. */
   body: Record<string, unknown>;
 }
@@ -419,7 +443,7 @@ export function buildRelaxationTiers(baseBody: Record<string, unknown>): Relaxat
   if (current.organization_num_employees_ranges) {
     const { organization_num_employees_ranges: _drop, ...rest } = current;
     current = rest;
-    tiers.push({ label: "company-size filter removed", body: { ...current } });
+    tiers.push({ label: "company-size filter removed", scope: "broadened", body: { ...current } });
   }
 
   // Tier 2: replace exact titles with decision-maker seniorities — still scoped
@@ -432,6 +456,7 @@ export function buildRelaxationTiers(baseBody: Record<string, unknown>): Relaxat
       label: tiers.length
         ? "company-size filter removed and titles broadened to senior decision-makers"
         : "exact titles broadened to senior decision-makers",
+      scope: "broadened",
       body: { ...current },
     });
   }
@@ -443,6 +468,7 @@ export function buildRelaxationTiers(baseBody: Record<string, unknown>): Relaxat
     current = rest;
     tiers.push({
       label: "broadened to senior decision-makers across all industries in the target locations",
+      scope: "industry_dropped",
       body: { ...current },
     });
   }
@@ -711,6 +737,8 @@ export async function searchApollo(
 
   let allPeople: ApolloPerson[] = [];
   let relaxationApplied: string | undefined;
+  let matchScope: ApolloMatchScope = "exact";
+  let offTopicWithheldCount = 0;
 
   if (finalAccountList.length === 0) {
     // No named accounts — single call, then a relaxation ladder on 0 results.
@@ -732,8 +760,21 @@ export async function searchApollo(
         try {
           const people = await apolloPeopleSearch(apiKey, tier.body);
           if (people.length > 0) {
+            if (tier.scope === "industry_dropped") {
+              // Dropping the industry turns the request into "any senior
+              // leader in the area" (e.g. tech CEOs for "PNW home
+              // decorators"). These people — previews AND importable rows —
+              // are not an answer and must never count as a hit. No existing
+              // behavior relies on importing them; record only the count so
+              // discovery can explain why they were withheld.
+              offTopicWithheldCount = people.length;
+              matchScope = "industry_dropped";
+              console.log(`[Apollo] withheld ${people.length} off-topic people found only after dropping the industry filter`);
+              break;
+            }
             allPeople = people;
             relaxationApplied = tier.label;
+            matchScope = tier.scope;
             break;
           }
         } catch (err) {
@@ -804,20 +845,23 @@ export async function searchApollo(
         if (current.q_keywords || current.q_organization_keyword_tags) {
           const { q_keywords: _keywords, q_organization_keyword_tags: _tags, ...rest } = current;
           current = rest;
-          tiers.push({ label: "industry keywords removed within the selected company", body: current });
+          tiers.push({ label: "industry keywords removed within the selected company", scope: "broadened", body: current });
         }
         if (current.person_titles) {
           const { person_titles: _titles, ...rest } = current;
           current = { ...rest, person_seniorities: DECISION_MAKER_SENIORITIES };
-          tiers.push({ label: "titles broadened to senior decision-makers within the selected company", body: current });
+          tiers.push({ label: "titles broadened to senior decision-makers within the selected company", scope: "broadened", body: current });
         }
         for (const tier of tiers) {
           console.log(`[Apollo] 0 company matches — relaxing: ${tier.label}`);
           try {
             const people = inScope(await apolloPeopleSearch(apiKey, tier.body));
             if (people.length) {
+              // The selected employer stays authoritative in every tier, so
+              // these remain on-topic broadened results.
               allPeople = people;
               relaxationApplied = tier.label;
+              matchScope = tier.scope;
               break;
             }
           } catch {
@@ -952,6 +996,8 @@ export async function searchApollo(
     appliedFilters,
     expansionSummary,
     relaxationApplied,
+    matchScope,
+    ...(offTopicWithheldCount ? { offTopicWithheldCount } : {}),
     droppedCount,
     unrevealedCount,
     previews: allPeople.filter(p =>

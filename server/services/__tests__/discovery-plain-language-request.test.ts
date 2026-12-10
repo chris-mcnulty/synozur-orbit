@@ -103,3 +103,67 @@ describe("HubSpot description search helpers", () => {
     expect(locationMatch({ city: "Austin", state: "TX" }, ["New York, NY"])).toBe("other");
   });
 });
+
+describe("Apollo preview relevance in discovery", () => {
+  const nicheRequest = {
+    backend: "apollo" as const,
+    criteria: parsedRequestToCriteria(normalizeParsedRequest({
+      roles: ["Owner"], industries: ["Home decor"], geographies: ["Seattle, Washington"], segments: [], company: null,
+    })),
+  };
+  const webDecorator = { name: "Jamie Lee", title: "Owner", companyName: "Cedar & Moss Interiors", source: "web" };
+  const preview = { id: "p1", displayName: "Dana O***z", title: "Principal Designer", companyName: "Cedar & Moss Interiors", companyDomain: null };
+  const filters = { personTitles: ["Owner"], locations: ["Seattle, Washington"], industries: ["Home decor"], employeeRanges: [], namedAccounts: [], skippedSegments: [] };
+
+  beforeEach(() => {
+    io.web.mockResolvedValue({
+      candidates: [webDecorator], droppedCount: 0, usage: { inputTokens: 1, outputTokens: 1 },
+      searchCount: 1, provider: "test", model: "test",
+    });
+  });
+
+  it("shows no industry-dropped previews and explains why, with web research as the main results", async () => {
+    io.apollo.mockResolvedValue({
+      candidates: [{ name: "Jeff Bezos", title: "Founder", companyName: "Amazon", source: "apollo" }],
+      relaxationApplied: "broadened to senior decision-makers across all industries in the target locations",
+      droppedCount: 0, appliedFilters: filters,
+      matchScope: "industry_dropped", offTopicWithheldCount: 7,
+      // Defensive: even if a provider leaked previews, discovery must drop them.
+      previews: [{ ...preview, id: "satya", displayName: "Satya N***a", companyName: "Microsoft" }], unrevealedCount: 1,
+    });
+    const result = await discoverProspects("test.example", "campaign", nicheRequest);
+    expect(result.apolloPreviews ?? []).toEqual([]);
+    expect(result.apolloPreviewScope).toBeUndefined();
+    expect(result.backend).toBe("web");
+    expect(result.candidates.map(c => c.candidate.name)).toEqual(["Jamie Lee"]);
+    expect(result.fallbackReason).toContain("no matches in Home decor for Seattle, Washington");
+    expect(result.fallbackReason).toContain("7 off-topic results were withheld");
+    expect(result.fallbackReason).not.toContain("matching previews");
+    expect(result.apolloDiagnostics).toEqual(filters);
+    expect(result.relaxationApplied).toBeUndefined();
+  });
+
+  it("labels same-industry broadened previews as broadened, never as matches", async () => {
+    io.apollo.mockResolvedValue({
+      candidates: [], droppedCount: 0, appliedFilters: filters, previews: [preview], unrevealedCount: 1,
+      matchScope: "broadened", relaxationApplied: "company-size filter removed",
+    });
+    const result = await discoverProspects("test.example", "campaign", nicheRequest);
+    expect(result.apolloPreviews).toEqual([preview]);
+    expect(result.apolloPreviewScope).toBe("broadened");
+    expect(result.relaxationApplied).toBe("company-size filter removed");
+    expect(result.fallbackReason).toContain("previews from a broadened search (company-size filter removed)");
+    expect(result.fallbackReason).not.toContain("matching previews");
+    expect(result.candidates).toHaveLength(1);
+  });
+
+  it("keeps calling exact-filter previews matching previews", async () => {
+    io.apollo.mockResolvedValue({
+      candidates: [], droppedCount: 0, appliedFilters: filters, previews: [preview], unrevealedCount: 1, matchScope: "exact",
+    });
+    const result = await discoverProspects("test.example", "campaign", nicheRequest);
+    expect(result.apolloPreviews).toEqual([preview]);
+    expect(result.apolloPreviewScope).toBe("exact");
+    expect(result.fallbackReason).toContain("1 matching previews");
+  });
+});
