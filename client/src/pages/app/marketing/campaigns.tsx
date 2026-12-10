@@ -38,6 +38,7 @@ import {
 import { ChevronDown, Package } from "lucide-react";
 import { format, addDays } from "date-fns";
 import { matchesTopicFilter } from "@/components/marketing/catalog-selection";
+import { CampaignBriefImport, matchPersonaIds, type ConfirmedBrief } from "@/components/campaigns/CampaignBriefImport";
 
 interface Campaign {
   id: string;
@@ -446,6 +447,41 @@ export default function CampaignsPage() {
   const localToday = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, "0")}-${String(currentDate.getDate()).padStart(2, "0")}`;
   const rotationStartDateValid = form.startDate >= localToday;
 
+  // Fill the form from details the user confirmed in an uploaded brief.
+  const applyBrief = (b: ConfirmedBrief) => {
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const list = (v: unknown) => (Array.isArray(v) ? v.join(", ") : "");
+    const details = [
+      b.message && `Key message: ${str(b.message)}`,
+      b.audience && `Audience: ${str(b.audience)}`,
+      b.targetRoles && `Target roles: ${list(b.targetRoles)}`,
+      b.industries && `Industries: ${list(b.industries)}`,
+      b.geographies && `Locations: ${list(b.geographies)}`,
+      b.themes && `Themes: ${list(b.themes)}`,
+      b.callToAction && `Call to action: ${str(b.callToAction)}`,
+      b.eventName && `Event: ${str(b.eventName)}${b.eventDate ? ` (${str(b.eventDate)})` : ""}`,
+      b.notes && `Other requirements: ${str(b.notes)}`,
+    ].filter(Boolean).join("\n");
+    const personaIds = matchPersonaIds(personasRaw, b);
+    setForm(f => {
+      const next = { ...f };
+      if (b.name) next.name = str(b.name);
+      if (b.objective || b.message) next.objective = str(b.objective || b.message);
+      if (b.goal) next.goal = str(b.goal);
+      if (details) next.description = details;
+      if (b.eventName || b.eventDate) next.campaignType = "event";
+      if (personaIds.length) next.selectedPersonaIds = Array.from(new Set([...f.selectedPersonaIds, ...personaIds]));
+      const start = str(b.startDate);
+      if (start && start >= localToday) next.startDate = start;
+      const end = str(b.endDate);
+      if (end && end >= next.startDate) {
+        const days = Math.round((new Date(`${end}T00:00:00`).getTime() - new Date(`${next.startDate}T00:00:00`).getTime()) / 86_400_000) + 1;
+        if (days >= 1) next.numberOfDays = Math.min(days, 365);
+      }
+      return next;
+    });
+  };
+
   const createMutation = useMutation({
     mutationFn: async () => {
       const startedInContext = getTabContextSnapshot();
@@ -671,6 +707,15 @@ export default function CampaignsPage() {
 
               {step === 0 && (
                 <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                    <p className="text-sm text-muted-foreground">Already have a campaign brief? Upload it and Orbit fills in this form for you to check.</p>
+                    <CampaignBriefImport
+                      purpose="marketing"
+                      onApply={applyBrief}
+                      usedFields={["name", "objective", "message", "goal", "audience", "targetRoles", "industries", "geographies", "themes", "callToAction", "eventName", "eventDate", "startDate", "endDate", "notes"]}
+                      className="shrink-0"
+                    />
+                  </div>
                   {/* Ideation assist: combine grounding + latest intelligence + a news scan into candidate campaigns */}
                   <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-3">
                     <div>

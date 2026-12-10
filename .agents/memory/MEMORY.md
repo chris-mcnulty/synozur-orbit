@@ -119,3 +119,4 @@
 - [Password expiry sessions](password-expiry-sessions.md) — cut-off uses a per-session sign-in stamp; every sign-in path must stamp it; google/entra accounts count as SSO-only.
 - [AI model registry](ai-model-registry.md) — never call AI SDKs with literal model IDs; retire via per-provider alias + new migration; 5.x rejects sampling params.
 - [Email asset link matching](email-asset-links.md) — each selected asset gets its own button URL; repair only repeated links, never the first CTA use.
+- [Campaign brief upload](campaign-brief-upload.md) — briefs only pre-fill forms; brief is the sole fact source and every value needs a quoted passage or it's dropped.

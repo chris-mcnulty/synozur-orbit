@@ -1852,6 +1852,7 @@ export const AI_FEATURES = {
   COMPETITOR_DISCOVERY: 'competitor_discovery',
   MARKET_SITE_ANALYSIS: 'market_site_analysis',
   ASK_ORBIT: 'ask_orbit',
+  CAMPAIGN_BRIEF_EXTRACTION: 'campaign_brief_extraction',
 } as const;
 
 export type AIFeature = typeof AI_FEATURES[keyof typeof AI_FEATURES];
@@ -1889,6 +1890,7 @@ export const AI_FEATURE_LABELS: Record<AIFeature, string> = {
   competitor_discovery: 'Auto-Build Competitor Discovery',
   market_site_analysis: 'Market Website Analysis',
   ask_orbit: 'Ask Orbit Answers',
+  campaign_brief_extraction: 'Campaign Brief Upload (detail extraction)',
 };
 
 // Model catalog, Foundry endpoint routing and legacy aliases live in the

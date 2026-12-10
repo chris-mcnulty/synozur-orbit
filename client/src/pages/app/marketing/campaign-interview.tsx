@@ -43,6 +43,7 @@ import {
   FORM_CATEGORY_FORMATS,
   type ContentFormCategory,
 } from "@shared/schema";
+import { CampaignBriefImport, matchPersonaIds, type ConfirmedBrief } from "@/components/campaigns/CampaignBriefImport";
 
 // ── Types mirrored from the API ────────────────────────────────────────────
 
@@ -333,6 +334,29 @@ export default function CampaignInterviewPage() {
       }
     }
   }, [searchStr]);
+
+  // Fill the interview from details the user confirmed in an uploaded brief.
+  const applyBrief = (b: ConfirmedBrief) => {
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    if (b.name) setName(str(b.name));
+    if (b.eventName || b.eventDate) setCampaignType("event");
+    if (b.eventDate) setEventDate(str(b.eventDate));
+    if (b.startDate) setTimeframeStart(str(b.startDate));
+    if (b.endDate) setTimeframeEnd(str(b.endDate));
+    const themeLines = Array.isArray(b.themes) ? b.themes : [];
+    const message = str(b.message || b.objective);
+    if (themeLines.length || message) setThemesText([...(message ? [message] : []), ...themeLines].join("\n"));
+    const extra = [
+      b.goal && `Goal: ${str(b.goal)}`,
+      b.audience && `Audience: ${str(b.audience)}`,
+      b.callToAction && `Call to action: ${str(b.callToAction)}`,
+      b.eventName && `Event: ${str(b.eventName)}`,
+      b.notes && str(b.notes),
+    ].filter(Boolean).join("\n");
+    if (extra) setNotes(extra);
+    const ids = matchPersonaIds(interviewPersonas, b);
+    if (ids.length) setSelectedPersonaIds(prev => Array.from(new Set([...prev, ...ids])));
+  };
 
   const isRelease = campaignType === "product_release";
   const themes = useMemo(
@@ -934,8 +958,17 @@ export default function CampaignInterviewPage() {
         {step === 0 && (
           <Card>
             <CardHeader>
-              <CardTitle>Tell us about this campaign</CardTitle>
-              <CardDescription>What kind of push is this, what are the themes, and when does it run?</CardDescription>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <CardTitle>Tell us about this campaign</CardTitle>
+                  <CardDescription>What kind of push is this, what are the themes, and when does it run? Have a brief? Upload it to fill this in.</CardDescription>
+                </div>
+                <CampaignBriefImport
+                  purpose="content"
+                  onApply={applyBrief}
+                  usedFields={["name", "message", "objective", "themes", "goal", "audience", "targetRoles", "callToAction", "eventName", "eventDate", "startDate", "endDate", "notes"]}
+                />
+              </div>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">

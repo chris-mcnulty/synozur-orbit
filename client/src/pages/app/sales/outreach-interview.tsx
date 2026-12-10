@@ -26,6 +26,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { getTabMarketId } from "@/lib/tabContext";
+import { CampaignBriefImport, matchPersonaIds, type ConfirmedBrief } from "@/components/campaigns/CampaignBriefImport";
 
 interface Persona {
   id: string;
@@ -105,6 +106,36 @@ export default function OutreachInterviewPage() {
     },
   });
 
+  // Fill every step from details the user confirmed in an uploaded brief.
+  const applyBrief = (b: ConfirmedBrief) => {
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const list = (v: unknown) => (Array.isArray(v) ? v.join(", ") : "");
+    if (b.name) setName(str(b.name));
+    if (b.goal) setGoal(str(b.goal));
+    if (b.message || b.objective) setMessage(str(b.message || b.objective));
+    if (b.targetRoles) setTargetRoles(list(b.targetRoles));
+    if (b.geographies) setGeographies(list(b.geographies));
+    if (b.industries) setIndustries(list(b.industries));
+    if (b.companySize) setSegments(str(b.companySize));
+    if (b.callToAction) setCta(str(b.callToAction));
+    if (b.eventDate) setEventDate(str(b.eventDate));
+    const eventName = str(b.eventName).toLowerCase();
+    if (eventName) {
+      const match = conferences.find(c => {
+        const n = (c.name ?? "").toLowerCase();
+        return n.length >= 4 && (eventName.includes(n) || n.includes(eventName));
+      });
+      if (match) setConferenceId(match.id);
+    }
+    if (Array.isArray(b.channels)) {
+      const named = b.channels.join(" ").toLowerCase();
+      const picked = ["email", "linkedin"].filter(ch => named.includes(ch));
+      if (picked.length) setChannels(picked);
+    }
+    const ids = matchPersonaIds(personas, b);
+    if (ids.length) setPersonaIds(prev => Array.from(new Set([...prev, ...ids])));
+  };
+
   const create = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/sales-outreach/campaigns", {
@@ -162,9 +193,16 @@ export default function OutreachInterviewPage() {
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <Sparkles className="w-6 h-6 text-primary" /> New outreach campaign
           </h1>
-          <p className="text-muted-foreground mt-1">
-            Answer a few questions — we'll build the targeting and a default cadence.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 mt-1">
+            <p className="text-muted-foreground">
+              Answer a few questions — we'll build the targeting and a default cadence. Have a brief? Upload it to fill in the answers.
+            </p>
+            <CampaignBriefImport
+              purpose="sales"
+              onApply={applyBrief}
+              usedFields={["name", "goal", "message", "objective", "audience", "targetRoles", "geographies", "industries", "companySize", "callToAction", "eventName", "eventDate", "channels"]}
+            />
+          </div>
         </div>
 
         <div className="space-y-2">
