@@ -22,6 +22,7 @@ import {
   outreachSettings,
   externalOutreachActivities,
   outreachCampaigns,
+  campaigns as marketingCampaigns,
   prospects,
   personas,
   outreachTouches,
@@ -338,6 +339,7 @@ export function registerSalesOutreachRoutes(app: Express) {
     salesGoal: z.string().max(1000).nullable().optional(),
     productId: z.string().uuid().nullable().optional(),
     conferenceId: z.string().nullable().optional(),
+    marketingCampaignId: z.string().max(100).nullable().optional(),
     targetPersonaIds: z.array(z.string()).nullable().optional(),
     channels: z.array(z.enum(["email", "linkedin"])).nullable().optional(),
     status: z.enum(["draft", "active", "paused", "completed", "archived", "deleted"]).optional(),
@@ -387,6 +389,17 @@ export function registerSalesOutreachRoutes(app: Express) {
       if (body.salesGoal !== undefined) update.salesGoal = body.salesGoal?.trim() || null;
       if (body.productId !== undefined) update.productId = body.productId;
       if (body.conferenceId !== undefined) update.conferenceId = body.conferenceId;
+      if (body.marketingCampaignId !== undefined) {
+        if (body.marketingCampaignId) {
+          const [linked] = await db.select({ id: marketingCampaigns.id }).from(marketingCampaigns).where(and(
+            eq(marketingCampaigns.id, body.marketingCampaignId),
+            eq(marketingCampaigns.tenantDomain, ctx.tenantDomain),
+            notInArray(marketingCampaigns.status, ["deleted"]),
+          ));
+          if (!linked) return res.status(400).json({ error: "That marketing campaign was not found." });
+        }
+        update.marketingCampaignId = body.marketingCampaignId || null;
+      }
       if (body.targetPersonaIds !== undefined) update.targetPersonaIds = body.targetPersonaIds;
       if (body.channels !== undefined) {
         update.channels = body.channels && body.channels.length > 0 ? body.channels : null;

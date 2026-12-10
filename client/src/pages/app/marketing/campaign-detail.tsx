@@ -70,7 +70,7 @@ import { LinkBuilderTab } from "@/components/marketing/LinkBuilderTab";
 import { CampaignLinkClicks } from "@/components/marketing/CampaignLinkClicks";
 import {
   type HubResponse, type ItemType,
-  RollupStat, HubItemsList, AttachDialog, CreateActionDialog,
+  RollupStat, HubItemsList, AttachDialog, CreateActionDialog, HubSalesOutreach,
   STAGE_META, STAGE_ORDER,
 } from "./hub-components";
 import AIRewritePanel from "@/components/marketing/AIRewritePanel";
@@ -3517,6 +3517,8 @@ export default function CampaignDetailPage() {
                   detachPending={hubDetachMutation.isPending}
                   excludeBlogPostsFromContent
                 />
+
+                <HubSalesOutreach outreach={hub.outreach ?? []} />
 
                 {/* Blog Posts section — dedicated list of blog_post format briefs */}
                 {(() => {

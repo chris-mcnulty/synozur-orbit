@@ -5374,6 +5374,8 @@ export const outreachCampaigns = pgTable("outreach_campaigns", {
   // Optional event anchor — when set, event-invite cadences back-date from eventDate.
   conferenceId: varchar("conference_id").references((): AnyPgColumn => conferences.id, { onDelete: "set null" }),
   eventDate: timestamp("event_date"),
+  // Optional marketing campaign this outreach supports (for joint reporting).
+  marketingCampaignId: varchar("marketing_campaign_id").references((): AnyPgColumn => campaigns.id, { onDelete: "set null" }),
   // The cadence template that drives follow-up sequencing.
   cadenceTemplateId: varchar("cadence_template_id").references((): AnyPgColumn => cadenceTemplates.id, { onDelete: "set null" }),
   // The voice profile drafts are written in — the seller's PERSONAL profile.

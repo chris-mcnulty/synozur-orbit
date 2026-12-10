@@ -5425,6 +5425,18 @@ Structure your response using these exact delimiters:
     if (textBody !== undefined) updates.textBody = textBody;
     if (status !== undefined) updates.status = status;
     if (label !== undefined) updates.label = label || null;
+    if ("campaignId" in req.body) {
+      const campaignId = typeof req.body.campaignId === "string" && req.body.campaignId ? req.body.campaignId : null;
+      if (campaignId) {
+        const [owned] = await db.select({ id: campaigns.id }).from(campaigns).where(and(
+          eq(campaigns.id, campaignId),
+          eq(campaigns.tenantDomain, ctx.tenantDomain),
+          ne(campaigns.status, "deleted"),
+        ));
+        if (!owned) return res.status(400).json({ error: "That campaign was not found." });
+      }
+      updates.campaignId = campaignId;
+    }
     if (sourceAssetIds !== undefined) updates.sourceAssetIds = Array.isArray(sourceAssetIds) && sourceAssetIds.length > 0 ? sourceAssetIds : null;
     if ("scheduledAt" in req.body) updates.scheduledAt = scheduledAt ? new Date(scheduledAt) : null;
     if (fontFamily !== undefined) updates.fontFamily = CURATED_EMAIL_FONTS.find(f => f.value === fontFamily)?.value ?? null;

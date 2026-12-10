@@ -589,6 +589,17 @@ export default function EmailNewslettersPage() {
   const [viewingEmail, setViewingEmail] = useState<SavedEmailSummary | null>(null);
   const [labelDialogEmail, setLabelDialogEmail] = useState<SavedEmailSummary | null>(null);
   const [labelInput, setLabelInput] = useState("");
+  const [campaignInput, setCampaignInput] = useState("");
+  // Marketing campaigns a newsletter can belong to (empty when the campaigns feature is off).
+  const { data: campaignOptions = [] } = useQuery<Array<{ id: string; name: string; status: string }>>({
+    queryKey: ["/api/campaigns", getTabMarketId(), "newsletter-link-options"],
+    queryFn: async () => {
+      const r = await fetch("/api/campaigns", { credentials: "include" });
+      if (!r.ok) return [];
+      const data = await r.json();
+      return Array.isArray(data) ? data : [];
+    },
+  });
   const [sendDialogEmail, setSendDialogEmail] = useState<SavedEmail | null>(null);
   const [sendListId, setSendListId] = useState<string>("");
   const [sendSegmentId, setSendSegmentId] = useState<string>("");
@@ -1370,19 +1381,20 @@ export default function EmailNewslettersPage() {
   });
 
   const setLabelMutation = useMutation({
-    mutationFn: async ({ id, label, context }: { id: string; label: string; context: string }) => {
+    mutationFn: async ({ id, label, campaignId, context }: { id: string; label: string; campaignId?: string | null; context: string }) => {
       return fetchJsonForContext(`/api/email/saved/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ label: label || null }),
+        body: JSON.stringify({ label: label || null, ...(campaignId !== undefined ? { campaignId } : {}) }),
       }, context);
     },
     onSuccess: (_result, variables) => {
       if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/planning-hub"] });
       setLabelDialogEmail(null);
-      toast({ title: "Label updated" });
+      toast({ title: "Label and campaign updated" });
     },
     onError: (err: Error, variables) => {
       if (isActionContextCurrent(variables.context)) toast({ title: "Error", description: err.message, variant: "destructive" });
@@ -2119,8 +2131,8 @@ export default function EmailNewslettersPage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        title="Set label"
-                        onClick={e => { e.stopPropagation(); setLabelDialogEmail(email); setLabelInput(email.label || ""); }}
+                        title="Label and campaign"
+                        onClick={e => { e.stopPropagation(); setLabelDialogEmail(email); setLabelInput(email.label || ""); setCampaignInput(email.campaignId || ""); }}
                         data-testid={`button-label-email-${email.id}`}
                       >
                         <Tag className="w-3.5 h-3.5" />
@@ -3587,11 +3599,25 @@ export default function EmailNewslettersPage() {
         <Dialog open={!!labelDialogEmail} onOpenChange={v => { if (!v) setLabelDialogEmail(null); }}>
           <DialogContent className="sm:max-w-[400px]">
             <DialogHeader>
-              <DialogTitle>Set Label</DialogTitle>
-              <DialogDescription>Group this email by topic, product, or campaign. Leave blank to remove the label.</DialogDescription>
+              <DialogTitle>Label and campaign</DialogTitle>
+              <DialogDescription>Group this email with a label, and choose the marketing campaign it belongs to. Leave blank to remove either.</DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
+              {campaignOptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="email-campaign-select">Marketing campaign</Label>
+                  <Select value={campaignInput || "__none__"} onValueChange={v => setCampaignInput(v === "__none__" ? "" : v)}>
+                    <SelectTrigger id="email-campaign-select" data-testid="select-email-campaign"><SelectValue placeholder="No campaign" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">No campaign</SelectItem>
+                      {campaignOptions.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <Label htmlFor="input-email-label-field">Label</Label>
               <Input
+                id="input-email-label-field"
                 value={labelInput}
                 onChange={e => setLabelInput(e.target.value)}
                 placeholder="e.g. Product Launch, Q2 Campaign..."
@@ -3614,7 +3640,7 @@ export default function EmailNewslettersPage() {
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setLabelDialogEmail(null)}>Cancel</Button>
                 <Button
-                  onClick={() => { if (labelDialogEmail) setLabelMutation.mutate({ id: labelDialogEmail.id, label: labelInput.trim(), context: captureActionContext() }); }}
+                  onClick={() => { if (labelDialogEmail) setLabelMutation.mutate({ id: labelDialogEmail.id, label: labelInput.trim(), ...(campaignOptions.length > 0 ? { campaignId: campaignInput || null } : {}), context: captureActionContext() }); }}
                   disabled={setLabelMutation.isPending}
                   data-testid="button-save-label"
                 >

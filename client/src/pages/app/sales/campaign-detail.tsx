@@ -42,6 +42,7 @@ import {
   Trash2,
   Pause,
   Play,
+  Megaphone,
 } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
 import ConferenceMeetings from "@/components/sales/conference-meetings";
@@ -153,6 +154,7 @@ interface OutreachCampaign {
   eventDate: string | null;
   productId: string | null;
   conferenceId: string | null;
+  marketingCampaignId?: string | null;
   targetPersonaIds: string[] | null;
   targetingFilter: {
     geographies?: string[];
@@ -474,6 +476,7 @@ function initEditForm(c: OutreachCampaign) {
     salesGoal: c.salesGoal ?? "",
     productId: c.productId ?? "",
     conferenceId: c.conferenceId ?? "",
+    marketingCampaignId: c.marketingCampaignId ?? "",
     targetPersonaIds: c.targetPersonaIds ?? [],
     channels: c.channels ?? [],
     geographies: c.targetingFilter?.geographies ?? [],
@@ -806,6 +809,19 @@ export default function OutreachCampaignDetailPage() {
     },
   });
 
+  const { data: marketingCampaignList = [] } = useQuery<Array<{ id: string; name: string; status: string }>>({
+    queryKey: ["/api/campaigns", getTabMarketId(), "outreach-link-options"],
+    queryFn: async () => {
+      const r = await fetch("/api/campaigns", { credentials: "include" });
+      if (!r.ok) return [];
+      const data = await r.json();
+      return Array.isArray(data) ? data : [];
+    },
+  });
+  const linkedMarketingCampaign = campaign?.marketingCampaignId
+    ? marketingCampaignList.find(c => c.id === campaign.marketingCampaignId) ?? null
+    : null;
+
   const { data: conferenceList = [] } = useQuery<ConferenceSummary[]>({
     queryKey: ["/api/conferences", getTabMarketId()],
     queryFn: async () => {
@@ -981,6 +997,7 @@ export default function OutreachCampaignDetailPage() {
       salesGoal: editForm.salesGoal,
       productId: editForm.productId || null,
       conferenceId: editForm.conferenceId || null,
+      marketingCampaignId: editForm.marketingCampaignId || null,
       targetPersonaIds: editForm.targetPersonaIds,
       channels: editForm.channels,
       status: editForm.status,
@@ -1696,6 +1713,14 @@ export default function OutreachCampaignDetailPage() {
                 <span className="text-[11px] text-muted-foreground flex items-center gap-1">
                   <CalendarDays className="w-3.5 h-3.5" /> {new Date(campaign.eventDate).toLocaleDateString()}
                 </span>
+              )}
+              {linkedMarketingCampaign && (
+                <Link href={`/app/marketing/campaigns/${linkedMarketingCampaign.id}`} data-testid="badge-linked-marketing-campaign">
+                  <Badge variant="outline" className="text-[11px] gap-1 hover:bg-muted/50">
+                    <Megaphone className="w-3 h-3" />
+                    {linkedMarketingCampaign.name}
+                  </Badge>
+                </Link>
               )}
               {campaign.conferenceId && conferenceList.length > 0 && (() => {
                 const conf = conferenceList.find((c) => c.id === campaign.conferenceId);
@@ -2554,6 +2579,31 @@ export default function OutreachCampaignDetailPage() {
                 </Select>
                 <p className="text-xs text-muted-foreground">
                   When an event is linked, generated messages use the real event name, date, and location — no invented details.
+                </p>
+              </div>
+
+              {/* Linked marketing campaign */}
+              <div className="space-y-1.5">
+                <Label htmlFor="ec-marketing-campaign">Marketing campaign</Label>
+                <Select
+                  value={editForm.marketingCampaignId || "__none__"}
+                  onValueChange={(v) => setEditForm({ ...editForm, marketingCampaignId: v === "__none__" ? "" : v })}
+                >
+                  <SelectTrigger id="ec-marketing-campaign" data-testid="select-edit-marketing-campaign">
+                    <SelectValue placeholder="Not linked" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Not linked</SelectItem>
+                    {marketingCampaignList.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                        <span className="ml-2 text-xs capitalize text-muted-foreground">{c.status}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  The marketing campaign's Hub tab then shows this outreach and its results next to its posts and newsletters.
                 </p>
               </div>
 

@@ -33,11 +33,13 @@ import {
   campaigns,
   solutionAreas,
   conferences,
+  outreachCampaigns,
 } from "@shared/schema";
 import { and, asc, desc, eq, inArray, ne, or, isNull } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { getRequestContext } from "../context";
 import { guardFeature } from "./helpers";
+import { getCampaignPerformance } from "../services/outreach-performance-service";
 import { completeForFeature } from "../services/ai-provider";
 
 type Scope = "campaign" | "theme";
@@ -261,10 +263,32 @@ export function registerPlanningHubRoutes(app: Express) {
         }
       }
 
+      // Sales outreach campaigns linked to this marketing campaign. Their
+      // numbers are people, not content items, so they stay out of the rollup.
+      let outreach: Array<{
+        id: string; name: string; status: string;
+        total: number; contacted: number; replied: number; replyRate: number;
+      }> = [];
+      if (scope === "campaign") {
+        const linked = await db.select({ id: outreachCampaigns.id, name: outreachCampaigns.name, status: outreachCampaigns.status })
+          .from(outreachCampaigns)
+          .where(and(
+            eq(outreachCampaigns.tenantDomain, ctx.tenantDomain),
+            eq(outreachCampaigns.marketingCampaignId, id),
+            ne(outreachCampaigns.status, "deleted"),
+          ))
+          .orderBy(asc(outreachCampaigns.name));
+        outreach = await Promise.all(linked.map(async (c) => {
+          const perf = await getCampaignPerformance(ctx.tenantDomain, c.id);
+          return { ...c, total: perf.total, contacted: perf.contacted, replied: perf.replied, replyRate: perf.replyRate };
+        }));
+      }
+
       res.json({
         scope, id, name, description,
         items,
         rollup: { total: items.length, byStage, byType },
+        outreach,
       });
     } catch (err: any) {
       console.error("[planning-hub view]", err.message);

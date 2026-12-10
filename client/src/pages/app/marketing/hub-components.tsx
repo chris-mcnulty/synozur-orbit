@@ -52,6 +52,50 @@ export interface HubResponse {
     byStage: Record<Stage, number>;
     byType: Record<ItemType | "blog_posts", number>;
   };
+  /** Sales outreach campaigns linked to this marketing campaign (campaign scope only). */
+  outreach?: HubOutreachCampaign[];
+}
+
+export interface HubOutreachCampaign {
+  id: string;
+  name: string;
+  status: string;
+  total: number;
+  contacted: number;
+  replied: number;
+  replyRate: number;
+}
+
+/** Sales follow-through for a marketing campaign: linked outreach campaigns and their results. */
+export function HubSalesOutreach({ outreach }: { outreach: HubOutreachCampaign[] }) {
+  return (
+    <div className="space-y-3" data-testid="hub-sales-outreach">
+      <div>
+        <h4 className="text-sm font-semibold">Sales outreach</h4>
+        <p className="text-xs text-muted-foreground">
+          {outreach.length
+            ? "Outreach campaigns linked to this campaign. Counts are people, so they are not added to the content totals above."
+            : "No outreach campaigns are linked yet. Link one from the outreach campaign's Setup tab → Edit campaign configuration."}
+        </p>
+      </div>
+      {outreach.length > 0 && (
+        <div className="divide-y rounded-md border">
+          {outreach.map((o) => (
+            <Link key={o.id} href={`/app/sales/outreach/${o.id}`} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-sm hover:bg-muted/40" data-testid={`hub-outreach-${o.id}`}>
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-medium">{o.name}</span>
+                <Badge variant="outline" className="text-[10px] capitalize">{o.status}</Badge>
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {o.total} {o.total === 1 ? "person" : "people"} · {o.contacted} contacted · {o.replied} replied
+                {o.contacted > 0 ? ` (${Math.round(o.replyRate * 100)}%)` : ""}
+              </span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface AvailableItem {
