@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link } from "wouter";
+import { linkedInLimitNotice } from "@/lib/social-refresh-notice";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -259,6 +260,7 @@ export default function Analysis() {
       if (selectedKeys.length > 0) {
         setIsRefreshing(true);
         try {
+          let linkedInNotice: string | null = null;
           for (const key of selectedKeys) {
             const [type, id, source] = key.split(":");
             let url = "";
@@ -279,12 +281,14 @@ export default function Analysis() {
             }
             if (url) {
               const res = await fetch(url, { method: "POST", credentials: "include" });
+              if (res.ok && source === "social" && !linkedInNotice) linkedInNotice = linkedInLimitNotice(await res.clone().json().catch(() => null));
               if (!res.ok) {
                 console.warn(`Refresh failed for ${key}: ${res.status}`);
               }
             }
           }
           toast.success(`${selectedKeys.length} source refresh(es) started. Generating analysis with latest data...`);
+          if (linkedInNotice) toast.error(`LinkedIn data not refreshed. ${linkedInNotice} The analysis will use the last saved LinkedIn figures.`);
           await new Promise(resolve => setTimeout(resolve, 2000));
         } catch {
           toast.error("Some refreshes failed. Proceeding with generation anyway.");

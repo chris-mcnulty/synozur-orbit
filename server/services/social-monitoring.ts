@@ -311,7 +311,28 @@ async function fallbackToLinkedInScraping(
   }
 }
 
-export async function monitorCompetitorSocialMedia(
+// One refresh per company at a time: a second request while one is running
+// shares its result instead of spending more LinkedIn data requests.
+const inFlightCompetitorRefreshes = new Map<string, Promise<SocialMonitoringResult[]>>();
+const inFlightProfileRefreshes = new Map<string, Promise<CompanyProfileSocialResult[]>>();
+
+export function shareInFlight<T>(map: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
+  const running = map.get(key);
+  if (running) return running;
+  const next = start().finally(() => { if (map.get(key) === next) map.delete(key); });
+  map.set(key, next);
+  return next;
+}
+
+export function monitorCompetitorSocialMedia(
+  competitorId: string,
+  userId?: string,
+  tenantDomain?: string
+): Promise<SocialMonitoringResult[]> {
+  return shareInFlight(inFlightCompetitorRefreshes, competitorId, () => runCompetitorSocialMonitoring(competitorId, userId, tenantDomain));
+}
+
+async function runCompetitorSocialMonitoring(
   competitorId: string,
   userId?: string,
   tenantDomain?: string
@@ -432,6 +453,17 @@ export async function monitorCompetitorSocialMedia(
             status: "success",
             message: "Data fetched via LinkedIn API",
             engagement,
+          });
+        } else if (apiResult.errorCode === "MONTHLY_LIMIT" || apiResult.errorCode === "THROTTLED") {
+          // Scraping LinkedIn directly always hits the sign-in wall, so report the real reason instead.
+          console.log(`[Social Monitoring] LinkedIn data limited for ${competitor.name}: ${apiResult.errorCode}`);
+          results.push({
+            competitorId: competitor.id,
+            competitorName: competitor.name,
+            platform: "linkedin",
+            hasChanges: false,
+            status: "error",
+            message: apiResult.error,
           });
         } else {
           // API call failed, fall back to scraping
@@ -762,7 +794,16 @@ interface CompanyProfileSocialResult {
   engagement?: EngagementSnapshot;
 }
 
-export async function monitorCompanyProfileSocialMedia(
+export function monitorCompanyProfileSocialMedia(
+  companyProfileId: string,
+  userId: string,
+  tenantDomain: string,
+  marketId?: string
+): Promise<CompanyProfileSocialResult[]> {
+  return shareInFlight(inFlightProfileRefreshes, companyProfileId, () => runCompanyProfileSocialMonitoring(companyProfileId, userId, tenantDomain, marketId));
+}
+
+async function runCompanyProfileSocialMonitoring(
   companyProfileId: string,
   userId: string,
   tenantDomain: string,

@@ -35,7 +35,7 @@ export default function CampaignMoveMarketDialog({ open, onOpenChange, campaignI
   });
   useEffect(() => { if (!open) { setTarget(""); setError(null); } }, [open]);
   const choices = (data?.markets ?? []).filter((m) => m.id !== campaignMarketId && (!m.status || m.status === "active"));
-  const current = data?.markets.find((m) => m.id === campaignMarketId);
+  const current = data?.markets?.find((m) => m.id === campaignMarketId);
   const targetName = choices.find((m) => m.id === target)?.name;
 
   async function move() {

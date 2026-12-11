@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import { linkedInLimitNotice } from "@/lib/social-refresh-notice";
 import { useRoute, Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -289,6 +290,11 @@ export default function CompetitorDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/competitors", getTabMarketId(), id] });
       queryClient.invalidateQueries({ queryKey: ["/api/activity"] });
       
+      const limitNotice = linkedInLimitNotice(data);
+      if (limitNotice) {
+        toast({ title: "LinkedIn data not refreshed", description: limitNotice, variant: "destructive" });
+        return;
+      }
       const changesFound = data.results?.some((r: any) => r.hasChanges);
       toast({
         title: changesFound ? "Social Updates Found" : "Social Check Complete",

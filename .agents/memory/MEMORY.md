@@ -127,3 +127,4 @@
 - [Collateral framing in outreach](collateral-framing.md) — mention papers conversationally, never summarize; key points state ideas; FinOps for AI = outcomes/operating model, not controls.
 - [Marketing ↔ sales campaign link](marketing-sales-campaign-link.md) — outreach optionally links to one marketing campaign; Hub shows people-based results separately, never merged into content totals.
 - [Outreach campaign market scope](outreach-campaign-market-scope.md) — campaigns list across markets, but contact actions only work from the campaign's own market.
+- [RapidAPI LinkedIn limits](rapidapi-linkedin-limits.md) — throttled replies are HTTP 202 success:false and still billed; route all calls through the shared gateway.

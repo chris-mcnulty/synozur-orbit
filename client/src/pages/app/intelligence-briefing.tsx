@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import { linkedInLimitNotice } from "@/lib/social-refresh-notice";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -604,6 +605,7 @@ export default function IntelligenceBriefingPage() {
       if (selectedKeys.length > 0) {
         setIsRefreshing(true);
         try {
+          let linkedInNotice: string | null = null;
           for (const key of selectedKeys) {
             const [type, id, source] = key.split(":");
             let url = "";
@@ -624,12 +626,14 @@ export default function IntelligenceBriefingPage() {
             }
             if (url) {
               const res = await fetch(url, { method: "POST", credentials: "include" });
+              if (res.ok && source === "social" && !linkedInNotice) linkedInNotice = linkedInLimitNotice(await res.clone().json().catch(() => null));
               if (!res.ok) {
                 console.warn(`Refresh failed for ${key}: ${res.status}`);
               }
             }
           }
           toast({ title: "Refreshes Triggered", description: `${selectedKeys.length} source refresh(es) started. Generating briefing with latest data...` });
+          if (linkedInNotice) toast({ title: "LinkedIn data not refreshed", description: `${linkedInNotice} The briefing will use the last saved LinkedIn figures.`, variant: "destructive" });
           await new Promise(resolve => setTimeout(resolve, 2000));
         } catch {
           toast({ title: "Some Refreshes Failed", description: "Proceeding with generation anyway.", variant: "destructive" });

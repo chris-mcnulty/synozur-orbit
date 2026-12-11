@@ -5,9 +5,9 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { decryptSecret, encryptSecret } from "../utils/encryption";
 import { getGlobalLinkedInCredentials } from "./platform-credentials-service";
 
+import { rapidApiLinkedIn, type RapidApiErrorCode } from "./rapidapi-linkedin-client";
+
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
-const RAPIDAPI_HOST = "fresh-linkedin-scraper-api.p.rapidapi.com";
-const RAPIDAPI_BASE = `https://${RAPIDAPI_HOST}/api/v1`;
 
 /** Extract company slug from a LinkedIn company URL, e.g. linkedin.com/company/microsoft → "microsoft" */
 function extractCompanySlug(url: string): string | null {
@@ -364,6 +364,7 @@ interface LinkedInApiResult {
   recentPostCount?: number;
   totalEngagement?: number;
   error?: string;
+  errorCode?: RapidApiErrorCode;
 }
 
 export async function getCompanyByDomain(domain: string): Promise<LinkedInApiResult> {
@@ -375,24 +376,10 @@ export async function getCompanyByDomain(domain: string): Promise<LinkedInApiRes
     const cleanDomain = domain.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
     const slug = cleanDomain.split(".")[0];
 
-    const response = await fetch(
-      `${RAPIDAPI_BASE}/company/profile?company=${encodeURIComponent(slug)}`,
-      {
-        method: "GET",
-        headers: {
-          "x-rapidapi-key": RAPIDAPI_KEY,
-          "x-rapidapi-host": RAPIDAPI_HOST,
-        },
-      }
-    );
+    const response = await rapidApiLinkedIn.get(`/company/profile?company=${encodeURIComponent(slug)}`);
+    if (!response.ok) return { success: false, error: response.error, errorCode: response.code };
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("[LinkedIn API] Error response:", errorText);
-      return { success: false, error: `API returned ${response.status}: ${errorText}` };
-    }
-
-    const data: LinkedInCompanyData = await response.json();
+    const data: LinkedInCompanyData = response.body;
 
     if (!data.data) {
       return { success: false, error: data.message || "No company data found" };
@@ -425,24 +412,10 @@ export async function getCompanyDetails(linkedinUrl: string): Promise<LinkedInAp
       return { success: false, error: "Could not extract company slug from LinkedIn URL" };
     }
 
-    const response = await fetch(
-      `${RAPIDAPI_BASE}/company/profile?company=${encodeURIComponent(slug)}`,
-      {
-        method: "GET",
-        headers: {
-          "x-rapidapi-key": RAPIDAPI_KEY,
-          "x-rapidapi-host": RAPIDAPI_HOST,
-        },
-      }
-    );
+    const response = await rapidApiLinkedIn.get(`/company/profile?company=${encodeURIComponent(slug)}`);
+    if (!response.ok) return { success: false, error: response.error, errorCode: response.code };
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("[LinkedIn API] Error response:", errorText);
-      return { success: false, error: `API returned ${response.status}: ${errorText}` };
-    }
-
-    const data: LinkedInCompanyData = await response.json();
+    const data: LinkedInCompanyData = response.body;
 
     if (!data.data) {
       return { success: false, error: data.message || "No company data found" };
@@ -471,24 +444,10 @@ export async function getCompanyPosts(linkedinUrl: string): Promise<LinkedInApiR
       ? linkedinUrl
       : `https://www.linkedin.com/company/${linkedinUrl}/`;
 
-    const response = await fetch(
-      `${RAPIDAPI_BASE}/company/posts?linkedin_url=${encodeURIComponent(normalizedUrl)}`,
-      {
-        method: "GET",
-        headers: {
-          "x-rapidapi-key": RAPIDAPI_KEY,
-          "x-rapidapi-host": RAPIDAPI_HOST,
-        },
-      }
-    );
+    const response = await rapidApiLinkedIn.get(`/company/posts?linkedin_url=${encodeURIComponent(normalizedUrl)}`);
+    if (!response.ok) return { success: false, error: response.error, errorCode: response.code };
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("[LinkedIn API] Posts error response:", errorText);
-      return { success: false, error: `API returned ${response.status}: ${errorText}` };
-    }
-
-    const data: LinkedInCompanyPosts = await response.json();
+    const data: LinkedInCompanyPosts = response.body;
 
     const rawPosts: any[] = (data as any).data || [];
     // New API: engagement is nested in stats{}; old shape had flat num_likes etc.
@@ -535,6 +494,7 @@ export async function fetchLinkedInData(
   companyDescription?: string;
   industry?: string;
   error?: string;
+  errorCode?: RapidApiErrorCode;
 }> {
   if (!RAPIDAPI_KEY) {
     return { success: false, error: "RapidAPI key not configured" };
@@ -551,7 +511,8 @@ export async function fetchLinkedInData(
   if (!companyResult || !companyResult.success) {
     return { 
       success: false, 
-      error: companyResult?.error || "Could not fetch LinkedIn data - no URL provided" 
+      error: companyResult?.error || "Could not fetch LinkedIn data - no URL provided",
+      errorCode: companyResult?.errorCode,
     };
   }
 
@@ -671,24 +632,10 @@ export async function getPersonalProfilePosts(
 
   for (let page = 1; page <= MAX_PAGES; page++) {
     try {
-      const response = await fetch(
-        `${RAPIDAPI_BASE}/user/posts?username=${encodeURIComponent(username)}&page=${page}`,
-        {
-          method: "GET",
-          headers: {
-            "x-rapidapi-key": RAPIDAPI_KEY,
-            "x-rapidapi-host": RAPIDAPI_HOST,
-          },
-        },
-      );
+      const response = await rapidApiLinkedIn.get(`/user/posts?username=${encodeURIComponent(username)}&page=${page}`);
+      if (!response.ok) return { success: false, error: response.error };
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error("[LinkedIn API] Personal posts error response:", errorText);
-        return { success: false, error: `API returned ${response.status}: ${errorText}` };
-      }
-
-      const data: any = await response.json();
+      const data: any = response.body;
       const rawPosts: any[] = data?.data ?? [];
 
       if (rawPosts.length === 0) break;

@@ -1252,16 +1252,19 @@ export function registerCompetitorRoutes(app: Express) {
         try {
           console.log(`[Social Refresh] Fetching LinkedIn data for ${profile.linkedInUrl}`);
           const { monitorCompanyProfileSocialMedia } = await import("../services/social-monitoring");
-          await monitorCompanyProfileSocialMedia(profile.id, ctx.userId, ctx.tenantDomain, ctx.marketId);
-          
+          const socialResults = await monitorCompanyProfileSocialMedia(profile.id, ctx.userId, ctx.tenantDomain, ctx.marketId);
+          const linkedInFailure = socialResults.find(r => r.platform === "linkedin" && r.status !== "success");
+
           const updatedProfile = await storage.getCompanyProfile(profile.id);
           const linkedInData = updatedProfile?.linkedInEngagement as any;
           console.log(`[Social Refresh] LinkedIn result: followers=${linkedInData?.followers || 'none'}, posts=${linkedInData?.posts || 'none'}`);
-          results.linkedin = { 
-            success: !!linkedInData?.followers, 
-            followers: linkedInData?.followers || 0,
-            posts: linkedInData?.posts || 0,
-          };
+          results.linkedin = linkedInFailure
+            ? { success: false, error: linkedInFailure.message || "Could not refresh LinkedIn data" }
+            : {
+              success: !!linkedInData?.followers,
+              followers: linkedInData?.followers || 0,
+              posts: linkedInData?.posts || 0,
+            };
         } catch (linkedInError: any) {
           console.error(`[Social Refresh] LinkedIn error:`, linkedInError.message);
           results.linkedin = { success: false, error: linkedInError.message };
