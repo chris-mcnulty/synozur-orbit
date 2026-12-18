@@ -55,11 +55,13 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useSearch, useLocation } from "wouter";
 import { AudienceSelect } from "@/components/marketing/AudienceSelect";
+import { DraftDeliveryDefaultsFields } from "@/components/marketing/DraftDeliveryDefaultsFields";
 import { audiencesHref } from "@/lib/audiences";
 import ContactRecipientPicker, { type MarketingContact } from "@/components/marketing/ContactRecipientPicker";
 import { uniqueRecipientEmails } from "@/lib/email-recipients";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
 import {
+  buildDraftDeliveryPayload,
   buildSavedNewsletterSearchParams,
   deriveEditDeliveryDefaults,
   deriveSendDialogDefaults,
@@ -535,6 +537,10 @@ export default function EmailNewslettersPage() {
   const [emailFontFamily, setEmailFontFamily] = useState<string>("Arial"); // default until brand font loaded
   const [emailCallToAction, setEmailCallToAction] = useState("");
   const [emailRecipientContext, setEmailRecipientContext] = useState("");
+  const [createSenderIdentityId, setCreateSenderIdentityId] = useState<string>("");
+  const [createAudienceType, setCreateAudienceType] = useState<"none" | "segment" | "list">("none");
+  const [createMarketingSegmentId, setCreateMarketingSegmentId] = useState<string>("");
+  const [createRecipientListId, setCreateRecipientListId] = useState<string>("");
   const [wrapEmailLinks, setWrapEmailLinks] = useState(false);
   const [selectedPersonaIds, setSelectedPersonaIds] = useState<string[]>([]);
   const [emailInstructions, setEmailInstructions] = useState(
@@ -727,6 +733,10 @@ export default function EmailNewslettersPage() {
     setEmailFontFamily("Arial");
     setEmailCallToAction("");
     setEmailRecipientContext("");
+    setCreateSenderIdentityId("");
+    setCreateAudienceType("none");
+    setCreateMarketingSegmentId("");
+    setCreateRecipientListId("");
     setWrapEmailLinks(false);
     setSelectedAssetIds([]);
     setSelectedPersonaIds([]);
@@ -740,6 +750,10 @@ export default function EmailNewslettersPage() {
     setEditFontFamily("Arial");
     setEditSourceAssetIds([]);
     setEditAssetSearch("");
+    setEditSenderIdentityId("");
+    setEditAudienceType("none");
+    setEditMarketingSegmentId("");
+    setEditRecipientListId("");
     setEditMode("visual");
     setBVariantSubject("");
     setBVariantBody("");
@@ -1353,6 +1367,9 @@ export default function EmailNewslettersPage() {
       recipientContext?: string;
       sourceAssetIds: string[];
       fontFamily: string;
+      senderIdentityId?: string | null;
+      marketingSegmentId?: string | null;
+      recipientListId?: string | null;
     }) => {
       return fetchJsonForContext("/api/email/saved", {
         method: "POST",
@@ -1370,12 +1387,19 @@ export default function EmailNewslettersPage() {
           coachingTips: variables.preview.coachingTips,
           sourceAssetIds: variables.sourceAssetIds.length > 0 ? variables.sourceAssetIds : undefined,
           fontFamily: variables.fontFamily || undefined,
+          senderIdentityId: variables.senderIdentityId ?? null,
+          marketingSegmentId: variables.marketingSegmentId ?? null,
+          recipientListId: variables.recipientListId ?? null,
         }),
       }, variables.context) as Promise<SavedEmail>;
     },
     onSuccess: (saved, variables) => {
       if (!isActionContextCurrent(variables.context)) return;
       queryClient.invalidateQueries({ queryKey: ["/api/email/saved"] });
+      setCreateSenderIdentityId("");
+      setCreateAudienceType("none");
+      setCreateMarketingSegmentId("");
+      setCreateRecipientListId("");
       setPreviewEmail(null);
       returnToManagement();
       // For HubSpot emails, open the edit dialog immediately so the user can
@@ -1843,6 +1867,25 @@ export default function EmailNewslettersPage() {
                 data-testid="input-email-instructions"
               />
             </div>
+            {directDeliveryEnabled && (
+              <DraftDeliveryDefaultsFields
+                prefix="create"
+                heading="Delivery Defaults (optional)"
+                description="Pre-configure who this email is from and who it targets before saving. Pre-fills Send email and carries over when rescheduled."
+                senderIdentityId={createSenderIdentityId}
+                onSenderIdentityIdChange={setCreateSenderIdentityId}
+                audienceType={createAudienceType}
+                onAudienceTypeChange={setCreateAudienceType}
+                marketingSegmentId={createMarketingSegmentId}
+                onMarketingSegmentIdChange={setCreateMarketingSegmentId}
+                recipientListId={createRecipientListId}
+                onRecipientListIdChange={setCreateRecipientListId}
+                senderIdentities={senderIdentities}
+                defaultSenderIdentity={defaultSenderIdentity}
+                recipientLists={recipientLists}
+                audiencesEnabled={isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled}
+              />
+            )}
             <label className="flex items-start gap-2 cursor-pointer text-sm rounded-md border bg-muted/30 p-3" data-testid="toggle-wrap-email-links-label">
               <input
                 type="checkbox"
@@ -1906,6 +1949,14 @@ export default function EmailNewslettersPage() {
                 <CardTitle className="text-base">Preview: {previewEmail.subject}</CardTitle>
                 <Button size="sm" onClick={() => {
                   if (!previewEmail) return;
+                  const deliveryPayload = directDeliveryEnabled
+                    ? buildDraftDeliveryPayload({
+                        senderIdentityId: createSenderIdentityId,
+                        audienceType: createAudienceType,
+                        marketingSegmentId: createMarketingSegmentId,
+                        recipientListId: createRecipientListId,
+                      })
+                    : { senderIdentityId: null, marketingSegmentId: null, recipientListId: null };
                   saveEmailMutation.mutate({
                     context: captureActionContext(),
                     preview: { ...previewEmail },
@@ -1915,6 +1966,7 @@ export default function EmailNewslettersPage() {
                     recipientContext: emailRecipientContext || undefined,
                     sourceAssetIds: [...selectedAssetIds],
                     fontFamily: emailFontFamily,
+                    ...deliveryPayload,
                   });
                 }} disabled={saveEmailMutation.isPending} data-testid="button-save-email">
                   Save Email
@@ -2818,112 +2870,21 @@ export default function EmailNewslettersPage() {
 
               {/* Delivery defaults: Sender & Audience */}
               {directDeliveryEnabled && (
-                <div className="space-y-3 border-t pt-4" data-testid="edit-delivery-defaults-section">
-                  <div>
-                    <p className="text-sm font-medium">Delivery Defaults</p>
-                    <p className="text-xs text-muted-foreground">Pre-configure who this email is from and who it targets. Pre-fills Send email and carries over when rescheduled.</p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="edit-sender-identity">Sender</Label>
-                    <select
-                      id="edit-sender-identity"
-                      className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                      value={editSenderIdentityId}
-                      onChange={e => setEditSenderIdentityId(e.target.value)}
-                      data-testid="select-edit-sender-identity"
-                    >
-                      <option value="">
-                        {defaultSenderIdentity
-                          ? `Workspace default — ${defaultSenderIdentity.name} <${defaultSenderIdentity.email}>`
-                          : "Workspace default (SendGrid account sender)"}
-                      </option>
-                      {senderIdentities.map(si => (
-                        <option key={si.id} value={si.id}>
-                          {si.name} &lt;{si.email}&gt;{si.isDefault ? " (default)" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Target Audience</Label>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant={editAudienceType === "none" ? "default" : "outline"}
-                        size="sm"
-                        className="flex-1"
-                        onClick={() => {
-                          setEditAudienceType("none");
-                          setEditMarketingSegmentId("");
-                          setEditRecipientListId("");
-                        }}
-                        data-testid="button-edit-audience-none"
-                      >
-                        None
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={editAudienceType === "segment" ? "default" : "outline"}
-                        size="sm"
-                        className="flex-1"
-                        onClick={() => {
-                          setEditAudienceType("segment");
-                          setEditRecipientListId("");
-                        }}
-                        data-testid="button-edit-audience-segment"
-                      >
-                        Audience
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={editAudienceType === "list" ? "default" : "outline"}
-                        size="sm"
-                        className="flex-1"
-                        onClick={() => {
-                          setEditAudienceType("list");
-                          setEditMarketingSegmentId("");
-                        }}
-                        data-testid="button-edit-audience-list"
-                      >
-                        Recipient list
-                      </Button>
-                    </div>
-                    {editAudienceType === "segment" && (
-                      <AudienceSelect
-                        value={editMarketingSegmentId}
-                        onChange={setEditMarketingSegmentId}
-                        enabled={isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled}
-                        label="Saved audience"
-                        id="edit-audience-select"
-                        testId="select-edit-audience"
-                      />
-                    )}
-                    {editAudienceType === "list" && (
-                      <div className="space-y-1">
-                        <Label htmlFor="edit-recipient-list">Recipient list</Label>
-                        {recipientLists.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">
-                            No recipient lists yet. Manage lists in{" "}
-                            <a href={audiencesHref()} className="underline">Audiences &amp; Consent</a>.
-                          </p>
-                        ) : (
-                          <Select value={editRecipientListId} onValueChange={setEditRecipientListId}>
-                            <SelectTrigger id="edit-recipient-list" data-testid="select-edit-recipient-list">
-                              <SelectValue placeholder="Choose a recipient list..." />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {recipientLists.map(l => (
-                                <SelectItem key={l.id} value={l.id}>
-                                  {l.name} ({l.recipientCount})
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <DraftDeliveryDefaultsFields
+                  prefix="edit"
+                  senderIdentityId={editSenderIdentityId}
+                  onSenderIdentityIdChange={setEditSenderIdentityId}
+                  audienceType={editAudienceType}
+                  onAudienceTypeChange={setEditAudienceType}
+                  marketingSegmentId={editMarketingSegmentId}
+                  onMarketingSegmentIdChange={setEditMarketingSegmentId}
+                  recipientListId={editRecipientListId}
+                  onRecipientListIdChange={setEditRecipientListId}
+                  senderIdentities={senderIdentities}
+                  defaultSenderIdentity={defaultSenderIdentity}
+                  recipientLists={recipientLists}
+                  audiencesEnabled={isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled}
+                />
               )}
 
               <Button
@@ -2935,6 +2896,12 @@ export default function EmailNewslettersPage() {
                     if (editingEmail.platform === "hubspot-marketing" && editMode === "visual" && editableRef.current) {
                       bodyToSave = editableRef.current.innerHTML;
                     }
+                    const deliveryPayload = buildDraftDeliveryPayload({
+                      senderIdentityId: editSenderIdentityId,
+                      audienceType: editAudienceType,
+                      marketingSegmentId: editMarketingSegmentId,
+                      recipientListId: editRecipientListId,
+                    });
                     updateEmailMutation.mutate({
                       emailId: editingEmail.id,
                       subject: editSubject,
@@ -2942,9 +2909,7 @@ export default function EmailNewslettersPage() {
                       isHtml: editingEmail.platform === "hubspot-marketing",
                       sourceAssetIds: editSourceAssetIds,
                       fontFamily: editFontFamily || null,
-                      senderIdentityId: editSenderIdentityId || null,
-                      marketingSegmentId: editAudienceType === "segment" && editMarketingSegmentId ? editMarketingSegmentId : null,
-                      recipientListId: editAudienceType === "list" && editRecipientListId ? editRecipientListId : null,
+                      ...deliveryPayload,
                       context: captureActionContext(),
                     });
                   }

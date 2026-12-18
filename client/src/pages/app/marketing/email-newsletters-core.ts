@@ -134,3 +134,32 @@ export function deriveEditDeliveryDefaults(email: DraftDeliveryFields): EditDeli
     recipientListId,
   };
 }
+
+export interface DraftDeliveryPayload {
+  senderIdentityId: string | null;
+  marketingSegmentId: string | null;
+  recipientListId: string | null;
+}
+
+export function buildDraftDeliveryPayload(delivery: EditDeliveryDefaults): DraftDeliveryPayload {
+  const senderIdentityId = delivery.senderIdentityId.trim() || null;
+  if (delivery.audienceType === "segment") {
+    return {
+      senderIdentityId,
+      marketingSegmentId: delivery.marketingSegmentId.trim() || null,
+      recipientListId: null,
+    };
+  }
+  if (delivery.audienceType === "list") {
+    return {
+      senderIdentityId,
+      marketingSegmentId: null,
+      recipientListId: delivery.recipientListId.trim() || null,
+    };
+  }
+  return {
+    senderIdentityId,
+    marketingSegmentId: null,
+    recipientListId: null,
+  };
+}

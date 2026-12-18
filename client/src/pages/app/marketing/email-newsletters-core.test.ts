@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildDraftDeliveryPayload,
   buildSavedNewsletterSearchParams,
   deriveEditDeliveryDefaults,
   deriveSendDialogDefaults,
@@ -186,6 +187,41 @@ describe("send dialog pre-population from draft defaults", () => {
       audienceType: "none",
       marketingSegmentId: "",
       recipientListId: "",
+    });
+  });
+
+  it("builds mutually exclusive delivery payloads for POST /api/email/saved and PATCH", () => {
+    expect(buildDraftDeliveryPayload({
+      senderIdentityId: "  sender-1  ",
+      audienceType: "segment",
+      marketingSegmentId: " seg-42 ",
+      recipientListId: "list-ignored",
+    })).toEqual({
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-42",
+      recipientListId: null,
+    });
+
+    expect(buildDraftDeliveryPayload({
+      senderIdentityId: "",
+      audienceType: "list",
+      marketingSegmentId: "seg-ignored",
+      recipientListId: "list-7",
+    })).toEqual({
+      senderIdentityId: null,
+      marketingSegmentId: null,
+      recipientListId: "list-7",
+    });
+
+    expect(buildDraftDeliveryPayload({
+      senderIdentityId: "sender-2",
+      audienceType: "none",
+      marketingSegmentId: "seg-ignored",
+      recipientListId: "list-ignored",
+    })).toEqual({
+      senderIdentityId: "sender-2",
+      marketingSegmentId: null,
+      recipientListId: null,
     });
   });
 });
