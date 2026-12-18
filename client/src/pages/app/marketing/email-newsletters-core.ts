@@ -135,6 +135,62 @@ export function deriveEditDeliveryDefaults(email: DraftDeliveryFields): EditDeli
   };
 }
 
+export interface CloneableSavedNewsletter extends DraftDeliveryFields {
+  subject: string;
+  htmlBody: string;
+  textBody?: string | null;
+  platform?: string | null;
+  tone?: string | null;
+  label?: string | null;
+  subjectLineSuggestions?: string[] | null;
+  coachingTips?: string[] | null;
+  sourceAssetIds?: string[] | null;
+  fontFamily?: string | null;
+}
+
+function deriveCarriedDeliveryTargets(email: DraftDeliveryFields) {
+  const senderIdentityId = email.senderIdentityId?.trim() || null;
+  const marketingSegmentId = email.marketingSegmentId?.trim() || null;
+  const recipientListId = !marketingSegmentId ? (email.recipientListId?.trim() || null) : null;
+  return {
+    senderIdentityId,
+    marketingSegmentId,
+    recipientListId,
+  };
+}
+
+export function buildDuplicateNewsletterPayload(email: CloneableSavedNewsletter) {
+  return {
+    subject: `${email.subject} (copy)`,
+    htmlBody: email.htmlBody,
+    textBody: email.textBody,
+    platform: email.platform,
+    tone: email.tone,
+    subjectLineSuggestions: email.subjectLineSuggestions,
+    coachingTips: email.coachingTips,
+    sourceAssetIds: Array.isArray(email.sourceAssetIds) && email.sourceAssetIds.length > 0 ? email.sourceAssetIds : undefined,
+    fontFamily: email.fontFamily || undefined,
+    ...deriveCarriedDeliveryTargets(email),
+  };
+}
+
+export function buildRescheduleNewsletterPayload(email: CloneableSavedNewsletter, scheduledAt: string) {
+  return {
+    subject: email.subject,
+    htmlBody: email.htmlBody,
+    textBody: email.textBody,
+    platform: email.platform,
+    tone: email.tone,
+    label: email.label,
+    subjectLineSuggestions: email.subjectLineSuggestions,
+    coachingTips: email.coachingTips,
+    sourceAssetIds: Array.isArray(email.sourceAssetIds) && email.sourceAssetIds.length > 0 ? email.sourceAssetIds : undefined,
+    fontFamily: email.fontFamily || undefined,
+    ...deriveCarriedDeliveryTargets(email),
+    scheduledAt,
+  };
+}
+
 export interface DraftDeliveryPayload {
   senderIdentityId: string | null;
   marketingSegmentId: string | null;

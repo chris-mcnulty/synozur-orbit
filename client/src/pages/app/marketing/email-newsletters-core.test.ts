@@ -8,6 +8,8 @@ import {
   fetchSavedNewsletterDetailForContext,
   isCurrentDeliveryConfirmation,
   type DeliveryConfirmation,
+  buildDuplicateNewsletterPayload,
+  buildRescheduleNewsletterPayload,
 } from "./email-newsletters-core";
 
 describe("saved newsletter management query", () => {
@@ -221,6 +223,97 @@ describe("send dialog pre-population from draft defaults", () => {
     })).toEqual({
       senderIdentityId: "sender-2",
       marketingSegmentId: null,
+      recipientListId: null,
+    });
+  });
+});
+
+describe("duplicate and reschedule delivery default carry-over", () => {
+  const baseEmail = {
+    subject: "Monthly Product Digest",
+    htmlBody: "<p>Highlights</p>",
+    textBody: "Highlights",
+    platform: "outlook",
+    tone: "professional",
+    label: "Monthly",
+    subjectLineSuggestions: ["Alt subject"],
+    coachingTips: ["Keep it concise"],
+    sourceAssetIds: ["asset-1"],
+    fontFamily: "Inter",
+  };
+
+  it("carries senderIdentityId and marketingSegmentId on both duplicate and reschedule", () => {
+    const source = {
+      ...baseEmail,
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-42",
+      recipientListId: null,
+    };
+
+    const duplicated = buildDuplicateNewsletterPayload(source);
+    expect(duplicated).toMatchObject({
+      subject: "Monthly Product Digest (copy)",
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-42",
+      recipientListId: null,
+    });
+    expect("scheduledAt" in duplicated).toBe(false);
+
+    const scheduledAt = "2026-07-01T14:00:00.000Z";
+    const rescheduled = buildRescheduleNewsletterPayload(source, scheduledAt);
+    expect(rescheduled).toMatchObject({
+      subject: "Monthly Product Digest",
+      label: "Monthly",
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-42",
+      recipientListId: null,
+      scheduledAt,
+    });
+  });
+
+  it("carries senderIdentityId and recipientListId on both duplicate and reschedule", () => {
+    const source = {
+      ...baseEmail,
+      senderIdentityId: "sender-2",
+      marketingSegmentId: null,
+      recipientListId: "list-9",
+    };
+
+    expect(buildDuplicateNewsletterPayload(source)).toMatchObject({
+      senderIdentityId: "sender-2",
+      marketingSegmentId: null,
+      recipientListId: "list-9",
+    });
+
+    expect(buildRescheduleNewsletterPayload(source, "2026-07-02T14:00:00.000Z")).toMatchObject({
+      senderIdentityId: "sender-2",
+      marketingSegmentId: null,
+      recipientListId: "list-9",
+      scheduledAt: "2026-07-02T14:00:00.000Z",
+    });
+  });
+
+  it("normalizes missing or mutually conflicting delivery defaults consistently", () => {
+    expect(buildDuplicateNewsletterPayload(baseEmail)).toMatchObject({
+      senderIdentityId: null,
+      marketingSegmentId: null,
+      recipientListId: null,
+    });
+
+    const conflicting = {
+      ...baseEmail,
+      senderIdentityId: "sender-3",
+      marketingSegmentId: "seg-7",
+      recipientListId: "list-7",
+    };
+    expect(buildDuplicateNewsletterPayload(conflicting)).toMatchObject({
+      senderIdentityId: "sender-3",
+      marketingSegmentId: "seg-7",
+      recipientListId: null,
+    });
+    expect(buildRescheduleNewsletterPayload(conflicting, "2026-07-03T14:00:00.000Z")).toMatchObject({
+      senderIdentityId: "sender-3",
+      marketingSegmentId: "seg-7",
       recipientListId: null,
     });
   });

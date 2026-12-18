@@ -39,7 +39,7 @@ export interface DraftDeliveryDefaultsFieldsProps {
 export function DraftDeliveryDefaultsFields({
   prefix,
   heading = "Delivery Defaults",
-  description = "Pre-configure who this email is from and who it targets. Pre-fills Send email and carries over when rescheduled.",
+  description = "Pre-configure who this email is from and who it targets. Pre-fills Send email and carries over when duplicated or rescheduled.",
   senderIdentityId,
   onSenderIdentityIdChange,
   audienceType,

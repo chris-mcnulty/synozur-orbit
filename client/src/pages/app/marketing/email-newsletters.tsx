@@ -68,8 +68,12 @@ import {
   fetchSavedNewsletterDetailForContext,
   isCurrentDeliveryConfirmation,
   type DeliveryConfirmation,
+  buildDuplicateNewsletterPayload,
+  buildRescheduleNewsletterPayload,
 } from "./email-newsletters-core";
 import { NewsletterApprovalDialog, BulkDeliveryConfirmationDialog } from "@/components/marketing/newsletter-action-dialogs";
+
+// ── HubSpot stats mini-panel ──────────────────────────────────────────────
 
 // ── HubSpot stats mini-panel ──────────────────────────────────────────────
 interface HubspotStats {
@@ -1458,17 +1462,7 @@ export default function EmailNewslettersPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          subject: `${fullEmail.subject} (copy)`,
-          htmlBody: fullEmail.htmlBody,
-          textBody: fullEmail.textBody,
-          platform: fullEmail.platform,
-          tone: fullEmail.tone,
-          subjectLineSuggestions: fullEmail.subjectLineSuggestions,
-          coachingTips: fullEmail.coachingTips,
-          sourceAssetIds: Array.isArray(fullEmail.sourceAssetIds) && fullEmail.sourceAssetIds.length > 0 ? fullEmail.sourceAssetIds : undefined,
-          fontFamily: fullEmail.fontFamily || undefined,
-        }),
+        body: JSON.stringify(buildDuplicateNewsletterPayload(fullEmail)),
       }, context);
     },
     onSuccess: (_saved, variables) => {
@@ -1487,22 +1481,7 @@ export default function EmailNewslettersPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          subject: email.subject,
-          htmlBody: email.htmlBody,
-          textBody: email.textBody,
-          platform: email.platform,
-          tone: email.tone,
-          label: email.label,
-          subjectLineSuggestions: email.subjectLineSuggestions,
-          coachingTips: email.coachingTips,
-          sourceAssetIds: Array.isArray(email.sourceAssetIds) && email.sourceAssetIds.length > 0 ? email.sourceAssetIds : undefined,
-          fontFamily: email.fontFamily || undefined,
-          senderIdentityId: email.senderIdentityId ?? null,
-          marketingSegmentId: email.marketingSegmentId ?? null,
-          recipientListId: email.recipientListId ?? null,
-          scheduledAt,
-        }),
+        body: JSON.stringify(buildRescheduleNewsletterPayload(email, scheduledAt)),
       }, context);
     },
     onSuccess: (_saved, variables) => {
@@ -1871,7 +1850,7 @@ export default function EmailNewslettersPage() {
               <DraftDeliveryDefaultsFields
                 prefix="create"
                 heading="Delivery Defaults (optional)"
-                description="Pre-configure who this email is from and who it targets before saving. Pre-fills Send email and carries over when rescheduled."
+                description="Pre-configure who this email is from and who it targets before saving. Pre-fills Send email and carries over when duplicated or rescheduled."
                 senderIdentityId={createSenderIdentityId}
                 onSenderIdentityIdChange={setCreateSenderIdentityId}
                 audienceType={createAudienceType}

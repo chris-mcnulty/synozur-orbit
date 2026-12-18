@@ -209,6 +209,62 @@ describe("draft-level sender & audience API + dispatch fallback", () => {
     });
   });
 
+  it("persists carried-over senderIdentityId and recipientListId on duplicate POST /api/email/saved", async () => {
+    state.dbSelectQueue.push(
+      [{ id: "sender-2" }], // sender lookup
+      [{ id: "list-9" }],   // recipient list lookup
+      [],                   // previous sections carryforward lookup
+    );
+
+    const res = await request(app)
+      .post("/api/email/saved")
+      .send({
+        subject: "Monthly Update (copy)",
+        htmlBody: "<p>Hello</p>",
+        senderIdentityId: "sender-2",
+        marketingSegmentId: null,
+        recipientListId: "list-9",
+      });
+
+    expect(res.status).toBe(201);
+    expect(state.capturedInserts[0]).toMatchObject({
+      subject: "Monthly Update (copy)",
+      senderIdentityId: "sender-2",
+      marketingSegmentId: null,
+      recipientListId: "list-9",
+      scheduledAt: null,
+    });
+  });
+
+  it("persists carried-over delivery defaults with scheduledAt on reschedule POST /api/email/saved", async () => {
+    const scheduledAt = "2026-07-15T14:30:00.000Z";
+    state.dbSelectQueue.push(
+      [{ id: "sender-1" }], // sender lookup
+      [{ id: "seg-1" }],    // segment lookup
+      [],                   // previous sections carryforward lookup
+    );
+
+    const res = await request(app)
+      .post("/api/email/saved")
+      .send({
+        subject: "Monthly Update",
+        htmlBody: "<p>Hello</p>",
+        senderIdentityId: "sender-1",
+        marketingSegmentId: "seg-1",
+        recipientListId: null,
+        scheduledAt,
+      });
+
+    expect(res.status).toBe(201);
+    expect(state.capturedInserts[0]).toMatchObject({
+      subject: "Monthly Update",
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-1",
+      recipientListId: null,
+      scheduledAt: new Date(scheduledAt),
+    });
+  });
+
   it("rejects setting both marketingSegmentId and recipientListId on POST /api/email/saved", async () => {
     const res = await request(app)
       .post("/api/email/saved")
