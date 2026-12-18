@@ -41,16 +41,27 @@ export async function isHubspotEmailSyncEnabled(tenantDomain: string): Promise<b
   }
 }
 
-// Cap how many per-contact status lookups we perform inline per send. The
-// bulk status endpoint (Marketing Hub Enterprise) is a later optimization.
+// Cap how many per-contact status lookups we perform per send (matches
+// MARKETING_MAX_RECIPIENTS_PER_SEND default of 5,000). The bulk status
+// endpoint requires Marketing Hub Enterprise + batch scopes.
 // Lists above this cap return an explicit skipped result; governed delivery
 // rejects that result rather than falling back to local suppression.
 function boundedInteger(raw: string | undefined, fallback: number, max: number) {
   const value = Number(raw);
   return Number.isInteger(value) && value >= 1 && value <= max ? value : fallback;
 }
-const CONSENT_PULL_MAX = boundedInteger(process.env.MARKETING_HS_CONSENT_PULL_MAX, 1000, 5000);
+export const CONSENT_PULL_MAX = boundedInteger(process.env.MARKETING_HS_CONSENT_PULL_MAX, 5000, 10000);
 const CONSENT_PULL_CONCURRENCY = boundedInteger(process.env.MARKETING_HS_CONSENT_CONCURRENCY, 5, 10);
+// HubSpot OAuth burst limit is ~100 requests per 10s per portal. For larger
+// lists (> 50 contacts), space request starts to ~9 req/s so long pulls don't
+// trigger 429 storms. Small checks run unpaced for low latency.
+const CONSENT_PULL_MIN_INTERVAL_MS = process.env.VITEST
+  ? 0
+  : boundedInteger(process.env.MARKETING_HS_CONSENT_INTERVAL_MS, 110, 2000);
+const CONSENT_PULL_PACE_THRESHOLD = 50;
+const CONSENT_PULL_429_MAX_RETRIES = 4;
+
+const sleep = (ms: number) => ms > 0 ? new Promise<void>(r => setTimeout(r, ms)) : Promise.resolve();
 
 export interface ConsentPullResult {
   /** Normalized emails that HubSpot reports as opted out of marketing email. */
@@ -111,14 +122,51 @@ export async function pullSubscriptionStatus(
   const optedOut = new Set<string>();
   const unknown = new Set<string>();
   let hadError = false;
+  let currentToken = accessToken;
+  let refreshing: Promise<string> | null = null;
+  let nextSlotAt = 0;
+  const shouldPace = candidates.length > CONSENT_PULL_PACE_THRESHOLD && CONSENT_PULL_MIN_INTERVAL_MS > 0;
+
+  async function pace(): Promise<void> {
+    if (!shouldPace) return;
+    const now = Date.now();
+    const slot = Math.max(now, nextSlotAt);
+    nextSlotAt = slot + CONSENT_PULL_MIN_INTERVAL_MS;
+    if (slot > now) await sleep(slot - now);
+  }
+
+  async function refreshTokenAfter401(usedToken: string): Promise<string> {
+    if (currentToken !== usedToken) return currentToken;
+    if (!refreshing) {
+      refreshing = getTenantAccessToken(tenantDomain)
+        .then(r => {
+          currentToken = r.accessToken;
+          return currentToken;
+        })
+        .finally(() => {
+          refreshing = null;
+        });
+    }
+    return refreshing;
+  }
 
   // Bounded-concurrency worker over the candidate list.
   let cursor = 0;
   async function worker(): Promise<void> {
     while (cursor < candidates.length) {
       const email = candidates[cursor++];
+      await pace();
+      const usedToken = currentToken;
       try {
-        const state = await fetchConsentState(accessToken, email, subscriptionId);
+        let state: "subscribed" | "unsubscribed" | "unknown";
+        try {
+          state = await fetchConsentState(usedToken, email, subscriptionId);
+        } catch (err: any) {
+          if (err?.status !== 401) throw err;
+          const freshToken = await refreshTokenAfter401(usedToken);
+          if (freshToken === usedToken) throw err;
+          state = await fetchConsentState(freshToken, email, subscriptionId);
+        }
         if (state === "unsubscribed") optedOut.add(email);
         if (state === "unknown") unknown.add(email);
       } catch {
@@ -174,16 +222,30 @@ export async function requireHubspotConsent(
   const { db } = await import("../db");
   const { sql } = await import("drizzle-orm");
   const subscriptionId = await storage.getHubspotSubscriptionId(tenantDomain, category);
-  for (const email of dedupeEmails(emails)) {
-    const state = result.optedOut.has(email) ? "unsubscribed"
-      : result.unknown?.has(email) ? "unknown" : "subscribed";
+  const uniqueEmails = dedupeEmails(emails);
+  const EVIDENCE_BATCH_SIZE = 500;
+  for (let i = 0; i < uniqueEmails.length; i += EVIDENCE_BATCH_SIZE) {
+    const chunk = uniqueEmails.slice(i, i + EVIDENCE_BATCH_SIZE);
+    const values = sql.join(
+      chunk.map(email => {
+        const state = result.optedOut.has(email) ? "unsubscribed"
+          : result.unknown?.has(email) ? "unknown" : "subscribed";
+        return sql`(${tenantDomain},${email},${category},${subscriptionId!},${state})`;
+      }),
+      sql`, `,
+    );
     await db.execute(sql`INSERT INTO hubspot_consent_evidence(tenant_domain,email,category,subscription_id,state)
-      VALUES (${tenantDomain},${email},${category},${subscriptionId!},${state})
+      VALUES ${values}
       ON CONFLICT(tenant_domain,email,category) DO UPDATE
       SET state=excluded.state,subscription_id=excluded.subscription_id,checked_at=now()`);
   }
-  return Object.defineProperty(new Set([...result.optedOut, ...(result.unknown ?? [])]), "unknown", {
-    value: result.unknown,
+  // Allow contacts who are SUBSCRIBED, NOT_SUBSCRIBED, or have no HubSpot
+  // preference record (404) as long as HubSpot has not marked them UNSUBSCRIBED
+  // (non-marketing HubSpot contacts preparing to cut over to Orbit). Local
+  // opt-outs, bounces, recovery holds, and import protections are enforced
+  // separately, and incomplete/errored HubSpot checks still fail closed above.
+  return Object.defineProperty(new Set(result.optedOut), "unknown", {
+    value: new Set<string>(),
   });
 }
 
@@ -316,13 +378,24 @@ export async function fetchConsentState(
   subscriptionId?: string,
 ): Promise<"subscribed" | "unsubscribed" | "unknown"> {
   const url = `${HUBSPOT_REST_HOST}/communication-preferences/v3/status/email/${encodeURIComponent(email)}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
-    signal: AbortSignal.timeout(30_000),
-  });
+  let res!: Response;
+  for (let attempt = 0; attempt <= CONSENT_PULL_429_MAX_RETRIES; attempt++) {
+    res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status !== 429 || attempt === CONSENT_PULL_429_MAX_RETRIES) break;
+    const retryAfterSec = Number(res.headers?.get?.("retry-after"));
+    const backoffMs = process.env.VITEST
+      ? 0
+      : Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(retryAfterSec, 30) * 1000
+        : Math.min(1000 * 2 ** attempt, 16_000);
+    await sleep(backoffMs);
+  }
   if (res.status === 404) return "unknown";
   if (!res.ok) {
-    throw new Error(`HubSpot subscription status ${res.status}`);
+    throw Object.assign(new Error(`HubSpot subscription status ${res.status}`), { status: res.status });
   }
   const payload = await res.json().catch(() => null);
   if (subscriptionId) {
@@ -331,6 +404,7 @@ export async function fetchConsentState(
     const entry = entries.find((s: any) => String(s.id) === subscriptionId);
     if (entry?.status === "UNSUBSCRIBED") return "unsubscribed";
     if (entry?.status === "SUBSCRIBED") return "subscribed";
+    if (!entry && isOptedOutFromStatusPayload(payload)) return "unsubscribed";
     return "unknown";
   }
   return isOptedOutFromStatusPayload(payload) ? "unsubscribed" : "unknown";

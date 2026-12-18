@@ -3,14 +3,19 @@ name: HubSpot outbound consent boundary
 description: Why governed delivery is stricter than legacy subscription-sync helpers and recovery is never opt-in.
 ---
 
-HubSpot-governed marketing requires explicit affirmative permission for one
-mapped category. A connection default and absence of an opt-out are insufficient.
+HubSpot-governed marketing requires one mapped category and a complete live
+HubSpot consent check (never falling back on errors, missing scopes, or
+disconnects). Contacts who are non-marketing in HubSpot, NOT_SUBSCRIBED, or
+have no HubSpot preference record (404) are allowed to receive email as long as
+they are not UNSUBSCRIBED in HubSpot (for the category or globally across all
+subscriptions) and not locally unsubscribed, bounced, or held.
 Previously linked contacts stay governed after disconnect. Standalone tenants
 must not acquire HubSpot requirements just because this rollout exists.
 
-**Why:** Synozur's recovered/imported population includes historical holds and
-unknown history. Inventory import, implementation approval and engagement
-cannot authorize commercial delivery or release holds.
+**Why:** Synozur reduced HubSpot marketable contacts to save costs while
+cutting email over to Orbit; non-marketing and never-opted-in contacts should
+remain deliverable unless unsubscribed, bounced, or on hold. Recovery holds and
+import protections still block delivery independently.
 
 **How to apply:** Preserve this boundary when adding delivery entry points.
 Treat readiness as diagnostics, never cached authorization. Keep source marketing

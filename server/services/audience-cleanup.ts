@@ -100,9 +100,16 @@ export async function previewAudience(tenant: string, market: string, kind: Audi
     ...await previewPeople(tenant, people, categoryIds, executor, forSend) };
 }
 
+// Inline Send-dialog previews run over an HTTP GET; checking thousands of
+// contacts one-by-one against HubSpot would time out the browser request.
+// Larger audiences still validate HubSpot governance prerequisites here and
+// run the full live per-recipient consent check in the background send worker.
+const INLINE_HUBSPOT_PREVIEW_MAX = 200;
+
 export async function previewPeople(tenant: string, people: AudiencePerson[], categoryIds: string[] = [],
   executor: Pick<typeof db, "execute"> = db, forSend = false) {
   const blocks = await addressRestrictions(tenant, people.flatMap(p => p.email ? [p.email] : []), categoryIds, executor);
+  let permissionNotice = "Email availability is not permission. Category consent and delivery protections are checked again before sending.";
   if (forSend) {
     const { isHubspotGoverned, requireHubspotConsent } = await import("./hubspot-email-sync");
     if (await isHubspotGoverned(tenant)) {
@@ -110,9 +117,18 @@ export async function previewPeople(tenant: string, people: AudiencePerson[], ca
       const category = await executor.execute(sql`SELECT name FROM email_subscription_types
         WHERE tenant_domain=${tenant} AND id=${categoryIds[0]} AND is_enabled=true`);
       if (!category.rows.length) fail("Select an available email category.", 409);
+      const categoryName = String(category.rows[0].name);
       const candidates = people.flatMap(p => p.email && !blocks.has(p.email.toLowerCase()) ? [p.email.toLowerCase()] : []);
-      if (candidates.length) {
-        const providerBlocks = await requireHubspotConsent(tenant, candidates, String(category.rows[0].name));
+      if (candidates.length > INLINE_HUBSPOT_PREVIEW_MAX) {
+        const { storage } = await import("../storage");
+        const conn = await storage.getHubspotConnection(tenant);
+        if (!conn) fail("HubSpot-governed delivery blocked: reconnect HubSpot and verify consent.", 409);
+        if (!await storage.getHubspotSubscriptionId(tenant, categoryName)) {
+          fail("HubSpot-governed delivery requires one explicit marketing category with a category-specific HubSpot mapping.", 409);
+        }
+        permissionNotice = `This audience has ${candidates.length.toLocaleString()} email candidates, which is too large for a live HubSpot preview here. Every recipient's HubSpot permission for "${categoryName}" will be verified before sending.`;
+      } else if (candidates.length) {
+        const providerBlocks = await requireHubspotConsent(tenant, candidates, categoryName);
         for (const email of providerBlocks) blocks.set(email, [providerBlocks.unknown?.has(email)
           ? "Email permission not confirmed in HubSpot" : "Unsubscribed in HubSpot"]);
       }
@@ -120,8 +136,7 @@ export async function previewPeople(tenant: string, people: AudiencePerson[], ca
   }
   for (const person of people) person.reasons = [...new Set([...person.reasons,
     ...(!person.email ? ["No email address"] : blocks.get(person.email.toLowerCase()) ?? [])])];
-  return { total: people.length, usable: people.filter(p => !p.reasons.length).length, people,
-    permissionNotice: "Email availability is not permission. Category consent and delivery protections are checked again before sending." };
+  return { total: people.length, usable: people.filter(p => !p.reasons.length).length, people, permissionNotice };
 }
 
 export async function cleanAudience(tenant: string, market: string, kind: AudienceKind, id: string, ids: string[], actor?: ContactChangeActor) {

@@ -17,7 +17,7 @@ vi.mock("../hubspot-integration", () => ({
   getTenantAccessToken:m.token,hasHubspotEmailScopes:m.scopes,HUBSPOT_REST_HOST:"https://api.hubapi.com",
 }));
 vi.mock("../plan-policy",()=>({checkFeatureAccessAsync:m.gate}));
-import { requireHubspotConsent, pushUnsubscribe, pullSubscriptionStatus } from "../hubspot-email-sync";
+import { CONSENT_PULL_MAX, requireHubspotConsent, pushUnsubscribe, pullSubscriptionStatus } from "../hubspot-email-sync";
 import { mirrorGlobalOptOut, processConsentOutbox, enqueueConsentOptOut } from "../hubspot-consent-outbox";
 import { classifyEngagement, classifyEligibility } from "../hubspot-outbound-readiness";
 
@@ -47,8 +47,31 @@ describe("HubSpot-governed consent fails closed",()=>{
     if(reason==="disabled")m.gate.mockResolvedValue({allowed:false});
     if(reason==="scopes")m.scopes.mockReturnValue(false);
     if(reason==="token")m.token.mockRejectedValue(new Error("unavailable"));
-    const emails=reason==="cap"?Array.from({length:1001},(_,i)=>`${i}@e.test`):["p@e.test"];
+    const emails=reason==="cap"?Array.from({length:CONSENT_PULL_MAX+1},(_,i)=>`${i}@e.test`):["p@e.test"];
     await expect(requireHubspotConsent("a.test",emails,"News")).rejects.toThrow("blocked");
+  });
+  it("checks audiences above 1,000 up to the send cap and batches evidence writes",async()=>{
+    const emails=Array.from({length:1200},(_,i)=>`u${i}@e.test`);
+    expect(await requireHubspotConsent("a.test",emails,"News")).toEqual(new Set());
+    expect(m.fetch).toHaveBeenCalledTimes(1200);
+    const evidenceWrites=m.execute.mock.calls
+      .map(([query])=>new PgDialect().sqlToQuery(query).sql)
+      .filter(s=>s.includes("INSERT INTO hubspot_consent_evidence"));
+    expect(evidenceWrites.length).toBe(3);
+  });
+  it("retries HubSpot 429 rate limits and still fails closed when retries are exhausted",async()=>{
+    m.fetch.mockResolvedValueOnce(response(429)).mockResolvedValueOnce(response(200,subscribed));
+    expect(await requireHubspotConsent("a.test",["p@e.test"],"News")).toEqual(new Set());
+    expect(m.fetch).toHaveBeenCalledTimes(2);
+    m.fetch.mockReset().mockResolvedValue(response(429));
+    await expect(requireHubspotConsent("a.test",["p@e.test"],"News")).rejects.toThrow("incomplete");
+  });
+  it("refreshes an expired token on 401 mid-pull",async()=>{
+    m.token.mockResolvedValueOnce({accessToken:"expired"}).mockResolvedValueOnce({accessToken:"fresh"});
+    m.fetch.mockImplementation(async(_url:string,init:any)=>
+      init?.headers?.Authorization==="Bearer fresh"?response(200,subscribed):response(401));
+    expect(await requireHubspotConsent("a.test",["p@e.test"],"News")).toEqual(new Set());
+    expect(m.token).toHaveBeenCalledTimes(2);
   });
   it("does not silently authorize a partially failed batch",async()=>{
     m.fetch.mockResolvedValueOnce(response(200,subscribed)).mockResolvedValueOnce(response(503));
@@ -56,10 +79,16 @@ describe("HubSpot-governed consent fails closed",()=>{
   });
   it.each([response(404),response(200,{}),response(200,{subscriptionStatuses:[]}),
     response(200,{subscriptionStatuses:[{id:"newsletter",status:"NOT_SUBSCRIBED"}]})])(
-    "excludes unknown and absent permission",async res=>{
+    "allows non-marketing and never-opted-in contacts unless unsubscribed",async res=>{
       m.fetch.mockResolvedValue(res);
-      expect(await requireHubspotConsent("a.test",["P@E.TEST"],"News")).toEqual(new Set(["p@e.test"]));
+      expect(await requireHubspotConsent("a.test",["P@E.TEST"],"News")).toEqual(new Set());
     });
+  it("still blocks contacts who are globally unsubscribed across all HubSpot subscriptions",async()=>{
+    m.fetch.mockResolvedValue(response(200,{subscriptionStatuses:[
+      {id:"other",status:"UNSUBSCRIBED"},
+    ]}));
+    expect(await requireHubspotConsent("a.test",["p@e.test"],"News")).toEqual(new Set(["p@e.test"]));
+  });
   it("keeps category-specific unsubscribe authoritative while another category is subscribed",async()=>{
     m.fetch.mockResolvedValue(response(200,{subscriptionStatuses:[
       {id:"newsletter",status:"UNSUBSCRIBED"},{id:"other",status:"SUBSCRIBED"},
