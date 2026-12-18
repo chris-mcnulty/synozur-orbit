@@ -340,9 +340,11 @@ export function registerIntegrationRoutes(app: Express) {
         connected: !!conn,
         oauthConfigured: hubspot.isHubspotOauthConfigured(),
         outboundAllowed: hubspot.isHubspotOutboundAllowed(ctx.plan),
-        // True when a connection exists but predates the marketing-email
-        // scopes — the tenant must re-authorize before sync activates.
-        needsReauth: conn ? (!hubspot.hasHubspotEmailScopes(conn) || !hubspot.hasHubspotMarketingEmailScopes(conn)) : false,
+        // True when a connection exists but lacks scopes Orbit requests during
+        // OAuth (currently the email-sync scopes). Unrequested scopes such as
+        // `marketing-email` are exposed on `connection.marketingEmailScopesReady`
+        // solely as a capability flag and must not trigger `needsReauth`.
+        needsReauth: conn ? !hubspot.hasHubspotEmailScopes(conn) : false,
         connection: conn ? publicConnectionView(conn) : null,
       });
     } catch (err) {

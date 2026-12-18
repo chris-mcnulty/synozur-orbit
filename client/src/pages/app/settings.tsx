@@ -1735,44 +1735,17 @@ function HubspotIntegrationSection({ tenantPlan }: { tenantPlan?: string }) {
         </div>
       </div>
 
-      {status?.connected && !status?.needsReauth && status?.connection?.marketingEmailScopesReady === false && (
-        <div
-          className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm flex items-start justify-between gap-4 dark:border-amber-800/60 dark:bg-amber-950/30"
-          data-testid="banner-hubspot-stats-reauth"
-        >
-          <div className="space-y-0.5">
-            <p className="font-medium text-amber-800 dark:text-amber-300">Re-authorize to see HubSpot email statistics</p>
-            <p className="text-xs text-amber-700 dark:text-amber-400">
-              This connection was authorized before marketing-email statistics were added. Re-authorize to grant the
-              new marketing-email read scope so open/click results for newsletters sent from HubSpot appear in Orbit.
-              Everything else keeps working until you do.
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="shrink-0 border-amber-400 text-amber-800 hover:bg-amber-100 dark:text-amber-200"
-            onClick={() => connectMutation.mutate()}
-            disabled={!status?.oauthConfigured || connectMutation.isPending}
-            data-testid="button-hubspot-stats-reauth"
-          >
-            {connectMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-2" /> : null}
-            Re-authorize
-          </Button>
-        </div>
-      )}
-
       {status?.connected && status?.needsReauth && (
         <div
           className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm flex items-start justify-between gap-4 dark:border-amber-800/60 dark:bg-amber-950/30"
           data-testid="banner-hubspot-reauth"
         >
           <div className="space-y-0.5">
-            <p className="font-medium text-amber-800 dark:text-amber-300">Re-authorize HubSpot to unlock new features</p>
+            <p className="font-medium text-amber-800 dark:text-amber-300">Re-authorize HubSpot to unlock email sync</p>
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              New capabilities have been added since this connection was last authorized: engagement and unsubscribe
-              sync to HubSpot timelines, and open/click statistics for newsletters sent via HubSpot. Re-authorize to
-              grant the required scopes. Your existing CRM enrichment keeps working until you do.
+              This connection was authorized before engagement and unsubscribe sync to HubSpot timelines were added.
+              Re-authorize to grant the required email-sync scopes. Your existing CRM enrichment keeps working until
+              you do.
             </p>
           </div>
           <Button

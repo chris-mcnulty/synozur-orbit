@@ -223,11 +223,11 @@ export async function getTenantAccessToken(
  */
 export function hasHubspotEmailScopes(connection: Pick<HubspotConnection, "scopes">): boolean {
   const granted = new Set((connection.scopes ?? []).map((s) => s.trim()));
-  return (
-    granted.has("communication_preferences.read") &&
-    granted.has("communication_preferences.write") &&
-    granted.has("timeline")
-  );
+  const hasCommunicationPreferences =
+    granted.has("communication_preferences.read_write") ||
+    (granted.has("communication_preferences.read") &&
+      granted.has("communication_preferences.write"));
+  return hasCommunicationPreferences && granted.has("timeline");
 }
 
 export function hasHubspotListScopes(connection: Pick<HubspotConnection, "scopes">): boolean {

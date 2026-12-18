@@ -83,7 +83,7 @@ interface HubspotStats {
 }
 
 function HubspotStatsPanel({ emailId }: { emailId: string }) {
-  const { data, isLoading, isError, error } = useQuery<HubspotStats, { error: string; needsReauth?: boolean }>({
+  const { data, isLoading, isError, error } = useQuery<HubspotStats>({
     queryKey: [`/api/generated-emails/${emailId}/hubspot-stats`],
     retry: false,
     staleTime: 5 * 60 * 1000, // 5 min — stats don't update that often
@@ -97,12 +97,14 @@ function HubspotStatsPanel({ emailId }: { emailId: string }) {
     );
   }
   if (isError) {
-    const msg = (error as any)?.error ?? String(error);
-    const needsReauth = (error as any)?.needsReauth;
+    const code = (error as any)?.code;
+    const msg =
+      (error as any)?.error ??
+      (error instanceof Error ? error.message.replace(/^\d+:\s*/, "") : String(error));
     return (
       <p className="text-[10px] text-muted-foreground mt-1" data-testid={`hubspot-stats-error-${emailId}`}>
-        {needsReauth
-          ? "Re-authorize HubSpot in Settings → Connections to enable open/click stats."
+        {code === "HUBSPOT_MARKETING_EMAIL_SCOPE_UNAVAILABLE"
+          ? "HubSpot open/click stats are unavailable for this connection."
           : `Stats unavailable: ${msg}`}
       </p>
     );

@@ -2005,8 +2005,8 @@ export function registerMarketingDeliveryRoutes(app: Express) {
       if (!conn) return res.status(400).json({ error: "HubSpot is not connected for this account." });
       if (!hasHubspotMarketingEmailScopes(conn)) {
         return res.status(403).json({
-          error: "This HubSpot connection needs to be re-authorized to read email statistics. Go to Settings → Connections and reconnect HubSpot.",
-          needsReauth: true,
+          error: "HubSpot email statistics are not available for this connection because HubSpot restricts the marketing-email scope.",
+          code: "HUBSPOT_MARKETING_EMAIL_SCOPE_UNAVAILABLE",
         });
       }
       const stats = await fetchHubspotEmailStats(ctx.tenantDomain, email.hubspotEmailId);
