@@ -1852,6 +1852,192 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     res.json({ ...send, ...emailSendRecipientCounts(send.totalRecipients, recipients), recipients: recipientsWithProspectFlag, hubspotSync, suppressedProspectCount });
   });
 
+  // Admin-only stats reconciliation for completed sends (e.g. backfilling
+  // SendGrid totals from before the signed Event Webhook was enabled, or
+  // importing a bounce list onto a completed send).
+  app.post("/api/email-sends/:id/reconcile-stats", async (req, res) => {
+    if (!await guardFeature(req, res, "directEmailDelivery")) return;
+    const ctx = await getRequestContext(req);
+    const caller = await storage.getUser(req.session.userId!);
+    if (!caller || !["Global Admin", "Domain Admin"].includes(caller.role)) {
+      return res.status(403).json({ error: "Domain Admin access required" });
+    }
+    const [send] = await db.select().from(emailSends)
+      .where(and(eq(emailSends.id, req.params.id), eq(emailSends.tenantDomain, ctx.tenantDomain)));
+    if (!send) return res.status(404).json({ error: "Send not found" });
+    if (!["sent", "partial", "completed"].includes(send.status)) {
+      return res.status(409).json({ error: "Only completed sends can have their stats reconciled." });
+    }
+
+    const body = req.body ?? {};
+    const parseNonNegInt = (v: unknown, label: string): number | undefined => {
+      if (v === undefined || v === null || v === "") return undefined;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 0 || n > 1_000_000) {
+        throw Object.assign(new Error(`${label} must be a whole number of 0 or more.`), { status: 400 });
+      }
+      return n;
+    };
+
+    let deliveredCount: number | undefined;
+    let openCount: number | undefined;
+    let clickCount: number | undefined;
+    let bounceCount: number | undefined;
+    let spamCount: number | undefined;
+    let unsubscribeCount: number | undefined;
+    try {
+      deliveredCount = parseNonNegInt(body.deliveredCount, "Delivered count");
+      openCount = parseNonNegInt(body.openCount, "Opens count");
+      clickCount = parseNonNegInt(body.clickCount, "Clicks count");
+      bounceCount = parseNonNegInt(body.bounceCount, "Bounced count");
+      spamCount = parseNonNegInt(body.spamCount, "Spam count");
+      unsubscribeCount = parseNonNegInt(body.unsubscribeCount, "Unsubscribe count");
+    } catch (err: any) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
+
+    const rawBounced: unknown[] = Array.isArray(body.bouncedEmails) ? body.bouncedEmails : [];
+    if (rawBounced.length > 5000) {
+      return res.status(400).json({ error: "Upload at most 5,000 bounced email addresses per reconciliation." });
+    }
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const bouncedEmails = Array.from(new Set(
+      rawBounced
+        .filter((e): e is string => typeof e === "string")
+        .map(e => e.trim().toLowerCase())
+        .filter(e => emailRe.test(e)),
+    ));
+    const suppressBouncedEmails = body.suppressBouncedEmails !== false;
+    const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : null;
+
+    if (
+      deliveredCount === undefined &&
+      openCount === undefined &&
+      clickCount === undefined &&
+      bounceCount === undefined &&
+      spamCount === undefined &&
+      unsubscribeCount === undefined &&
+      bouncedEmails.length === 0
+    ) {
+      return res.status(400).json({ error: "Provide at least one updated stat or bounced email list." });
+    }
+    if (deliveredCount !== undefined && send.sentCount > 0 && deliveredCount > send.sentCount) {
+      return res.status(400).json({ error: `Delivered count (${deliveredCount}) cannot exceed Sent count (${send.sentCount}).` });
+    }
+    if (bounceCount !== undefined && send.sentCount > 0 && bounceCount > send.sentCount) {
+      return res.status(400).json({ error: `Bounced count (${bounceCount}) cannot exceed Sent count (${send.sentCount}).` });
+    }
+
+    const now = new Date();
+    const result = await db.transaction(async tx => {
+      let bouncedRecipientsMarked = 0;
+      let suppressionsAdded = 0;
+
+      if (bouncedEmails.length > 0) {
+        for (let i = 0; i < bouncedEmails.length; i += 500) {
+          const chunk = bouncedEmails.slice(i, i + 500);
+          const updatedRcpts = await tx.update(emailSendRecipients)
+            .set({
+              status: "bounced",
+              bouncedAt: now,
+              errorMessage: "Reconciled bounce",
+            })
+            .where(and(
+              eq(emailSendRecipients.sendId, send.id),
+              eq(emailSendRecipients.tenantDomain, ctx.tenantDomain),
+              inArray(sql`lower(${emailSendRecipients.email})`, chunk),
+              notInArray(emailSendRecipients.status, ["bounced", "suppressed"]),
+            ))
+            .returning({ id: emailSendRecipients.id });
+          bouncedRecipientsMarked += updatedRcpts.length;
+
+          if (suppressBouncedEmails) {
+            const existing = await tx.select({ email: emailSuppressions.email })
+              .from(emailSuppressions)
+              .where(and(
+                eq(emailSuppressions.tenantDomain, ctx.tenantDomain),
+                inArray(sql`lower(${emailSuppressions.email})`, chunk),
+              ));
+            const existingSet = new Set(existing.map(r => r.email.toLowerCase()));
+            const toInsert = chunk.filter(e => !existingSet.has(e));
+            if (toInsert.length > 0) {
+              await tx.insert(emailSuppressions).values(
+                toInsert.map(email => ({
+                  tenantDomain: ctx.tenantDomain,
+                  email,
+                  reason: "bounce",
+                  source: "admin_reconcile",
+                  notes: note ?? "Reconciled from provider bounce report",
+                })),
+              ).onConflictDoNothing();
+              suppressionsAdded += toInsert.length;
+            }
+          }
+        }
+      }
+
+      let effectiveBounceCount = bounceCount;
+      if (effectiveBounceCount === undefined && bouncedEmails.length > 0) {
+        const [bouncedRow] = await tx.select({ count: sql<number>`count(*)::int` })
+          .from(emailSendRecipients)
+          .where(and(
+            eq(emailSendRecipients.sendId, send.id),
+            eq(emailSendRecipients.tenantDomain, ctx.tenantDomain),
+            eq(emailSendRecipients.status, "bounced"),
+          ));
+        effectiveBounceCount = Math.max(send.bounceCount, Number(bouncedRow?.count ?? 0));
+      }
+
+      const patch: Partial<typeof emailSends.$inferInsert> = {};
+      if (deliveredCount !== undefined) patch.deliveredCount = deliveredCount;
+      if (openCount !== undefined) patch.openCount = openCount;
+      if (clickCount !== undefined) patch.clickCount = clickCount;
+      if (effectiveBounceCount !== undefined) patch.bounceCount = effectiveBounceCount;
+      if (spamCount !== undefined) patch.spamCount = spamCount;
+      if (unsubscribeCount !== undefined) patch.unsubscribeCount = unsubscribeCount;
+
+      const [updatedSend] = Object.keys(patch).length > 0
+        ? await tx.update(emailSends).set(patch).where(eq(emailSends.id, send.id)).returning()
+        : [send];
+
+      await tx.insert(marketingAuditLog).values({
+        tenantDomain: ctx.tenantDomain,
+        marketId: send.marketId ?? null,
+        userId: req.session.userId!,
+        action: "email_send_stats_reconciled",
+        entityType: "email_send",
+        entityId: send.id,
+        status: "ok",
+        message: note ?? "Reconciled send statistics from provider report",
+        details: {
+          before: {
+            deliveredCount: send.deliveredCount,
+            openCount: send.openCount,
+            clickCount: send.clickCount,
+            bounceCount: send.bounceCount,
+            spamCount: send.spamCount,
+            unsubscribeCount: send.unsubscribeCount,
+          },
+          after: {
+            deliveredCount: updatedSend.deliveredCount,
+            openCount: updatedSend.openCount,
+            clickCount: updatedSend.clickCount,
+            bounceCount: updatedSend.bounceCount,
+            spamCount: updatedSend.spamCount,
+            unsubscribeCount: updatedSend.unsubscribeCount,
+          },
+          bouncedRecipientsMarked,
+          suppressionsAdded,
+          note,
+        },
+      });
+
+      return { send: updatedSend, bouncedRecipientsMarked, suppressionsAdded };
+    });
+
+    res.json({ ok: true, ...result });
+  });
+
   // Prospect check — UI calls this when a list is selected so we can warn the
   // operator if any recipients are currently in an active sales cadence.
   // Active prospect = status NOT IN ('replied', 'dormant').

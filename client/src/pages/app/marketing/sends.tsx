@@ -11,15 +11,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTabMarketId, getTabTenantId, subscribeTabContext } from "@/lib/tabContext";
 import { getContactManagementScope as getTabContextSnapshot } from "@/lib/contact-management-request";
-import { Lock, Send, ListPlus, Users, Ban, Trash2, Plus, AlertTriangle, ChevronDown, ChevronRight, Download, Pencil, Check, X } from "lucide-react";
+import { Lock, Send, ListPlus, Users, Ban, Trash2, Plus, AlertTriangle, ChevronDown, ChevronRight, Download, Pencil, Check, X, Upload, SlidersHorizontal } from "lucide-react";
 import { Link } from "wouter";
 import { audiencesHref } from "@/lib/audiences";
 import { useToast } from "@/hooks/use-toast";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { useOptionalUser } from "@/lib/userContext";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { format } from "date-fns";
 import AudienceCleanup from "@/components/marketing/AudienceCleanup";
 import { uniqueRecipientEmails } from "@/lib/email-recipients";
+import { parseBounceCsv, type ParsedBounceCsv } from "@/lib/reconcile-bounce-csv";
 
 interface RecipientList {
   id: string;
@@ -941,6 +944,9 @@ function skippedRecipientReason(recipient: EmailSendRecipient) {
 
 function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | null; open: boolean; onOpenChange: (o: boolean) => void }) {
   const [suppressedOpen, setSuppressedOpen] = useState(false);
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const user = useOptionalUser();
+  const isAdmin = ["Domain Admin", "Global Admin"].includes(user?.role ?? "");
 
   const { data, isLoading } = useQuery<EmailSendDetail>({
     queryKey: [`/api/email-sends/${sendId}`],
@@ -956,23 +962,40 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
   const skippedRecipients = data?.recipients.filter(r => r.status === "suppressed") ?? [];
   const skippedCount = data ? data.skippedCount ?? skippedRecipients.length : 0;
   const selectedRecipientCount = data ? data.selectedRecipientCount ?? Math.max(data.totalRecipients, uniqueRecipientEmails(data.recipients.map(row => row.email)).length) : 0;
+  const canReconcile = !!data && isAdmin && !data.isExternal && ["sent", "partial", "completed"].includes(data.status);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[760px] max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle data-testid="text-drilldown-subject">{data?.subject ?? "Send details"}</DialogTitle>
-          <DialogDescription>
-            {data ? (
-              <>
-                {format(new Date(data.createdAt), "MMM d, yyyy 'at' h:mm a")}
-                {" · "}
-                {selectedRecipientCount} selected · {data.sentCount} sent · {skippedCount} skipped
-                {" · status "}
-                <span className="capitalize">{data.status.replace(/_/g, " ")}</span>
-              </>
-            ) : "Loading..."}
-          </DialogDescription>
+          <div className="flex items-start justify-between gap-3 pr-6">
+            <div>
+              <DialogTitle data-testid="text-drilldown-subject">{data?.subject ?? "Send details"}</DialogTitle>
+              <DialogDescription>
+                {data ? (
+                  <>
+                    {format(new Date(data.createdAt), "MMM d, yyyy 'at' h:mm a")}
+                    {" · "}
+                    {selectedRecipientCount} selected · {data.sentCount} sent · {skippedCount} skipped
+                    {" · status "}
+                    <span className="capitalize">{data.status.replace(/_/g, " ")}</span>
+                  </>
+                ) : "Loading..."}
+              </DialogDescription>
+            </div>
+            {canReconcile && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs gap-1.5 shrink-0"
+                onClick={() => setReconcileOpen(true)}
+                data-testid="button-reconcile-send-stats"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Reconcile stats
+              </Button>
+            )}
+          </div>
         </DialogHeader>
         {isLoading || !data ? (
           <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
@@ -1071,6 +1094,192 @@ function SendDrilldownDialog({ sendId, open, onOpenChange }: { sendId: string | 
             </div>
           </div>
         )}
+      </DialogContent>
+      {canReconcile && data && (
+        <ReconcileStatsDialog
+          send={data}
+          open={reconcileOpen}
+          onOpenChange={setReconcileOpen}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+function ReconcileStatsDialog({ send, open, onOpenChange }: { send: EmailSendDetail; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [deliveredCount, setDeliveredCount] = useState(String(send.deliveredCount));
+  const [openCount, setOpenCount] = useState(String(send.openCount));
+  const [clickCount, setClickCount] = useState(String(send.clickCount));
+  const [bounceCount, setBounceCount] = useState(String(send.bounceCount));
+  const [spamCount, setSpamCount] = useState(String(send.spamCount));
+  const [unsubscribeCount, setUnsubscribeCount] = useState(String(send.unsubscribeCount));
+  const [note, setNote] = useState("");
+  const [parsedCsv, setParsedCsv] = useState<ParsedBounceCsv | null>(null);
+  const [csvFileName, setCsvFileName] = useState<string | null>(null);
+  const [suppressBounced, setSuppressBounced] = useState(true);
+
+  useEffect(() => {
+    if (open) {
+      setDeliveredCount(String(send.deliveredCount));
+      setOpenCount(String(send.openCount));
+      setClickCount(String(send.clickCount));
+      setBounceCount(String(send.bounceCount));
+      setSpamCount(String(send.spamCount));
+      setUnsubscribeCount(String(send.unsubscribeCount));
+      setNote("");
+      setParsedCsv(null);
+      setCsvFileName(null);
+      setSuppressBounced(true);
+    }
+  }, [open, send.id, send.deliveredCount, send.openCount, send.clickCount, send.bounceCount, send.spamCount, send.unsubscribeCount]);
+
+  const handleCsvUpload = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseBounceCsv(text);
+    setParsedCsv(parsed);
+    setCsvFileName(file.name);
+    if (parsed.emails.length > 0 && Number(bounceCount) === 0) {
+      setBounceCount(String(parsed.emails.length));
+    }
+  };
+
+  const reconcileMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        deliveredCount: Number(deliveredCount),
+        openCount: Number(openCount),
+        clickCount: Number(clickCount),
+        bounceCount: Number(bounceCount),
+        spamCount: Number(spamCount),
+        unsubscribeCount: Number(unsubscribeCount),
+        bouncedEmails: parsedCsv?.emails ?? [],
+        suppressBouncedEmails: suppressBounced,
+        note: note.trim() || undefined,
+      };
+      const res = await fetch(`/api/email-sends/${send.id}/reconcile-stats`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to reconcile stats");
+      return json as { bouncedRecipientsMarked: number; suppressionsAdded: number };
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/email-sends"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/email-sends/${send.id}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/email-suppressions"] });
+      const parts = ["Send statistics updated"];
+      if (res.bouncedRecipientsMarked > 0) parts.push(`${res.bouncedRecipientsMarked} recipients marked bounced`);
+      if (res.suppressionsAdded > 0) parts.push(`${res.suppressionsAdded} added to suppression list`);
+      toast({ title: "Stats reconciled", description: parts.join(" · ") });
+      onOpenChange(false);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Reconciliation failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[520px] max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Reconcile send statistics</DialogTitle>
+          <DialogDescription>
+            Backfill summary numbers from SendGrid for this completed send (sent: {send.sentCount}), and optionally import a bounce CSV to mark bounced recipients and suppress them from future sends.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="reconcile-delivered" className="text-xs">Delivered</Label>
+              <Input id="reconcile-delivered" type="number" min={0} max={send.sentCount || undefined} value={deliveredCount} onChange={e => setDeliveredCount(e.target.value)} data-testid="input-reconcile-delivered" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="reconcile-opens" className="text-xs">Opens</Label>
+              <Input id="reconcile-opens" type="number" min={0} value={openCount} onChange={e => setOpenCount(e.target.value)} data-testid="input-reconcile-opens" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="reconcile-clicks" className="text-xs">Clicks</Label>
+              <Input id="reconcile-clicks" type="number" min={0} value={clickCount} onChange={e => setClickCount(e.target.value)} data-testid="input-reconcile-clicks" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="reconcile-bounced" className="text-xs">Bounced</Label>
+              <Input id="reconcile-bounced" type="number" min={0} max={send.sentCount || undefined} value={bounceCount} onChange={e => setBounceCount(e.target.value)} data-testid="input-reconcile-bounced" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="reconcile-spam" className="text-xs">Spam</Label>
+              <Input id="reconcile-spam" type="number" min={0} value={spamCount} onChange={e => setSpamCount(e.target.value)} data-testid="input-reconcile-spam" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="reconcile-unsub" className="text-xs">Unsub</Label>
+              <Input id="reconcile-unsub" type="number" min={0} value={unsubscribeCount} onChange={e => setUnsubscribeCount(e.target.value)} data-testid="input-reconcile-unsub" />
+            </div>
+          </div>
+
+          <div className="space-y-2 border rounded-md p-3 bg-muted/20">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="reconcile-bounce-csv" className="text-xs font-medium">Optional: Import bounce CSV</Label>
+              {csvFileName && (
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:text-foreground underline"
+                  onClick={() => { setParsedCsv(null); setCsvFileName(null); }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>{csvFileName ?? "Choose a SendGrid bounce export or Copilot bounce CSV…"}</span>
+              <input
+                id="reconcile-bounce-csv"
+                type="file"
+                accept=".csv,text/csv,text/plain"
+                className="hidden"
+                onChange={e => handleCsvUpload(e.target.files?.[0])}
+                data-testid="input-reconcile-bounce-csv"
+              />
+            </label>
+            {parsedCsv && (
+              <div className="text-xs space-y-1.5 pt-1">
+                <p className="text-foreground" data-testid="text-reconcile-csv-summary">
+                  <strong>{parsedCsv.emails.length}</strong> bounced address{parsedCsv.emails.length === 1 ? "" : "es"} ready
+                  {parsedCsv.skippedByRecommendation > 0 && ` · ${parsedCsv.skippedByRecommendation} "Keep for now" row${parsedCsv.skippedByRecommendation === 1 ? "" : "s"} skipped`}
+                  {parsedCsv.invalidRows > 0 && ` · ${parsedCsv.invalidRows} invalid row${parsedCsv.invalidRows === 1 ? "" : "s"} ignored`}
+                </p>
+                {parsedCsv.emails.length > 0 && (
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <Checkbox checked={suppressBounced} onCheckedChange={v => setSuppressBounced(v === true)} />
+                    <span>Also add these addresses to Orbit's bounce suppression list</span>
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="reconcile-note" className="text-xs">Audit note (optional)</Label>
+            <Input
+              id="reconcile-note"
+              placeholder="Example: Backfilled from SendGrid Activity Feed prior to webhook setup"
+              value={note}
+              onChange={e => setNote(e.target.value)}
+              data-testid="input-reconcile-note"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={reconcileMutation.isPending}>Cancel</Button>
+          <Button onClick={() => reconcileMutation.mutate()} disabled={reconcileMutation.isPending} data-testid="button-save-reconcile-stats">
+            {reconcileMutation.isPending ? "Saving…" : "Save reconciled stats"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
