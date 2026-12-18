@@ -74,8 +74,13 @@ describe("HubSpot-governed consent fails closed",()=>{
     expect(m.token).toHaveBeenCalledTimes(2);
   });
   it("does not silently authorize a partially failed batch",async()=>{
-    m.fetch.mockResolvedValueOnce(response(200,subscribed)).mockResolvedValueOnce(response(503));
+    m.fetch.mockImplementation(async(url:string)=>url.includes("2%40e.test")?response(503):response(200,subscribed));
     await expect(requireHubspotConsent("a.test",["1@e.test","2@e.test"],"News")).rejects.toThrow("incomplete");
+  });
+  it("retries transient HubSpot 503 and network errors before failing closed",async()=>{
+    m.fetch.mockResolvedValueOnce(response(503)).mockRejectedValueOnce(new Error("ECONNRESET")).mockResolvedValueOnce(response(200,subscribed));
+    expect(await requireHubspotConsent("a.test",["p@e.test"],"News")).toEqual(new Set());
+    expect(m.fetch).toHaveBeenCalledTimes(3);
   });
   it.each([response(404),response(200,{}),response(200,{subscriptionStatuses:[]}),
     response(200,{subscriptionStatuses:[{id:"newsletter",status:"NOT_SUBSCRIBED"}]})])(

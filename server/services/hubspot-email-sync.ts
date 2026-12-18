@@ -52,16 +52,18 @@ function boundedInteger(raw: string | undefined, fallback: number, max: number) 
 }
 export const CONSENT_PULL_MAX = boundedInteger(process.env.MARKETING_HS_CONSENT_PULL_MAX, 5000, 10000);
 const CONSENT_PULL_CONCURRENCY = boundedInteger(process.env.MARKETING_HS_CONSENT_CONCURRENCY, 5, 10);
-// HubSpot OAuth burst limit is ~100 requests per 10s per portal. For larger
-// lists (> 50 contacts), space request starts to ~9 req/s so long pulls don't
-// trigger 429 storms. Small checks run unpaced for low latency.
+// HubSpot OAuth burst limit is ~100 requests per 10s per portal (shared across
+// all HubSpot jobs in the tenant). For larger lists (> 50 contacts), space
+// request starts to ~8 req/s to leave headroom for background HubSpot syncs.
 const CONSENT_PULL_MIN_INTERVAL_MS = process.env.VITEST
   ? 0
-  : boundedInteger(process.env.MARKETING_HS_CONSENT_INTERVAL_MS, 110, 2000);
+  : boundedInteger(process.env.MARKETING_HS_CONSENT_INTERVAL_MS, 125, 2000);
 const CONSENT_PULL_PACE_THRESHOLD = 50;
-const CONSENT_PULL_429_MAX_RETRIES = 4;
+const CONSENT_PULL_429_MAX_RETRIES = 6;
+const CONSENT_PULL_TRANSIENT_MAX_RETRIES = 3;
 
 const sleep = (ms: number) => ms > 0 ? new Promise<void>(r => setTimeout(r, ms)) : Promise.resolve();
+const isTransientStatus = (status: number) => status === 502 || status === 503 || status === 504;
 
 export interface ConsentPullResult {
   /** Normalized emails that HubSpot reports as opted out of marketing email. */
@@ -121,7 +123,9 @@ export async function pullSubscriptionStatus(
 
   const optedOut = new Set<string>();
   const unknown = new Set<string>();
-  let hadError = false;
+  let errorCount = 0;
+  const sampleErrors: string[] = [];
+  const startedAt = Date.now();
   let currentToken = accessToken;
   let refreshing: Promise<string> | null = null;
   let nextSlotAt = 0;
@@ -133,6 +137,11 @@ export async function pullSubscriptionStatus(
     const slot = Math.max(now, nextSlotAt);
     nextSlotAt = slot + CONSENT_PULL_MIN_INTERVAL_MS;
     if (slot > now) await sleep(slot - now);
+  }
+
+  function pauseAllWorkers(backoffMs: number): void {
+    if (backoffMs <= 0) return;
+    nextSlotAt = Math.max(nextSlotAt, Date.now() + backoffMs);
   }
 
   async function refreshTokenAfter401(usedToken: string): Promise<string> {
@@ -160,17 +169,20 @@ export async function pullSubscriptionStatus(
       try {
         let state: "subscribed" | "unsubscribed" | "unknown";
         try {
-          state = await fetchConsentState(usedToken, email, subscriptionId);
+          state = await fetchConsentState(usedToken, email, subscriptionId, pauseAllWorkers);
         } catch (err: any) {
           if (err?.status !== 401) throw err;
           const freshToken = await refreshTokenAfter401(usedToken);
           if (freshToken === usedToken) throw err;
-          state = await fetchConsentState(freshToken, email, subscriptionId);
+          state = await fetchConsentState(freshToken, email, subscriptionId, pauseAllWorkers);
         }
         if (state === "unsubscribed") optedOut.add(email);
         if (state === "unknown") unknown.add(email);
-      } catch {
-        hadError = true;
+      } catch (err: any) {
+        errorCount++;
+        if (sampleErrors.length < 5) {
+          sampleErrors.push(err?.message || String(err));
+        }
         unknown.add(email);
       }
     }
@@ -179,7 +191,17 @@ export async function pullSubscriptionStatus(
     Array.from({ length: Math.min(CONSENT_PULL_CONCURRENCY, candidates.length) }, worker),
   );
 
-  return { optedOut, unknown, ran: true, skippedReason: hadError ? "error" : undefined };
+  if (candidates.length > CONSENT_PULL_PACE_THRESHOLD || errorCount > 0) {
+    const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
+    const logFn = errorCount > 0 ? console.warn : console.info;
+    logFn(
+      `[HubSpot Consent] Checked ${candidates.length} contact(s) for ${tenantDomain} in ${elapsedSec}s ` +
+      `(unsubscribed=${optedOut.size}, unknown=${unknown.size}, errors=${errorCount}` +
+      `${sampleErrors.length ? `, sample=${sampleErrors.join(" | ")}` : ""})`,
+    );
+  }
+
+  return { optedOut, unknown, ran: true, skippedReason: errorCount > 0 ? "error" : undefined };
 }
 
 /** A connected portal governs delivery even when its feature/scopes are disabled.
@@ -376,22 +398,44 @@ export async function fetchConsentState(
   accessToken: string,
   email: string,
   subscriptionId?: string,
+  onRateLimitBackoff?: (backoffMs: number) => void,
 ): Promise<"subscribed" | "unsubscribed" | "unknown"> {
   const url = `${HUBSPOT_REST_HOST}/communication-preferences/v3/status/email/${encodeURIComponent(email)}`;
   let res!: Response;
-  for (let attempt = 0; attempt <= CONSENT_PULL_429_MAX_RETRIES; attempt++) {
-    res = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (res.status !== 429 || attempt === CONSENT_PULL_429_MAX_RETRIES) break;
-    const retryAfterSec = Number(res.headers?.get?.("retry-after"));
-    const backoffMs = process.env.VITEST
-      ? 0
-      : Number.isFinite(retryAfterSec) && retryAfterSec > 0
-        ? Math.min(retryAfterSec, 30) * 1000
-        : Math.min(1000 * 2 ** attempt, 16_000);
-    await sleep(backoffMs);
+  let rateLimitRetries = 0;
+  let transientRetries = 0;
+  while (true) {
+    try {
+      res = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      if (transientRetries >= CONSENT_PULL_TRANSIENT_MAX_RETRIES) throw err;
+      const backoffMs = process.env.VITEST ? 0 : 1000 * 2 ** transientRetries;
+      transientRetries++;
+      await sleep(backoffMs);
+      continue;
+    }
+    if (res.status === 429 && rateLimitRetries < CONSENT_PULL_429_MAX_RETRIES) {
+      const retryAfterSec = Number(res.headers?.get?.("retry-after"));
+      const backoffMs = process.env.VITEST
+        ? 0
+        : Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec, 30) * 1000
+          : Math.min(1500 * 2 ** rateLimitRetries, 20_000);
+      rateLimitRetries++;
+      onRateLimitBackoff?.(backoffMs);
+      await sleep(backoffMs);
+      continue;
+    }
+    if (isTransientStatus(res.status) && transientRetries < CONSENT_PULL_TRANSIENT_MAX_RETRIES) {
+      const backoffMs = process.env.VITEST ? 0 : 1000 * 2 ** transientRetries;
+      transientRetries++;
+      await sleep(backoffMs);
+      continue;
+    }
+    break;
   }
   if (res.status === 404) return "unknown";
   if (!res.ok) {
