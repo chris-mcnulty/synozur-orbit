@@ -651,12 +651,14 @@ export default function EmailNewslettersPage() {
   const [sendTrackOpens, setSendTrackOpens] = useState<boolean>(true);
   const [sendTrackClicks, setSendTrackClicks] = useState<boolean>(true);
   const [sendExcludeActiveProspects, setSendExcludeActiveProspects] = useState<boolean>(false);
+  const [sendExcludeUnengaged, setSendExcludeUnengaged] = useState<boolean>(false);
+  const [sendMarketingContactsOnly, setSendMarketingContactsOnly] = useState<boolean>(false);
   const [sendSenderIdentityId, setSendSenderIdentityId] = useState<string>("");
   const [sendSubscriptionTypeIds, setSendSubscriptionTypeIds] = useState<string[]>([]);
   const getBulkSendFingerprint = () => JSON.stringify([
     sendMode, sendListId, sendSegmentId, sendHubspotListId, pickedRecipientIds,
     sendScheduleAt, sendSenderIdentityId, sendSubscriptionTypeIds,
-    sendExcludeActiveProspects, sendTrackOpens, sendTrackClicks,
+    sendExcludeActiveProspects, sendExcludeUnengaged, sendMarketingContactsOnly, sendTrackOpens, sendTrackClicks,
   ]);
   const [rescheduleEmail, setRescheduleEmail] = useState<SavedEmailSummary | null>(null);
   const [rescheduleDateTime, setRescheduleDateTime] = useState<string>("");
@@ -716,6 +718,8 @@ export default function EmailNewslettersPage() {
     setSendTrackOpens(true);
     setSendTrackClicks(true);
     setSendExcludeActiveProspects(false);
+    setSendExcludeUnengaged(false);
+    setSendMarketingContactsOnly(false);
     setSendResultRows([]);
     preparingSendGenerationRef.current += 1;
     preparingSendRef.current = false;
@@ -945,7 +949,7 @@ export default function EmailNewslettersPage() {
   });
 
   const sendEmailMutation = useMutation({
-    mutationFn: async ({ emailId, listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds, context }: { emailId: string; listId?: string; segmentId?: string; testRecipient?: string; testRecipients?: string[]; scheduledAt?: string; trackOpens?: boolean; trackClicks?: boolean; excludeActiveProspects?: boolean; senderIdentityId?: string | null; subscriptionTypeIds?: string[]; context: string }) => {
+    mutationFn: async ({ emailId, listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, excludeUnengaged, marketingContactsOnly, senderIdentityId, subscriptionTypeIds, context }: { emailId: string; listId?: string; segmentId?: string; testRecipient?: string; testRecipients?: string[]; scheduledAt?: string; trackOpens?: boolean; trackClicks?: boolean; excludeActiveProspects?: boolean; excludeUnengaged?: boolean; marketingContactsOnly?: boolean; senderIdentityId?: string | null; subscriptionTypeIds?: string[]; context: string }) => {
       return fetchJsonForContext(`/api/generated-emails/${emailId}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -959,6 +963,8 @@ export default function EmailNewslettersPage() {
           trackOpens,
           trackClicks,
           excludeActiveProspects,
+          excludeUnengaged,
+          marketingContactsOnly,
           senderIdentityId: senderIdentityId === null ? null : (senderIdentityId || undefined),
           subscriptionTypeIds: subscriptionTypeIds?.length ? subscriptionTypeIds : undefined,
         }),
@@ -3463,6 +3469,32 @@ export default function EmailNewslettersPage() {
                         <span className="block text-xs text-muted-foreground">Recipients who are currently in a sales cadence (not yet replied or dormant) will be skipped to protect the sales conversation.</span>
                       </span>
                     </label>
+                    <label className="flex items-start gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sendExcludeUnengaged}
+                        onChange={e => setSendExcludeUnengaged(e.target.checked)}
+                        className="mt-0.5"
+                        data-testid="checkbox-exclude-unengaged"
+                      />
+                      <span>
+                        <strong>Exclude unengaged contacts</strong>
+                        <span className="block text-xs text-muted-foreground">Skip contacts classified as unengaged from Orbit delivery history or HubSpot signal. Never alters opt-out or hold status.</span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sendMarketingContactsOnly}
+                        onChange={e => setSendMarketingContactsOnly(e.target.checked)}
+                        className="mt-0.5"
+                        data-testid="checkbox-marketing-contacts-only"
+                      />
+                      <span>
+                        <strong>Marketing contacts only</strong>
+                        <span className="block text-xs text-muted-foreground">Send only to contacts marked as active Marketing Contacts in Orbit. Non-marketing contacts are skipped and recorded in the send report.</span>
+                      </span>
+                    </label>
                   </div>
                   <div className="space-y-2 pt-1 border-t">
                     <Label className="text-xs uppercase tracking-wide text-muted-foreground">Tracking</Label>
@@ -3662,6 +3694,8 @@ export default function EmailNewslettersPage() {
                       trackOpens: isBulk ? sendTrackOpens : undefined,
                       trackClicks: isBulk ? sendTrackClicks : undefined,
                       excludeActiveProspects: isBulk ? sendExcludeActiveProspects : undefined,
+                      excludeUnengaged: isBulk ? sendExcludeUnengaged : undefined,
+                      marketingContactsOnly: isBulk ? sendMarketingContactsOnly : undefined,
                       senderIdentityId: sendSenderIdentityId || defaultSenderIdentity?.id || null,
                       subscriptionTypeIds: isBulk ? sendSubscriptionTypeIds : undefined,
                       context: sendContextAtStart,

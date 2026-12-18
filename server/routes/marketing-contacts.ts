@@ -54,6 +54,7 @@ import { previewKnownMailboxes, confirmKnownMailboxes } from "../services/bulk-k
 import { activeContact, findManagedContact, savePerson, validatePerson } from "../services/contact-management";
 import { registerContactManagement } from "./contact-management";
 import { contactChangeActor } from "../services/contact-change-history";
+import { contactEngagementCondition, contactEngagementProjection, type EngagementStatus } from "../services/contact-engagement-service";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -151,15 +152,22 @@ async function allMembershipsForContact(
 // Rule validation
 // ---------------------------------------------------------------------------
 
-const VALID_FIELDS = new Set(["lifecycleStage", "source", "company", "domain", "eventType", "lastEventAt"]);
+const VALID_FIELDS = new Set([
+  "lifecycleStage", "source", "company", "domain", "eventType", "lastEventAt",
+  "isMarketingContact", "engagementStatus",
+]);
 const VALID_OPS_BY_FIELD: Record<string, Set<string>> = {
-  lifecycleStage: new Set(["eq", "in"]),
-  source:         new Set(["eq", "in"]),
-  company:        new Set(["contains", "eq"]),
-  domain:         new Set(["eq", "in"]),
-  eventType:      new Set(["seen", "not_seen"]),
-  lastEventAt:    new Set(["within_days", "older_than_days"]),
+  lifecycleStage:     new Set(["eq", "in"]),
+  source:             new Set(["eq", "in"]),
+  company:            new Set(["contains", "eq"]),
+  domain:             new Set(["eq", "in"]),
+  eventType:          new Set(["seen", "not_seen"]),
+  lastEventAt:        new Set(["within_days", "older_than_days"]),
+  isMarketingContact: new Set(["eq"]),
+  engagementStatus:   new Set(["eq", "in"]),
 };
+const VALID_ENGAGEMENT_STATUSES = new Set(["engaged", "unengaged", "unknown"]);
+const VALID_MARKETING_CONTACT_VALUES = new Set(["true", "false", "marketing", "non_marketing"]);
 const VALID_EVENT_TYPES = new Set([
   "form_submit", "page_view", "email_sent", "email_open",
   "email_click", "link_click", "social_engage",
@@ -190,6 +198,28 @@ function validateRules(rules: unknown): string | null {
         if (!Array.isArray(value) || value.length === 0) return `Rule ${i + 1}: "in" requires a non-empty array`;
         for (const v of value) {
           if (!LIFECYCLE_SET.has(v)) return `Rule ${i + 1}: unknown lifecycle stage "${v}"`;
+        }
+      }
+    } else if (field === "isMarketingContact") {
+      const normalized = typeof value === "boolean"
+        ? String(value)
+        : typeof value === "string"
+          ? value.trim().toLowerCase()
+          : "";
+      if (!VALID_MARKETING_CONTACT_VALUES.has(normalized)) {
+        return `Rule ${i + 1}: isMarketingContact value must be "true" or "false"`;
+      }
+    } else if (field === "engagementStatus") {
+      if (op === "eq") {
+        if (typeof value !== "string" || !VALID_ENGAGEMENT_STATUSES.has(value)) {
+          return `Rule ${i + 1}: unknown engagement status "${value}"`;
+        }
+      } else {
+        if (!Array.isArray(value) || value.length === 0) return `Rule ${i + 1}: "in" requires a non-empty array`;
+        for (const v of value) {
+          if (typeof v !== "string" || !VALID_ENGAGEMENT_STATUSES.has(v)) {
+            return `Rule ${i + 1}: unknown engagement status "${v}"`;
+          }
         }
       }
     } else if (field === "eventType") {
@@ -294,12 +324,13 @@ function contactInputFromBody(body: Record<string, unknown>) {
     jobTitle: optionalText(body.jobTitle),
     linkedinUrl: normaliseLinkedInUrl(body.linkedinUrl),
     lifecycleStage,
+    isMarketingContact: typeof body.isMarketingContact === "boolean" ? body.isMarketingContact : undefined,
   };
 }
 
 async function importContactIntoMarketing(
   tenantDomain: string,
-  input: ReturnType<typeof contactInputFromBody>,
+  input: Omit<ReturnType<typeof contactInputFromBody>, "isMarketingContact"> & { isMarketingContact?: boolean },
   source: string,
 ) {
   if (!input.email && !input.linkedinUrl) {
@@ -329,19 +360,20 @@ async function importContactIntoMarketing(
       return { contactId: existing.id, created: false, skipped: false as const };
     }
     const id = randomUUID();
-    await db.insert(marketingContacts).values({
-      id,
-      tenantDomain,
-      email: null,
-      firstName: input.firstName,
-      lastName: input.lastName,
-      company: input.company,
-      jobTitle: input.jobTitle,
-      linkedinUrl: input.linkedinUrl,
-      lifecycleStage: input.lifecycleStage,
-      source,
-      lastEventAt: new Date(),
-    });
+      await db.insert(marketingContacts).values({
+        id,
+        tenantDomain,
+        email: null,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        company: input.company,
+        jobTitle: input.jobTitle,
+        linkedinUrl: input.linkedinUrl,
+        lifecycleStage: input.lifecycleStage,
+        ...(typeof input.isMarketingContact === "boolean" ? { isMarketingContact: input.isMarketingContact } : {}),
+        source,
+        lastEventAt: new Date(),
+      });
     return { contactId: id, created: true, skipped: false as const };
   }
   const { contact, created } = await upsertContact({
@@ -354,10 +386,14 @@ async function importContactIntoMarketing(
     lifecycleStage: input.lifecycleStage,
     source,
   });
-  if (input.linkedinUrl) {
+  if (input.linkedinUrl || typeof input.isMarketingContact === "boolean") {
     await db
       .update(marketingContacts)
-      .set({ linkedinUrl: input.linkedinUrl, updatedAt: new Date() })
+      .set({
+        ...(input.linkedinUrl ? { linkedinUrl: input.linkedinUrl } : {}),
+        ...(typeof input.isMarketingContact === "boolean" ? { isMarketingContact: input.isMarketingContact } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(marketingContacts.id, contact.id));
   }
   return { contactId: contact.id, created, skipped: false as const };
@@ -470,7 +506,15 @@ export function registerMarketingContactsRoutes(app: Express) {
 
     const lifecycle = typeof req.query.lifecycle === "string" ? req.query.lifecycle : undefined;
     const origin = typeof req.query.source === "string" ? req.query.source : undefined;
+    const marketingContact = typeof req.query.marketingContact === "string" ? req.query.marketingContact : "";
+    const engagement = typeof req.query.engagement === "string" ? req.query.engagement : "";
     const q = typeof req.query.q === "string" ? req.query.q.trim() : undefined;
+    if (marketingContact && !["marketing", "non_marketing"].includes(marketingContact)) {
+      return res.status(400).json({ error: "Choose a valid marketing contact filter." });
+    }
+    if (engagement && !["engaged", "unengaged", "unknown"].includes(engagement)) {
+      return res.status(400).json({ error: "Choose a valid engagement status filter." });
+    }
     const protectionFilters = contactProtectionFilterSchema.safeParse({
       subscription: req.query.subscription, importHold: req.query.importHold, contactView: req.query.contactView,
     });
@@ -485,6 +529,9 @@ export function registerMarketingContactsRoutes(app: Express) {
     ];
     if (lifecycle) conditions.push(eq(marketingContacts.lifecycleStage, lifecycle));
     if (origin) conditions.push(eq(marketingContacts.source, origin));
+    if (marketingContact === "marketing") conditions.push(eq(marketingContacts.isMarketingContact, true));
+    if (marketingContact === "non_marketing") conditions.push(eq(marketingContacts.isMarketingContact, false));
+    if (engagement) conditions.push(contactEngagementCondition(engagement as EngagementStatus));
     if (q) {
       const pattern = `%${q.replace(/%/g, "\\%")}%`;
       conditions.push(
@@ -514,6 +561,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         jobTitle: marketingContacts.jobTitle,
         linkedinUrl: marketingContacts.linkedinUrl,
         lifecycleStage: marketingContacts.lifecycleStage,
+        isMarketingContact: marketingContacts.isMarketingContact,
         score: marketingContacts.score,
         hubspotContactId: marketingContacts.hubspotContactId,
         source: marketingContacts.source,
@@ -523,6 +571,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         emailOptOutAt: marketingContacts.emailOptOutAt,
         emailOptOutSource: marketingContacts.emailOptOutSource,
         protectionSummary: contactProtectionProjection(),
+        engagement: contactEngagementProjection(),
         createdAt: marketingContacts.createdAt,
         updatedAt: marketingContacts.updatedAt,
       })
@@ -884,6 +933,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         jobTitle: marketingContacts.jobTitle,
         linkedinUrl: marketingContacts.linkedinUrl,
         lifecycleStage: marketingContacts.lifecycleStage,
+        isMarketingContact: marketingContacts.isMarketingContact,
         score: marketingContacts.score,
         hubspotContactId: marketingContacts.hubspotContactId,
         source: marketingContacts.source,
@@ -892,6 +942,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         emailOptOut: marketingContacts.emailOptOut,
         emailOptOutAt: marketingContacts.emailOptOutAt,
         emailOptOutSource: marketingContacts.emailOptOutSource,
+        engagement: contactEngagementProjection(),
         createdAt: marketingContacts.createdAt,
         updatedAt: marketingContacts.updatedAt,
       })

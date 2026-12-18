@@ -9,6 +9,9 @@ interface Change {
   audienceKind: string | null; audienceId: string | null; audienceName: string | null;
 }
 interface Page { entries: Change[]; nextOffset: number | null }
+const fieldLabels: Record<string, string> = {
+  is_marketing_contact: "marketing contact status",
+};
 const labels: Record<string, string> = {
   identity_updated: "Contact details changed", contact_deleted: "Contact deleted",
   contact_restored: "Contact restored", audience_added: "Added to audience", audience_removed: "Removed from audience",
@@ -31,7 +34,7 @@ export default function ContactChangeHistory({ contactId, context }: { contactId
       <ol className="space-y-2">{entries.map(entry => <li key={entry.id} className="rounded border p-3 space-y-1">
         <p className="text-sm font-medium">{labels[entry.action] ?? entry.action} <Badge variant="outline">{entry.origin === "manual" ? "Local change" : "Automatic source update"}</Badge></p>
         {entry.audienceId && <p className="text-sm">{entry.audienceName || "Removed audience"} · {entry.audienceKind === "list" ? "Recipient list" : entry.audienceKind === "legacy" ? "Saved contact group" : "Audience"}</p>}
-        {!!entry.changedFields.length && <p className="text-xs text-muted-foreground">Fields: {entry.changedFields.map(field => field.replaceAll("_", " ")).join(", ")}</p>}
+        {!!entry.changedFields.length && <p className="text-xs text-muted-foreground">Fields: {entry.changedFields.map(field => fieldLabels[field] ?? field.replaceAll("_", " ")).join(", ")}</p>}
         <p className="text-xs text-muted-foreground">{entry.actorName} · <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time></p>
       </li>)}</ol>}
     {history.hasNextPage && <Button size="sm" variant="outline" disabled={history.isFetchingNextPage} onClick={() => history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load older changes"}</Button>}

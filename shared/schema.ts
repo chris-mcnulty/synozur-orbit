@@ -4799,6 +4799,12 @@ export const emailSends = pgTable("email_sends", {
   // When true, the server will suppress recipients who are active outreach
   // prospects (prospect status not 'replied' or 'dormant') before sending.
   excludeActiveProspects: boolean("exclude_active_prospects").notNull().default(false),
+  // When true, the server will suppress recipients classified as unengaged
+  // (from Orbit delivery/engagement history or HubSpot unengaged signal).
+  excludeUnengaged: boolean("exclude_unengaged").notNull().default(false),
+  // When true, the server will only send to contacts marked as active
+  // Marketing Contacts in Orbit.
+  marketingContactsOnly: boolean("marketing_contacts_only").notNull().default(false),
   recipientCount: integer("recipient_count").notNull().default(0),
   sentCount: integer("sent_count").notNull().default(0),
   failedCount: integer("failed_count").notNull().default(0),
@@ -5843,6 +5849,8 @@ export const marketingContacts = pgTable(
     linkedinUrl: text("linkedin_url"),
     // Lifecycle stage: subscriber | lead | mql | sql | opportunity | customer | evangelist
     lifecycleStage: text("lifecycle_stage").notNull().default("subscriber"),
+    // Native Orbit operational classification (independent of HubSpot billing status).
+    isMarketingContact: boolean("is_marketing_contact").notNull().default(true),
     // Lead score — computed by lead-scoring-service on every event ingest
     score: integer("score").notNull().default(0),
     // HubSpot contact ID for read-enrichment sync
@@ -5879,6 +5887,10 @@ export const marketingContacts = pgTable(
     lifecycleIdx: index("marketing_contacts_lifecycle_idx").on(
       table.tenantDomain,
       table.lifecycleStage,
+    ),
+    tenantMarketingIdx: index("marketing_contacts_tenant_marketing_idx").on(
+      table.tenantDomain,
+      table.isMarketingContact,
     ),
     sourceProspectIdx: index("marketing_contacts_source_prospect_idx").on(
       table.sourceProspectId,

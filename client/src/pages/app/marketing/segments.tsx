@@ -105,10 +105,28 @@ const FIELD_OPTIONS = [
   { value: "jobTitle", label: "Job title" },
   { value: "lifecycleStage", label: "Lifecycle stage" },
   { value: "source", label: "Source" },
+  { value: "isMarketingContact", label: "Marketing contact" },
+  { value: "engagementStatus", label: "Engagement status" },
 ];
 
 const LIFECYCLE_VALUES = [
   "subscriber", "lead", "mql", "sql", "opportunity", "customer", "evangelist",
+];
+
+const MARKETING_CONTACT_VALUES = [
+  { value: "true", label: "Marketing contact" },
+  { value: "false", label: "Non-marketing contact" },
+];
+
+const ENGAGEMENT_STATUS_VALUES = [
+  { value: "engaged", label: "Engaged" },
+  { value: "unengaged", label: "Unengaged" },
+  { value: "unknown", label: "Unknown" },
+];
+
+const ENUM_OPERATORS: { value: FieldOperator; label: string }[] = [
+  { value: "eq", label: "is" },
+  { value: "neq", label: "is not" },
 ];
 
 const TEXT_OPERATORS: { value: FieldOperator; label: string }[] = [
@@ -157,12 +175,19 @@ function ConditionRow({
 
   if (condition.type === "field") {
     const fc = condition as FieldCondition;
+    const isEnumField = fc.field === "isMarketingContact" || fc.field === "engagementStatus";
+    const operators = isEnumField ? ENUM_OPERATORS : TEXT_OPERATORS;
     return (
       <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
         <span className="text-xs text-muted-foreground min-w-[14px]">{index + 1}.</span>
         <Select
           value={fc.field}
-          onValueChange={(v) => onChange({ ...fc, field: v, value: "" })}
+          onValueChange={(v) => {
+            const nextIsEnum = v === "isMarketingContact" || v === "engagementStatus";
+            const nextOp: FieldOperator = nextIsEnum && !["eq", "neq"].includes(fc.operator) ? "eq" : fc.operator;
+            const defaultVal = v === "isMarketingContact" ? "true" : v === "engagementStatus" ? "engaged" : "";
+            onChange({ ...fc, field: v, operator: nextOp, value: defaultVal });
+          }}
         >
           <SelectTrigger className="h-8 w-36 text-xs">
             <SelectValue />
@@ -176,14 +201,14 @@ function ConditionRow({
           </SelectContent>
         </Select>
         <Select
-          value={fc.operator}
+          value={isEnumField && !["eq", "neq"].includes(fc.operator) ? "eq" : fc.operator}
           onValueChange={(v) => onChange({ ...fc, operator: v as FieldOperator })}
         >
           <SelectTrigger className="h-8 w-40 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {TEXT_OPERATORS.map((op) => (
+            {operators.map((op) => (
               <SelectItem key={op.value} value={op.value} className="text-xs">
                 {op.label}
               </SelectItem>
@@ -203,6 +228,38 @@ function ConditionRow({
                 {LIFECYCLE_VALUES.map((v) => (
                   <SelectItem key={v} value={v} className="text-xs capitalize">
                     {v}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : fc.field === "isMarketingContact" ? (
+            <Select
+              value={fc.value ?? "true"}
+              onValueChange={(v) => onChange({ ...fc, value: v })}
+            >
+              <SelectTrigger className="h-8 w-44 text-xs">
+                <SelectValue placeholder="Select status" />
+              </SelectTrigger>
+              <SelectContent>
+                {MARKETING_CONTACT_VALUES.map((v) => (
+                  <SelectItem key={v.value} value={v.value} className="text-xs">
+                    {v.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : fc.field === "engagementStatus" ? (
+            <Select
+              value={fc.value ?? "engaged"}
+              onValueChange={(v) => onChange({ ...fc, value: v })}
+            >
+              <SelectTrigger className="h-8 w-36 text-xs">
+                <SelectValue placeholder="Select status" />
+              </SelectTrigger>
+              <SelectContent>
+                {ENGAGEMENT_STATUS_VALUES.map((v) => (
+                  <SelectItem key={v.value} value={v.value} className="text-xs">
+                    {v.label}
                   </SelectItem>
                 ))}
               </SelectContent>

@@ -69,6 +69,8 @@ function setup(status = "approved") {
     sendTrackOpens: true,
     sendTrackClicks: true,
     sendExcludeActiveProspects: true,
+    sendExcludeUnengaged: false,
+    sendMarketingContactsOnly: false,
     sendSenderIdentityId: "",
     defaultSenderIdentity: undefined,
     sendSubscriptionTypeIds: [],

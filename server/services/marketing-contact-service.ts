@@ -31,6 +31,7 @@ import {
 } from "@shared/schema";
 import { pullSubscriptionStatus } from "./hubspot-email-sync";
 import { targetableContact, findManagedContact, withContactIdentityLock } from "./contact-management";
+import { contactEngagementCondition, type EngagementStatus } from "./contact-engagement-service";
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit tests)
@@ -498,7 +499,9 @@ export type SegmentRuleField =
   | "company"
   | "domain"
   | "eventType"
-  | "lastEventAt";
+  | "lastEventAt"
+  | "isMarketingContact"
+  | "engagementStatus";
 
 // ---------------------------------------------------------------------------
 // Backfill email opt-outs from SendGrid suppressions + HubSpot
@@ -811,6 +814,35 @@ export async function evaluateSegmentRules(
         if (typeof rule.value === "string") {
           if (rule.op === "seen") seenEventTypes.push(rule.value);
           else if (rule.op === "not_seen") notSeenEventTypes.push(rule.value);
+        }
+        break;
+
+      case "isMarketingContact": {
+        const raw = typeof rule.value === "boolean"
+          ? String(rule.value)
+          : typeof rule.value === "string"
+            ? rule.value.trim().toLowerCase()
+            : "";
+        const boolVal = raw === "true" || raw === "marketing" ? true
+          : raw === "false" || raw === "non_marketing" ? false
+          : null;
+        if (boolVal !== null && rule.op === "eq") {
+          conditions.push(eq(marketingContacts.isMarketingContact, boolVal));
+        }
+        break;
+      }
+
+      case "engagementStatus":
+        if (rule.op === "eq" && typeof rule.value === "string" && ["engaged", "unengaged", "unknown"].includes(rule.value)) {
+          conditions.push(contactEngagementCondition(rule.value as EngagementStatus));
+        } else if (rule.op === "in" && Array.isArray(rule.value)) {
+          const valid = (rule.value as string[]).filter((v): v is EngagementStatus => ["engaged", "unengaged", "unknown"].includes(v));
+          if (valid.length === 1) {
+            conditions.push(contactEngagementCondition(valid[0]));
+          } else if (valid.length > 1) {
+            const parts = valid.map(v => contactEngagementCondition(v));
+            conditions.push(sql`(${parts.reduce((acc, c, i) => i === 0 ? c : sql`${acc} OR ${c}`, parts[0])})`);
+          }
         }
         break;
     }

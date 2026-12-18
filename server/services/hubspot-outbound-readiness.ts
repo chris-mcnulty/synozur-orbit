@@ -4,6 +4,9 @@ import { storage } from "../storage";
 import { hasHubspotEmailScopes } from "./hubspot-integration";
 import { isHubspotEmailSyncEnabled } from "./hubspot-email-sync";
 import { importedDeliveryBlocks } from "./contact-import-protection-service";
+import { classifyEngagement } from "./contact-engagement-service";
+
+export { classifyEngagement };
 
 export const ROLLOUT_CHECKS = [
   ["tenant_scope", "Confirm Synozur tenant and connected portal; import all, send eligible only"],
@@ -20,17 +23,6 @@ export const ROLLOUT_CHECKS = [
   ["stop_criteria", "Approve staged-send volume, monitoring owner, bounce/complaint thresholds and stop criteria"],
   ["launch_authorization", "Record separate authorization for import, hold release, enrollment and each send stage"],
 ] as const;
-
-export function classifyEngagement(
-  input: { lastStrongAt?: string | Date | null; firstDeliveredAt?: string | Date | null; deliveredInWindow: number },
-  windowDays = 180, minDelivered = 5, now = Date.now(),
-): "engaged" | "unengaged" | "unknown" {
-  const cutoff = now - windowDays * 86400000;
-  if (input.lastStrongAt && +new Date(input.lastStrongAt) >= cutoff) return "engaged";
-  if (input.firstDeliveredAt && +new Date(input.firstDeliveredAt) <= cutoff
-    && input.deliveredInWindow >= minDelivered) return "unengaged";
-  return "unknown";
-}
 
 export function classifyEligibility(input: {
   email: string | null; held: boolean; optedOut: boolean;

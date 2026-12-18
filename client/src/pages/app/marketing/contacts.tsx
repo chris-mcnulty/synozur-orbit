@@ -87,6 +87,11 @@ import { PersonFields } from "@/components/contacts/PersonFields";
 import { Link } from "wouter";
 import { useContactReviewFilters } from "@/hooks/use-contact-review-filters";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  ENGAGEMENT_STATUS_OPTIONS,
+  MARKETING_CONTACT_FILTER_OPTIONS,
+  type ContactEngagementSummary,
+} from "@shared/contact-engagement";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -118,6 +123,8 @@ interface MarketingContact {
   jobTitle: string | null;
   linkedinUrl: string | null;
   lifecycleStage: string;
+  isMarketingContact?: boolean;
+  engagement?: ContactEngagementSummary;
   hubspotContactId: string | null;
   source: string;
   sourceProspectId: string | null;
@@ -250,6 +257,8 @@ const PROSPECT_STATUS_LABELS: Record<string, string> = {
 
 const RULE_FIELD_OPTIONS = [
   { value: "lifecycleStage", label: "Lifecycle stage" },
+  { value: "isMarketingContact", label: "Marketing contact" },
+  { value: "engagementStatus", label: "Engagement status" },
   { value: "source", label: "Source" },
   { value: "company", label: "Company" },
   { value: "domain", label: "Email domain" },
@@ -264,6 +273,60 @@ function LifecycleBadge({ stage }: { stage: string }) {
       className={`text-xs capitalize border-0 text-white ${config?.color ?? "bg-slate-500"}`}
     >
       {config?.label ?? stage}
+    </Badge>
+  );
+}
+
+function MarketingContactBadge({ isMarketingContact }: { isMarketingContact?: boolean }) {
+  const active = isMarketingContact !== false;
+  return (
+    <Badge
+      variant="outline"
+      className={`text-xs shrink-0 ${
+        active
+          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          : "border-border bg-muted/60 text-muted-foreground"
+      }`}
+      data-testid={active ? "badge-marketing-contact" : "badge-non-marketing-contact"}
+    >
+      {active ? "Marketing" : "Non-marketing"}
+    </Badge>
+  );
+}
+
+function EngagementBadge({ engagement }: { engagement?: ContactEngagementSummary }) {
+  const status = engagement?.status ?? "unknown";
+  const config = {
+    engaged: {
+      label: "Engaged",
+      className: "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300",
+    },
+    unengaged: {
+      label: engagement?.source === "hubspot" ? "Unengaged (HubSpot)" : "Unengaged",
+      className: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+    },
+    unknown: {
+      label: "Unknown",
+      className: "border-border bg-muted/40 text-muted-foreground",
+    },
+  }[status];
+  const title = engagement
+    ? status === "engaged"
+      ? `Strong engagement within the last ${engagement.windowDays} days`
+      : status === "unengaged"
+        ? engagement.source === "hubspot"
+          ? "Flagged as unengaged in stored HubSpot metadata with no recent Orbit engagement"
+          : `${engagement.deliveredInWindow} emails delivered over ${engagement.windowDays} days with no clicks, replies, or form submissions`
+        : `${engagement.deliveredInWindow} delivered in last ${engagement.windowDays} days (needs ${engagement.minDelivered}+ over full window before marking unengaged)`
+    : undefined;
+  return (
+    <Badge
+      variant="outline"
+      className={`text-xs shrink-0 ${config.className}`}
+      title={title}
+      data-testid={`badge-engagement-${status}`}
+    >
+      {config.label}
     </Badge>
   );
 }
@@ -702,6 +765,32 @@ function TimelinePanel({
     },
   });
 
+  const toggleMarketingStatusMutation = useMutation({
+    mutationFn: async (nextStatus: boolean) => {
+      if (!contact) throw new Error("No contact selected");
+      return contactManagementRequest(context, `/api/marketing-contacts/${contact.id}`, "PATCH", {
+        isMarketingContact: nextStatus,
+      });
+    },
+    onSuccess: (_result, nextStatus) => {
+      if (getContactManagementScope() !== context) return;
+      queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts", contact?.id, "detail"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts", context, contact?.id, "history"] });
+      toast({
+        title: nextStatus ? "Marked as marketing contact" : "Marked as non-marketing contact",
+        description: "Updated in Orbit and recorded in contact history.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Could not update marketing status",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
   const displayedContact = fullContact ?? contact;
   const name = displayedContact
     ? [displayedContact.firstName, displayedContact.lastName].filter(Boolean).join(" ") || displayedContact.email
@@ -725,11 +814,27 @@ function TimelinePanel({
             <div className="flex flex-col gap-1.5 pt-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <LifecycleBadge stage={displayedContact.lifecycleStage} />
+                <MarketingContactBadge isMarketingContact={displayedContact.isMarketingContact} />
+                <EngagementBadge engagement={displayedContact.engagement} />
                 <OriginBadge source={displayedContact.source} />
                 <Badge variant="outline" className="text-xs">
                   {displayedContact.hubspotContactId ? "HubSpot linked" : "Not linked to HubSpot"}
                 </Badge>
               </div>
+              {displayedContact.engagement && (
+                <p className="text-xs text-muted-foreground" data-testid="text-contact-engagement-detail">
+                  Engagement:{" "}
+                  <span className="font-medium text-foreground capitalize">{displayedContact.engagement.status}</span>
+                  {" · "}
+                  {displayedContact.engagement.deliveredInWindow} delivered in last {displayedContact.engagement.windowDays}d
+                  {displayedContact.engagement.lastStrongAt && (
+                    <> · last click/reply/form {formatDistanceToNow(new Date(displayedContact.engagement.lastStrongAt), { addSuffix: true })}</>
+                  )}
+                  {displayedContact.engagement.hubspotUnengaged && (
+                    <> · HubSpot unengaged signal present</>
+                  )}
+                </p>
+              )}
               {displayedContact.company && (
                 <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                   <Building2 className="h-3 w-3" /> {displayedContact.company}
@@ -753,6 +858,18 @@ function TimelinePanel({
                   >
                     <Pencil className="h-3.5 w-3.5 mr-1.5" />
                     Edit contact
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => toggleMarketingStatusMutation.mutate(displayedContact.isMarketingContact === false)}
+                    disabled={isDeleted || toggleMarketingStatusMutation.isPending}
+                    data-testid="button-toggle-marketing-contact"
+                  >
+                    {toggleMarketingStatusMutation.isPending && (
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                    )}
+                    {displayedContact.isMarketingContact === false ? "Mark as marketing" : "Mark as non-marketing"}
                   </Button>
                   <Button
                     variant="outline"
@@ -925,6 +1042,61 @@ function RuleValueInput({
     );
   }
 
+  if (field === "isMarketingContact") {
+    return (
+      <Select value={String(rule.value || "true")} onValueChange={onChange}>
+        <SelectTrigger className="h-8 text-xs">
+          <SelectValue placeholder="Choose status" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="true">Marketing contact</SelectItem>
+          <SelectItem value="false">Non-marketing contact</SelectItem>
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  if (field === "engagementStatus") {
+    if (op === "in") {
+      return (
+        <div className="flex flex-wrap gap-1">
+          {(["engaged", "unengaged", "unknown"] as const).map((status) => {
+            const selected = Array.isArray(rule.value) && (rule.value as string[]).includes(status);
+            return (
+              <button
+                key={status}
+                type="button"
+                onClick={() => {
+                  const current = Array.isArray(rule.value) ? (rule.value as string[]) : [];
+                  onChange(selected ? current.filter((v) => v !== status) : [...current, status]);
+                }}
+                className={`text-xs px-2 py-0.5 rounded border capitalize transition-colors ${
+                  selected
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "border-border text-muted-foreground hover:border-primary"
+                }`}
+              >
+                {status}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    return (
+      <Select value={String(rule.value || "engaged")} onValueChange={onChange}>
+        <SelectTrigger className="h-8 text-xs">
+          <SelectValue placeholder="Choose engagement" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="engaged">Engaged</SelectItem>
+          <SelectItem value="unengaged">Unengaged</SelectItem>
+          <SelectItem value="unknown">Unknown</SelectItem>
+        </SelectContent>
+      </Select>
+    );
+  }
+
   if (field === "eventType") {
     return (
       <Select value={rule.value as string} onValueChange={onChange}>
@@ -985,7 +1157,14 @@ function RuleValueInput({
 }
 export default function ContactsPage() {
   const { page, search: q, stage: lifecycle, origin, subscription, importHold, contactView,
-    update: updateFilters, clear: clearFilters } = useContactReviewFilters();
+    update: updateFilters, clear: clearReviewFilters } = useContactReviewFilters();
+  const [marketingContact, setMarketingContact] = useState<"" | "marketing" | "non_marketing">("");
+  const [engagement, setEngagement] = useState<"" | "engaged" | "unengaged" | "unknown">("");
+  const clearFilters = () => {
+    setMarketingContact("");
+    setEngagement("");
+    clearReviewFilters();
+  };
   const protectionFilters = { subscription, importHold, contactView };
   const hasProtectionFilters = !!(subscription || importHold || contactView);
   const [showProtectionFilters, setShowProtectionFilters] = useState(hasProtectionFilters);
@@ -993,10 +1172,10 @@ export default function ContactsPage() {
     if (hasProtectionFilters) setShowProtectionFilters(true);
   }, [hasProtectionFilters]);
   const [selectedContact, setSelectedContact] = useState<MarketingContact | null>(null);
-  const [selectedMailboxes, setSelectedMailboxes] = useState<Record<string, SelectedMailboxContact>>({});
+  const [selectedContacts, setSelectedContacts] = useState<Record<string, { id: string; email: string | null; name: string }>>({});
   const scope = useSyncExternalStore(subscribeTabContext, getTabContextSnapshot);
   const lifecycleScope = useSyncExternalStore(subscribeTabContext, getContactManagementScope);
-  const filterSignature = JSON.stringify([q, lifecycle, origin, subscription, importHold, contactView]);
+  const filterSignature = JSON.stringify([q, lifecycle, origin, marketingContact, engagement, subscription, importHold, contactView]);
   const lastFilterSignature = useRef(filterSignature);
   const previousScope = useRef(lifecycleScope);
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
@@ -1012,13 +1191,13 @@ export default function ContactsPage() {
   useEffect(() => {
     if (lastFilterSignature.current !== filterSignature) {
       lastFilterSignature.current = filterSignature;
-      setSelectedMailboxes({});
+      setSelectedContacts({});
     }
   }, [filterSignature]);
   useEffect(() => {
     if (previousScope.current !== lifecycleScope) {
       previousScope.current = lifecycleScope;
-      setSelectedMailboxes({});
+      setSelectedContacts({});
       setSelectedContact(null);
       setContactEditorOpen(false);
       setEditingContact(null);
@@ -1027,10 +1206,13 @@ export default function ContactsPage() {
       setHubspotFullRefreshOpen(false);
     }
   }, [lifecycleScope]);
-  const activeMailboxSelection =
+  const activeSelection =
     previousScope.current === lifecycleScope && lastFilterSignature.current === filterSignature
-      ? selectedMailboxes
+      ? selectedContacts
       : {};
+  const activeSelectedIds = Object.keys(activeSelection);
+  const activeMailboxList: SelectedMailboxContact[] = Object.values(activeSelection)
+    .filter((c): c is { id: string; email: string; name: string } => !!c.email?.trim());
 
   const debouncedQ = useDebouncedValue(q, 300);
 
@@ -1038,14 +1220,16 @@ export default function ContactsPage() {
   if (debouncedQ) params.set("q", debouncedQ);
   if (lifecycle) params.set("lifecycle", lifecycle);
   if (origin) params.set("source", origin);
+  if (marketingContact) params.set("marketingContact", marketingContact);
+  if (engagement) params.set("engagement", engagement);
   for (const [key, value] of Object.entries(protectionFilters)) {
     if (value) params.set(key, value);
   }
-  const hasFilters = !!(q || lifecycle || origin || protectionFilters.subscription ||
+  const hasFilters = !!(q || lifecycle || origin || marketingContact || engagement || protectionFilters.subscription ||
     protectionFilters.importHold || protectionFilters.contactView);
 
   const { data, isLoading, isError } = useQuery<ContactsResponse>({
-    queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin, protectionFilters, scope],
+    queryKey: ["/api/marketing-contacts", page, debouncedQ, lifecycle, origin, marketingContact, engagement, protectionFilters, scope],
     enabled: debouncedQ === q,
     queryFn: async ({ signal }) => {
       if (getTabContextSnapshot() !== scope) throw new Error("Workspace changed. Refresh contacts.");
@@ -1057,14 +1241,39 @@ export default function ContactsPage() {
     },
   });
 
+  const bulkMarketingStatusMutation = useMutation({
+    mutationFn: async ({ contactIds, isMarketingContact }: { contactIds: string[]; isMarketingContact: boolean }) => {
+      return contactManagementRequest(lifecycleScope, "/api/marketing-contacts/bulk-marketing-status", "POST", {
+        contactIds,
+        isMarketingContact,
+      }) as Promise<{ updated: number; unchanged: number; isMarketingContact: boolean }>;
+    },
+    onSuccess: (result) => {
+      if (getContactManagementScope() !== lifecycleScope) return;
+      queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts"] });
+      setSelectedContacts({});
+      toast({
+        title: result.isMarketingContact ? "Marked as marketing contacts" : "Marked as non-marketing contacts",
+        description: `${result.updated} updated${result.unchanged > 0 ? `, ${result.unchanged} already set` : ""}. Recorded in contact history.`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Bulk update failed",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
   const contacts = data?.data ?? [];
   const pagination = data?.pagination;
   const selectableContacts = contacts.filter((contact) => !!contact.email?.trim());
-  const selectedCountOnPage = selectableContacts.filter((contact) => activeMailboxSelection[contact.id]).length;
+  const selectedCountOnPage = selectableContacts.filter((contact) => activeSelection[contact.id]).length;
   const allOnPageSelected = selectableContacts.length > 0 && selectedCountOnPage === selectableContacts.length;
-  const toggleMailbox = (contact: MarketingContact, checked: boolean) => {
-    if (!canRefreshAllHubSpotContacts || !contact.email?.trim()) return;
-    setSelectedMailboxes((current) => {
+  const toggleContactSelection = (contact: MarketingContact, checked: boolean) => {
+    if (!contact.email?.trim()) return;
+    setSelectedContacts((current) => {
       const next = { ...current };
       if (checked) {
         next[contact.id] = {
@@ -1226,6 +1435,42 @@ export default function ContactsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              <Select
+                value={marketingContact || "__all"}
+                onValueChange={(v) => {
+                  setMarketingContact(v === "__all" ? "" : v as "marketing" | "non_marketing");
+                  updateFilters({ page: 1 });
+                }}
+              >
+                <SelectTrigger className="w-[185px]" data-testid="select-filter-marketing-contact">
+                  <SelectValue placeholder="All contacts" />
+                </SelectTrigger>
+                <SelectContent>
+                  {MARKETING_CONTACT_FILTER_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value || "__all"} value={opt.value || "__all"}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={engagement || "__all"}
+                onValueChange={(v) => {
+                  setEngagement(v === "__all" ? "" : v as "engaged" | "unengaged" | "unknown");
+                  updateFilters({ page: 1 });
+                }}
+              >
+                <SelectTrigger className="w-[165px]" data-testid="select-filter-engagement">
+                  <SelectValue placeholder="All engagement" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ENGAGEMENT_STATUS_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value || "__all"} value={opt.value || "__all"}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 type="button"
                 variant={hasProtectionFilters ? "secondary" : "outline"}
@@ -1256,13 +1501,54 @@ export default function ContactsPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-0">
+                {activeSelectedIds.length > 0 && (
+                  <div className="px-4 py-2.5 border-b border-border bg-muted/30 flex flex-wrap items-center justify-between gap-2" data-testid="bulk-marketing-status-bar">
+                    <span className="text-xs font-medium">
+                      {activeSelectedIds.length} contact{activeSelectedIds.length !== 1 ? "s" : ""} selected
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={bulkMarketingStatusMutation.isPending}
+                        onClick={() => bulkMarketingStatusMutation.mutate({ contactIds: activeSelectedIds, isMarketingContact: true })}
+                        data-testid="button-bulk-set-marketing"
+                      >
+                        Mark as marketing
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={bulkMarketingStatusMutation.isPending}
+                        onClick={() => bulkMarketingStatusMutation.mutate({ contactIds: activeSelectedIds, isMarketingContact: false })}
+                        data-testid="button-bulk-set-non-marketing"
+                      >
+                        Mark as non-marketing
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={bulkMarketingStatusMutation.isPending}
+                        onClick={() => setSelectedContacts({})}
+                      >
+                        Clear
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {canRefreshAllHubSpotContacts && <div className="px-4 border-b border-border">
                   <BulkKnownMailboxConfirmation
                     key={`${scope}:${filterSignature}`}
-                    selected={Object.values(activeMailboxSelection)}
+                    selected={activeMailboxList}
                     role={user?.role}
                     scope={scope}
-                    onComplete={() => setSelectedMailboxes({})}
+                    onComplete={() => setSelectedContacts({})}
                   />
                 </div>}
                 {isLoading ? (
@@ -1287,13 +1573,13 @@ export default function ContactsPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/30">
-                          {canRefreshAllHubSpotContacts && <th className="w-10 px-3 py-2.5">
+                          <th className="w-10 px-3 py-2.5">
                             <Checkbox
                               aria-label="Select all contacts on this page"
                               checked={allOnPageSelected ? true : selectedCountOnPage > 0 ? "indeterminate" : false}
                               onCheckedChange={(checked) => {
                                 const nextChecked = checked === true;
-                                setSelectedMailboxes((current) => {
+                                setSelectedContacts((current) => {
                                   const next = { ...current };
                                   selectableContacts.forEach((contact) => {
                                     if (nextChecked) next[contact.id] = {
@@ -1307,16 +1593,16 @@ export default function ContactsPage() {
                                 });
                               }}
                             />
-                          </th>}
+                          </th>
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">
                             Name / Email
                           </th>
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground hidden sm:table-cell">
                             Company
                           </th>
-                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground hidden lg:table-cell">
-                             LinkedIn
-                           </th>
+                          <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">
+                            Status
+                          </th>
                           <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">
                             Lifecycle stage
                           </th>
@@ -1338,14 +1624,14 @@ export default function ContactsPage() {
                             className="border-b border-border last:border-0 hover:bg-muted/20 cursor-pointer transition-colors"
                             onClick={() => setSelectedContact(contact)}
                           >
-                            {canRefreshAllHubSpotContacts && <td className="w-10 px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                            <td className="w-10 px-3 py-3" onClick={(event) => event.stopPropagation()}>
                               <Checkbox
                                 aria-label={`Select ${contact.email}`}
-                                checked={!!activeMailboxSelection[contact.id]}
+                                checked={!!activeSelection[contact.id]}
                                 disabled={!contact.email?.trim()}
-                                onCheckedChange={(checked) => toggleMailbox(contact, checked === true)}
+                                onCheckedChange={(checked) => toggleContactSelection(contact, checked === true)}
                               />
-                            </td>}
+                            </td>
                             <td className="px-4 py-3">
                               <div className="flex flex-col gap-0.5">
                                 <ContactDisplayName contact={contact} />
@@ -1366,22 +1652,12 @@ export default function ContactsPage() {
                                 <span className="text-muted-foreground/40">—</span>
                               )}
                             </td>
-                             <td className="px-4 py-3 hidden lg:table-cell">
-                               {contact.linkedinUrl ? (
-                                 <a
-                                   href={contact.linkedinUrl}
-                                   target="_blank"
-                                   rel="noreferrer"
-                                   onClick={(event) => event.stopPropagation()}
-                                   className="inline-flex items-center gap-1 text-primary hover:underline"
-                                 >
-                                   <Linkedin className="h-3.5 w-3.5" />
-                                   Profile
-                                 </a>
-                               ) : (
-                                 <span className="text-muted-foreground/40">—</span>
-                               )}
-                             </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <MarketingContactBadge isMarketingContact={contact.isMarketingContact} />
+                                <EngagementBadge engagement={contact.engagement} />
+                              </div>
+                            </td>
                             <td className="px-4 py-3">
                               <LifecycleBadge stage={contact.lifecycleStage} />
                             </td>
@@ -1671,6 +1947,7 @@ type ContactForm = {
   jobTitle: string;
   linkedinUrl: string;
   lifecycleStage: string;
+  isMarketingContact: boolean;
 };
 
 function formFromContact(contact: MarketingContact | null): ContactForm {
@@ -1682,6 +1959,7 @@ function formFromContact(contact: MarketingContact | null): ContactForm {
     jobTitle: contact?.jobTitle ?? "",
     linkedinUrl: contact?.linkedinUrl ?? "",
     lifecycleStage: contact?.lifecycleStage ?? "subscriber",
+    isMarketingContact: contact?.isMarketingContact !== false,
   };
 }
 
@@ -1755,6 +2033,21 @@ function ContactEditorDialog({
               </SelectContent>
             </Select>
           </div>
+          <label className="flex items-start gap-2 text-sm cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={form.isMarketingContact}
+              onChange={(e) => setForm({ ...form, isMarketingContact: e.target.checked })}
+              className="mt-0.5"
+              data-testid="checkbox-contact-is-marketing"
+            />
+            <span>
+              <strong>Active marketing contact</strong>
+              <span className="block text-xs text-muted-foreground">
+                Orbit operational classification used for filtering and “Marketing contacts only” sends. Does not change HubSpot billing status.
+              </span>
+            </span>
+          </label>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -2534,6 +2827,13 @@ const OP_OPTIONS_BY_FIELD: Record<string, { value: string; label: string }[]> = 
     { value: "within_days", label: "within last N days" },
     { value: "older_than_days", label: "more than N days ago" },
   ],
+  isMarketingContact: [
+    { value: "eq", label: "is" },
+  ],
+  engagementStatus: [
+    { value: "eq", label: "is" },
+    { value: "in", label: "is any of" },
+  ],
 };
 
 const EMPTY_RULE: SegmentRule = { field: "lifecycleStage", op: "eq", value: "" };
@@ -2558,7 +2858,12 @@ function RuleRow({
 
   const handleFieldChange = (field: string) => {
     const firstOp = (OP_OPTIONS_BY_FIELD[field] ?? [{ value: "eq" }])[0].value;
-    const defaultVal = field === "lastEventAt" ? 30 : field === "lifecycleStage" && firstOp === "in" ? [] : "";
+    const defaultVal =
+      field === "lastEventAt" ? 30
+      : field === "isMarketingContact" ? "true"
+      : field === "engagementStatus" ? (firstOp === "in" ? ["engaged"] : "engaged")
+      : field === "lifecycleStage" && firstOp === "in" ? []
+      : "";
     onUpdate(index, { field, op: firstOp, value: defaultVal });
   };
 
@@ -2566,7 +2871,9 @@ function RuleRow({
     const defaultVal =
       op === "in" ? (Array.isArray(rule.value) ? rule.value : [])
       : op === "within_days" || op === "older_than_days" ? 30
-      : typeof rule.value === "string" ? rule.value
+      : typeof rule.value === "string" && rule.value ? rule.value
+      : rule.field === "isMarketingContact" ? "true"
+      : rule.field === "engagementStatus" ? "engaged"
       : "";
     onUpdate(index, { ...rule, op, value: defaultVal });
   };

@@ -675,6 +675,7 @@ const FULL_REFRESH_CONTACT_PROPS = [
   "hs_email_last_click_date",
   "hs_email_last_send_date",
   "hs_email_delivered",
+  "hs_email_sends_since_last_engagement",
 ];
 const FULL_REFRESH_PAGE_SIZE = 100;
 const FULL_REFRESH_PAGE_PAUSE_MS = 250;
@@ -839,6 +840,7 @@ async function mergeFullHubSpotContact(
     lastClickAt: props.hs_email_last_click_date ?? null,
     lastSendAt: props.hs_email_last_send_date ?? null,
     delivered: props.hs_email_delivered ?? null,
+    sendsSinceLastEngagement: props.hs_email_sends_since_last_engagement?.trim() || null,
   };
 
   if (existing) {

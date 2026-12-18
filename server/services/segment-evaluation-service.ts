@@ -40,6 +40,7 @@ import {
 } from "@shared/schema";
 import { eq, and, or, inArray, notInArray, ilike, isNull, isNotNull, sql, count } from "drizzle-orm";
 import { targetableContact, withContactIdentityLock } from "./contact-management";
+import { contactEngagementCondition, type EngagementStatus } from "./contact-engagement-service";
 
 // ─── Rule types ───────────────────────────────────────────────────────────────
 
@@ -53,7 +54,16 @@ type EventOperator = "has_done" | "has_not_done";
 
 export interface FieldCondition {
   type: "field";
-  field: "email" | "firstName" | "lastName" | "company" | "jobTitle" | "lifecycleStage" | "source";
+  field:
+    | "email"
+    | "firstName"
+    | "lastName"
+    | "company"
+    | "jobTitle"
+    | "lifecycleStage"
+    | "source"
+    | "isMarketingContact"
+    | "engagementStatus";
   operator: FieldOperator;
   value?: string;
 }
@@ -172,6 +182,26 @@ function buildFieldWhere(
 }
 
 function buildSingleFieldClause(cond: FieldCondition): any | null {
+  if (cond.field === "isMarketingContact") {
+    const raw = String(cond.value ?? "").trim().toLowerCase();
+    const boolVal = raw === "true" || raw === "marketing" ? true
+      : raw === "false" || raw === "non_marketing" ? false
+      : null;
+    if (boolVal === null) return null;
+    if (cond.operator === "eq") return eq(marketingContacts.isMarketingContact, boolVal);
+    if (cond.operator === "neq") return eq(marketingContacts.isMarketingContact, !boolVal);
+    return null;
+  }
+
+  if (cond.field === "engagementStatus") {
+    const raw = String(cond.value ?? "").trim().toLowerCase();
+    if (!["engaged", "unengaged", "unknown"].includes(raw)) return null;
+    const status = raw as EngagementStatus;
+    if (cond.operator === "eq") return contactEngagementCondition(status);
+    if (cond.operator === "neq") return contactEngagementCondition(status, { negate: true });
+    return null;
+  }
+
   const col = FIELD_MAP[cond.field];
   if (!col) return null;
 

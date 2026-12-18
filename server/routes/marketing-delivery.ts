@@ -2026,7 +2026,7 @@ export function registerMarketingDeliveryRoutes(app: Express) {
         sql`${generatedEmails.marketId} IS NOT DISTINCT FROM ${ctx.marketId}`));
     if (!email) return res.status(404).json({ error: "Email not found" });
 
-    const { listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds } = req.body ?? {};
+    const { listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, excludeUnengaged, marketingContactsOnly, senderIdentityId, subscriptionTypeIds } = req.body ?? {};
     if ([listId, segmentId].some(id => id != null && (typeof id !== "string" || !id.trim() || id.length > 100))) {
       return res.status(400).json({ error: "Choose a valid audience." });
     }
@@ -2119,6 +2119,8 @@ export function registerMarketingDeliveryRoutes(app: Express) {
         trackOpens: typeof trackOpens === "boolean" ? trackOpens : undefined,
         trackClicks: typeof trackClicks === "boolean" ? trackClicks : undefined,
         excludeActiveProspects: excludeActiveProspects === true,
+        excludeUnengaged: excludeUnengaged === true,
+        marketingContactsOnly: marketingContactsOnly === true,
         senderIdentityId: effectiveSenderIdentityId,
         subscriptionTypeIds: Array.isArray(subscriptionTypeIds) ? subscriptionTypeIds.filter((x: any) => typeof x === "string") : [],
       });

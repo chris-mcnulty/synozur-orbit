@@ -55,6 +55,7 @@ import { resolveSendRecipientContacts } from "./hubspot-contact-resolver";
 import { pushSentEventsForSend } from "./hubspot-timeline";
 import { importedDeliveryBlocks, importedDeliveryReasons } from "./contact-import-protection-service";
 import { resolveSendAudienceReference, type SendAudienceReference, type SendSegmentSource } from "./email-send-audience";
+import { getNonMarketingEmailsForSend, getUnengagedEmailsForSend } from "./contact-engagement-service";
 
 async function getTenantPlan(tenantDomain: string): Promise<string> {
   try {
@@ -763,6 +764,17 @@ export interface DispatchSendOptions {
 
   excludeActiveProspects?: boolean;
   /**
+   * When true, contacts classified as unengaged (by Orbit delivery/interaction
+   * history or HubSpot unengaged signal) are skipped and recorded with
+   * suppressionReason = 'unengaged_contact'. Never modifies opt-out or hold state.
+   */
+  excludeUnengaged?: boolean;
+  /**
+   * When true, only contacts marked as active Marketing Contacts in Orbit
+   * receive the send; others are skipped with suppressionReason = 'non_marketing_contact'.
+   */
+  marketingContactsOnly?: boolean;
+  /**
    * ID of the email_sender_identities row to use as the `from` address.
    * When omitted, use the tenant's default identity, falling back to the
    * SendGrid account sender only if the tenant has no default.
@@ -830,6 +842,8 @@ function baseSendValues(opts: DispatchSendOptions & { listId: string | null | un
     trackOpens: opts.trackOpens !== false,
     trackClicks: opts.trackClicks !== false,
     excludeActiveProspects: opts.excludeActiveProspects === true,
+    excludeUnengaged: opts.excludeUnengaged === true,
+    marketingContactsOnly: opts.marketingContactsOnly === true,
     senderIdentityId: opts.senderIdentityId ?? null,
     subscriptionTypeIds: opts.subscriptionTypeIds ?? [],
     recipientCount: 0,
@@ -1093,6 +1107,8 @@ export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<Disp
     trackOpens: opts.trackOpens !== false,
     trackClicks: opts.trackClicks !== false,
     excludeActiveProspects: opts.excludeActiveProspects === true,
+    excludeUnengaged: opts.excludeUnengaged === true,
+    marketingContactsOnly: opts.marketingContactsOnly === true,
     senderIdentityId: opts.senderIdentityId ?? null,
     subscriptionTypeIds: opts.subscriptionTypeIds ?? [],
     recipientCount: 0,
@@ -1421,6 +1437,36 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
         }
       }
     }
+
+    // Native Orbit marketing-contact filter (reversible send-time exclusion;
+    // never modifies consent, opt-out, or hold state).
+    if (!testRecipient && opts.marketingContactsOnly && recipients.length > 0) {
+      const nonMarketing = await getNonMarketingEmailsForSend(tenantDomain, recipients.map(r => r.email));
+      if (nonMarketing.size > 0) {
+        for (let i = recipients.length - 1; i >= 0; i--) {
+          const detail = nonMarketing.get(recipients[i].email);
+          if (detail) {
+            suppressedFromSend.push({ email: recipients[i].email, reason: "non_marketing_contact", detail });
+            recipients.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    // Native Orbit / HubSpot-signal unengaged contact filter (reversible
+    // send-time exclusion; never modifies consent, opt-out, or hold state).
+    if (!testRecipient && opts.excludeUnengaged && recipients.length > 0) {
+      const unengaged = await getUnengagedEmailsForSend(tenantDomain, recipients.map(r => r.email));
+      if (unengaged.size > 0) {
+        for (let i = recipients.length - 1; i >= 0; i--) {
+          const match = unengaged.get(recipients[i].email);
+          if (match) {
+            suppressedFromSend.push({ email: recipients[i].email, reason: "unengaged_contact", detail: match.detail });
+            recipients.splice(i, 1);
+          }
+        }
+      }
+    }
   }
 
   // ── Create / update the send row BEFORE writing suppressed rows ──────────
@@ -1493,6 +1539,9 @@ export async function deliverEmailSend(opts: DispatchSendOptions, existingSendId
       senderIdentityId: opts.senderIdentityId,
       trackOpens,
       trackClicks,
+      excludeActiveProspects: opts.excludeActiveProspects === true,
+      excludeUnengaged: opts.excludeUnengaged === true,
+      marketingContactsOnly: opts.marketingContactsOnly === true,
       subscriptionTypeIds: opts.subscriptionTypeIds ?? [],
       recipientCount: recipients.length,
       sentCount: 0,
@@ -1938,8 +1987,10 @@ export async function tickEmailSendWorker(opts: { baseUrl: string }): Promise<{ 
           // re-enable tracking on a privacy-disabled scheduled send.
           trackOpens: row.send.trackOpens,
           trackClicks: row.send.trackClicks,
-          // Preserve the prospect-suppression choice captured at schedule time.
+          // Preserve the prospect-suppression & audience hygiene choices captured at schedule time.
           excludeActiveProspects: row.send.excludeActiveProspects,
+          excludeUnengaged: row.send.excludeUnengaged,
+          marketingContactsOnly: row.send.marketingContactsOnly,
           // Preserve the sender identity captured at schedule time.
           senderIdentityId: row.send.senderIdentityId ?? null,
           subscriptionTypeIds: row.send.subscriptionTypeIds ?? [],

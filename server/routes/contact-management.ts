@@ -4,7 +4,7 @@ import { db } from "../db";
 import { getRequestContext } from "../context";
 import { storage } from "../storage";
 import { marketingContacts, marketingContactSegments, hubspotConnections } from "@shared/schema";
-import { activeContact, savePerson, restorePerson, withContactIdentityLock } from "../services/contact-management";
+import { activeContact, savePerson, restorePerson, withContactIdentityLock, bulkUpdateMarketingContactStatus } from "../services/contact-management";
 import { contactChangeActor, setContactChangeActor } from "../services/contact-change-history";
 import { cleanAudience, previewAudience, previewPeople, type AudienceKind } from "../services/audience-cleanup";
 import { evaluateSegmentRules, type SegmentRule } from "../services/marketing-contact-service";
@@ -48,6 +48,23 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
     await admin(ctx.userId);
     const contact = await restorePerson(ctx.tenantDomain, req.params.id, req.body?.confirmName, await contactChangeActor(ctx.userId));
     res.json({ restored: true, contactId: contact.id });
+  }));
+  app.post("/api/marketing-contacts/bulk-marketing-status", route(async (req, res, ctx) => {
+    const ids = req.body?.contactIds;
+    const isMarketingContact = req.body?.isMarketingContact;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string")) {
+      return res.status(400).json({ error: "Select between 1 and 500 contacts." });
+    }
+    if (typeof isMarketingContact !== "boolean") {
+      return res.status(400).json({ error: "Choose whether to mark contacts as marketing or non-marketing." });
+    }
+    const result = await bulkUpdateMarketingContactStatus(
+      ctx.tenantDomain,
+      ids,
+      isMarketingContact,
+      await contactChangeActor(ctx.userId),
+    );
+    res.json({ ok: true, isMarketingContact, ...result });
   }));
   app.post("/api/marketing-contacts/selected-email-preview", route(async (req, res, ctx) => {
     const ids = req.body?.contactIds;

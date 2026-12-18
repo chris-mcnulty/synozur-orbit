@@ -924,6 +924,8 @@ function skippedRecipientReason(recipient: EmailSendRecipient) {
     hubspot_permission_unknown: "HubSpot email permission not confirmed",
     subscription_opt_out: "Unsubscribed from this email category",
     active_prospect: "Active sales prospect",
+    unengaged_contact: "Unengaged contact",
+    non_marketing_contact: "Non-marketing contact",
     bounce: "Previously bounced",
     bounced: "Previously bounced",
     spam: "Marked as spam",

@@ -163,4 +163,19 @@ describe("skipped recipient reporting", () => {
     expect((await screen.findByTestId("text-skipped-reason-r1")).textContent).toContain("Unsubscribed in HubSpot");
     expect(screen.getByTestId("text-skipped-reason-r2").textContent).toContain("Unsubscribed from this email category");
   });
+
+  it("shows readable labels for unengaged and non-marketing send-time exclusions", async () => {
+    const skippedSend = { ...emptySend, totalRecipients: 1, sentCount: 1, selectedRecipientCount: 3, skippedCount: 2 };
+    setup([skippedSend], {
+      ...skippedSend,
+      recipients: [
+        recipient("r1", "one@example.test"),
+        recipient("r2", "two@example.test", { status: "suppressed", suppressionReason: "unengaged_contact" }),
+        recipient("r3", "three@example.test", { status: "suppressed", suppressionReason: "non_marketing_contact" }),
+      ],
+    });
+    await openDetail();
+    expect((await screen.findByTestId("text-skipped-reason-r2")).textContent).toContain("Unengaged contact");
+    expect(screen.getByTestId("text-skipped-reason-r3").textContent).toContain("Non-marketing contact");
+  });
 });

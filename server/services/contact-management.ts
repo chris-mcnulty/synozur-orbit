@@ -1,4 +1,4 @@
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { marketingContacts, emailSuppressions, emailRecipients } from "@shared/schema";
 import { db } from "../db";
 import { z } from "zod";
@@ -88,6 +88,7 @@ export async function withContactIdentityLock<T>(tenant: string, fn: (tx: Parame
 export async function savePerson(tenant: string, id: string, input: {
   email: string | null; firstName: string | null; lastName: string | null;
   company: string | null; jobTitle: string | null; linkedinUrl: string | null; lifecycleStage: string;
+  isMarketingContact?: boolean;
 }, deleting = false, executor?: Parameters<Parameters<typeof db.transaction>[0]>[0], actor?: ContactChangeActor) {
   if (!deleting) validatePerson(input);
   const persist = async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
@@ -118,8 +119,20 @@ export async function savePerson(tenant: string, id: string, input: {
       )).limit(1);
       if (owner) throw Object.assign(new Error("This address is already associated with another contact."), { statusCode: 409 });
     }
+    const updateFields = deleting
+      ? {}
+      : {
+          email,
+          firstName: input.firstName,
+          lastName: input.lastName,
+          company: input.company,
+          jobTitle: input.jobTitle,
+          linkedinUrl: input.linkedinUrl,
+          lifecycleStage: input.lifecycleStage,
+          ...(typeof input.isMarketingContact === "boolean" ? { isMarketingContact: input.isMarketingContact } : {}),
+        };
     const [updated] = await tx.update(marketingContacts).set({
-      ...(deleting ? {} : { ...input, email }),
+      ...updateFields,
       metadata: { ...metadata, previousEmails: [...previousEmails],
         ...(current.email !== email ? { emailManuallyManaged: true } : {}),
         ...(deleting ? { deletedAt: new Date().toISOString() } : {}) },
@@ -150,4 +163,52 @@ export async function savePerson(tenant: string, id: string, input: {
     return updated;
   };
   return executor ? persist(executor) : withContactIdentityLock(tenant, persist);
+}
+
+/**
+ * Bulk-update Orbit's native marketing contact classification for active
+ * contacts. Runs under the tenant identity lock with trusted actor context so
+ * the PostgreSQL trigger records an atomic contact_change_history entry for
+ * every contact whose status actually changed. Never writes to HubSpot or
+ * modifies opt-out / hold state.
+ */
+export async function bulkUpdateMarketingContactStatus(
+  tenant: string,
+  contactIds: string[],
+  isMarketingContact: boolean,
+  actor: ContactChangeActor,
+): Promise<{ updated: number; unchanged: number; contactIds: string[] }> {
+  const uniqueIds = [...new Set(contactIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0))];
+  if (!uniqueIds.length || uniqueIds.length > 500) {
+    throw Object.assign(new Error("Select between 1 and 500 contacts."), { statusCode: 400 });
+  }
+  return withContactIdentityLock(tenant, async tx => {
+    await setContactChangeActor(tx, actor);
+    const existing = await tx
+      .select({ id: marketingContacts.id, isMarketingContact: marketingContacts.isMarketingContact })
+      .from(marketingContacts)
+      .where(and(
+        eq(marketingContacts.tenantDomain, tenant),
+        inArray(marketingContacts.id, uniqueIds),
+        activeContact,
+      ));
+    if (existing.length === 0) {
+      throw Object.assign(new Error("No active contacts found for the selected IDs."), { statusCode: 404 });
+    }
+    const changed = await tx
+      .update(marketingContacts)
+      .set({ isMarketingContact, updatedAt: new Date() })
+      .where(and(
+        eq(marketingContacts.tenantDomain, tenant),
+        inArray(marketingContacts.id, existing.map(c => c.id)),
+        activeContact,
+        ne(marketingContacts.isMarketingContact, isMarketingContact),
+      ))
+      .returning({ id: marketingContacts.id });
+    return {
+      updated: changed.length,
+      unchanged: existing.length - changed.length,
+      contactIds: changed.map(r => r.id),
+    };
+  });
 }
