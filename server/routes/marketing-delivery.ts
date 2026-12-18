@@ -2030,10 +2030,28 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     if ([listId, segmentId].some(id => id != null && (typeof id !== "string" || !id.trim() || id.length > 100))) {
       return res.status(400).json({ error: "Choose a valid audience." });
     }
-    if ([listId, segmentId, testRecipient, testRecipients].filter(v => v !== undefined && v !== null && v !== "").length !== 1) {
+    const explicitAudienceCount = [listId, segmentId, testRecipient, testRecipients]
+      .filter(v => v !== undefined && v !== null && v !== "").length;
+    if (explicitAudienceCount > 1) {
       return res.status(400).json({ error: "Choose exactly one audience: recipient list, segment, or test addresses." });
     }
     const isTest = testRecipients !== undefined || !!testRecipient;
+    const effectiveListId = explicitAudienceCount > 0
+      ? (typeof listId === "string" && listId.trim() ? listId.trim() : null)
+      : (email.recipientListId ?? null);
+    const effectiveSegmentId = explicitAudienceCount > 0
+      ? (typeof segmentId === "string" && segmentId.trim() ? segmentId.trim() : null)
+      : (email.marketingSegmentId ?? null);
+    if (!isTest && (!effectiveListId && !effectiveSegmentId)) {
+      return res.status(400).json({ error: "Choose exactly one audience: recipient list, segment, or test addresses." });
+    }
+    if (effectiveListId && effectiveSegmentId) {
+      return res.status(400).json({ error: "Choose exactly one audience: recipient list, segment, or test addresses." });
+    }
+    const effectiveSenderIdentityId = senderIdentityId !== undefined
+      ? (typeof senderIdentityId === "string" && senderIdentityId.trim() ? senderIdentityId.trim() : null)
+      : (email.senderIdentityId ?? null);
+
     const parsedTests = isTest ? testRecipientsSchema.safeParse(testRecipients ?? [testRecipient]) : null;
     if (parsedTests && !parsedTests.success) {
       return res.status(400).json({ error: "Enter between 1 and 10 valid test email addresses." });
@@ -2043,11 +2061,11 @@ export function registerMarketingDeliveryRoutes(app: Express) {
     }
 
     // Validate segmentId belongs to this tenant before dispatching.
-    if (segmentId && !testRecipient) {
+    if (effectiveSegmentId && !isTest) {
       const { marketingSegments } = await import("@shared/schema");
       const [seg] = await db.select({ id: marketingSegments.id })
         .from(marketingSegments)
-        .where(and(eq(marketingSegments.id, segmentId), eq(marketingSegments.tenantDomain, ctx.tenantDomain)));
+        .where(and(eq(marketingSegments.id, effectiveSegmentId), eq(marketingSegments.tenantDomain, ctx.tenantDomain)));
       if (!seg) return res.status(404).json({ error: "Segment not found" });
     }
 
@@ -2061,9 +2079,9 @@ export function registerMarketingDeliveryRoutes(app: Express) {
         status: email.status,
       });
     }
-    if (listId) {
+    if (effectiveListId && !isTest) {
       const [list] = await db.select({ id: emailRecipientLists.id }).from(emailRecipientLists).where(and(
-        eq(emailRecipientLists.id, listId), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
+        eq(emailRecipientLists.id, effectiveListId), eq(emailRecipientLists.tenantDomain, ctx.tenantDomain),
         sql`${emailRecipientLists.marketId} IS NOT DISTINCT FROM ${ctx.marketId}`,
       ));
       if (!list) return res.status(404).json({ error: "Recipient list not found in this workspace." });
@@ -2083,7 +2101,7 @@ export function registerMarketingDeliveryRoutes(app: Express) {
           testRecipient: address, createdBy: req.session.userId!, baseUrl: getBaseUrl(req),
           trackOpens: typeof trackOpens === "boolean" ? trackOpens : undefined,
           trackClicks: typeof trackClicks === "boolean" ? trackClicks : undefined,
-          senderIdentityId: typeof senderIdentityId === "string" ? senderIdentityId : null,
+          senderIdentityId: effectiveSenderIdentityId,
           subscriptionTypeIds: Array.isArray(subscriptionTypeIds) ? subscriptionTypeIds.filter((x: any) => typeof x === "string") : [],
         }));
         return res.status(201).json(result);
@@ -2092,8 +2110,8 @@ export function registerMarketingDeliveryRoutes(app: Express) {
         tenantDomain: ctx.tenantDomain,
         marketId: ctx.marketId,
         email,
-        listId: listId ?? null,
-        segmentId: segmentId ?? null,
+        listId: effectiveListId,
+        segmentId: effectiveSegmentId,
         testRecipient: parsedTests?.success ? parsedTests.data[0] : null,
         createdBy: req.session.userId!,
         baseUrl: getBaseUrl(req),
@@ -2101,7 +2119,7 @@ export function registerMarketingDeliveryRoutes(app: Express) {
         trackOpens: typeof trackOpens === "boolean" ? trackOpens : undefined,
         trackClicks: typeof trackClicks === "boolean" ? trackClicks : undefined,
         excludeActiveProspects: excludeActiveProspects === true,
-        senderIdentityId: typeof senderIdentityId === "string" ? senderIdentityId : null,
+        senderIdentityId: effectiveSenderIdentityId,
         subscriptionTypeIds: Array.isArray(subscriptionTypeIds) ? subscriptionTypeIds.filter((x: any) => typeof x === "string") : [],
       });
       res.status(201).json(result);

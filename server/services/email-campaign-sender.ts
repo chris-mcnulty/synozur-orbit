@@ -857,7 +857,10 @@ function baseSendValues(opts: DispatchSendOptions & { listId: string | null | un
 export async function dispatchEmailSend(opts: DispatchSendOptions): Promise<DispatchSendResult> {
   // Pin the workspace default at dispatch so a later default change cannot
   // change the sender on a queued campaign or its A/B cohorts.
-  const sender = await resolveEmailSenderIdentity(opts.tenantDomain, opts.senderIdentityId);
+  const requestedSenderId = opts.senderIdentityId !== undefined
+    ? opts.senderIdentityId
+    : opts.email.senderIdentityId;
+  const sender = await resolveEmailSenderIdentity(opts.tenantDomain, requestedSenderId);
   opts = { ...opts, senderIdentityId: sender?.id ?? null };
   const { tenantDomain, marketId, email, listId, segmentId, testRecipient, createdBy, baseUrl, scheduledAt } = opts;
 

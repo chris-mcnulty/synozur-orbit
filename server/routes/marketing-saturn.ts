@@ -123,6 +123,7 @@ import { ensureSocialCopyQuality, SocialCopyQualityError } from "../services/soc
 import { anglesForAccount, applyPlatformRules, buildFallbackVariants, buildSocialPostPrompt, extractJsonVariants, finalizeSocialCopy, getPlatformGuide, mergeCampaignHashtags, trackSocialPostLinks } from "../services/social-post-engine";
 import { registerCatalogRoutes } from "./marketing-catalog";
 import { registerNewsletterReadRoutes } from "./newsletter-management";
+import { validateDraftDeliveryTargets } from "../services/newsletter-management";
 import { canonicalCatalogUrl, mergeAssetTags, normalizeTopics } from "@shared/catalog";
 import { nonRotationPost } from "../services/catalog-rotation";
 
@@ -5347,7 +5348,12 @@ Structure your response using these exact delimiters:
   app.post("/api/email/saved", async (req, res) => {
     if (!await guardFeature(req, res, "emailNewsletters")) return;
     const ctx = await getRequestContext(req);
-    const { campaignId, subject, previewText, htmlBody, textBody, platform, tone, callToAction, recipientContext, subjectLineSuggestions, coachingTips, sourceAssetIds, scheduledAt, fontFamily } = req.body;
+    const {
+      campaignId, subject, previewText, htmlBody, textBody, platform, tone,
+      callToAction, recipientContext, subjectLineSuggestions, coachingTips,
+      sourceAssetIds, scheduledAt, fontFamily, label,
+      senderIdentityId, marketingSegmentId, recipientListId,
+    } = req.body;
     if (!subject?.trim() || (!htmlBody?.trim() && !textBody?.trim())) {
       return res.status(400).json({ error: "subject and either htmlBody or textBody are required" });
     }
@@ -5361,6 +5367,14 @@ Structure your response using these exact delimiters:
       if (!campaign) {
         return res.status(400).json({ error: "Campaign not found" });
       }
+    }
+    const deliveryCheck = await validateDraftDeliveryTargets(
+      ctx,
+      { senderIdentityId, marketingSegmentId, recipientListId },
+      "create",
+    );
+    if (!deliveryCheck.ok) {
+      return res.status(deliveryCheck.status).json({ error: deliveryCheck.error });
     }
     // Validate fontFamily against the curated list
     const resolvedFont = CURATED_EMAIL_FONTS.find(f => f.value === fontFamily)?.value ?? null;
@@ -5379,9 +5393,13 @@ Structure your response using these exact delimiters:
       textBody,
       subjectLineSuggestions: subjectLineSuggestions || null,
       coachingTips: coachingTips || null,
+      ...(label !== undefined ? { label: label || null } : {}),
       sourceAssetIds: Array.isArray(sourceAssetIds) && sourceAssetIds.length > 0 ? sourceAssetIds : null,
       scheduledAt: scheduledAt ? new Date(scheduledAt) : null,
       fontFamily: resolvedFont,
+      senderIdentityId: deliveryCheck.values.senderIdentityId ?? null,
+      marketingSegmentId: deliveryCheck.values.marketingSegmentId ?? null,
+      recipientListId: deliveryCheck.values.recipientListId ?? null,
       // Carry reusable section settings (About copy, blog/events descriptions
       // and links) forward from the most recently configured email so they
       // don't have to be retyped — item selections stay per-email.
@@ -5440,6 +5458,21 @@ Structure your response using these exact delimiters:
     if (sourceAssetIds !== undefined) updates.sourceAssetIds = Array.isArray(sourceAssetIds) && sourceAssetIds.length > 0 ? sourceAssetIds : null;
     if ("scheduledAt" in req.body) updates.scheduledAt = scheduledAt ? new Date(scheduledAt) : null;
     if (fontFamily !== undefined) updates.fontFamily = CURATED_EMAIL_FONTS.find(f => f.value === fontFamily)?.value ?? null;
+    if ("senderIdentityId" in req.body || "marketingSegmentId" in req.body || "recipientListId" in req.body) {
+      const deliveryCheck = await validateDraftDeliveryTargets(
+        ctx,
+        {
+          senderIdentityId: "senderIdentityId" in req.body ? req.body.senderIdentityId : undefined,
+          marketingSegmentId: "marketingSegmentId" in req.body ? req.body.marketingSegmentId : undefined,
+          recipientListId: "recipientListId" in req.body ? req.body.recipientListId : undefined,
+        },
+        "patch",
+      );
+      if (!deliveryCheck.ok) {
+        return res.status(deliveryCheck.status).json({ error: deliveryCheck.error });
+      }
+      Object.assign(updates, deliveryCheck.values);
+    }
     const [row] = await db.update(generatedEmails)
       .set(updates)
       .where(and(

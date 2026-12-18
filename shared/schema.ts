@@ -3622,6 +3622,10 @@ export const generatedEmails = pgTable("generated_emails", {
   fontFamily: text("font_family"),
   // Saved per-draft writing perspective; NULL inherits account/brand defaults.
   writingPerspective: text("writing_perspective").$type<import("./writing-perspective").WritingPerspective>(),
+  // Optional draft-level delivery defaults; NULL falls back to workspace default / send-time selection.
+  senderIdentityId: varchar("sender_identity_id").references((): AnyPgColumn => emailSenderIdentities.id, { onDelete: "set null" }),
+  marketingSegmentId: varchar("marketing_segment_id").references((): AnyPgColumn => marketingSegments.id, { onDelete: "set null" }),
+  recipientListId: varchar("recipient_list_id").references((): AnyPgColumn => emailRecipientLists.id, { onDelete: "set null" }),
   createdBy: varchar("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),

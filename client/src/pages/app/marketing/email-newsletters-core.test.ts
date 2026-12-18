@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSavedNewsletterSearchParams,
+  deriveEditDeliveryDefaults,
+  deriveSendDialogDefaults,
+  formatDateTimeLocalInput,
   fetchSavedNewsletterDetailForContext,
   isCurrentDeliveryConfirmation,
   type DeliveryConfirmation,
@@ -97,5 +100,92 @@ describe("bulk delivery confirmation freshness", () => {
       },
     )).rejects.toThrow("Workspace context changed");
     expect(requested).toBe(false);
+  });
+});
+
+describe("send dialog pre-population from draft defaults", () => {
+  const now = new Date("2026-06-15T12:00:00Z");
+
+  it("selects Audience mode, pre-fills sender and future scheduled date", () => {
+    const future = new Date("2026-06-20T15:30:00Z");
+    const result = deriveSendDialogDefaults({
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-42",
+      recipientListId: null,
+      scheduledAt: future.toISOString(),
+    }, now);
+
+    expect(result).toEqual({
+      sendMode: "segment",
+      sendSegmentId: "seg-42",
+      sendListId: "",
+      sendSenderIdentityId: "sender-1",
+      sendScheduleAt: formatDateTimeLocalInput(future),
+    });
+  });
+
+  it("selects Recipient list mode when draft targets a list and ignores past scheduledAt", () => {
+    const result = deriveSendDialogDefaults({
+      senderIdentityId: "sender-2",
+      marketingSegmentId: null,
+      recipientListId: "list-9",
+      scheduledAt: "2026-06-01T09:00:00Z",
+    }, now);
+
+    expect(result).toEqual({
+      sendMode: "list",
+      sendSegmentId: "",
+      sendListId: "list-9",
+      sendSenderIdentityId: "sender-2",
+      sendScheduleAt: "",
+    });
+  });
+
+  it("defaults to Test mode when no audience is saved, while preserving saved sender", () => {
+    const result = deriveSendDialogDefaults({
+      senderIdentityId: "sender-3",
+      marketingSegmentId: null,
+      recipientListId: null,
+      scheduledAt: null,
+    }, now);
+
+    expect(result).toEqual({
+      sendMode: "test",
+      sendSegmentId: "",
+      sendListId: "",
+      sendSenderIdentityId: "sender-3",
+      sendScheduleAt: "",
+    });
+  });
+
+  it("maps draft delivery fields into Edit Email defaults", () => {
+    expect(deriveEditDeliveryDefaults({
+      senderIdentityId: "sender-1",
+      marketingSegmentId: "seg-1",
+      recipientListId: null,
+    })).toEqual({
+      senderIdentityId: "sender-1",
+      audienceType: "segment",
+      marketingSegmentId: "seg-1",
+      recipientListId: "",
+    });
+
+    expect(deriveEditDeliveryDefaults({
+      senderIdentityId: null,
+      marketingSegmentId: null,
+      recipientListId: "list-1",
+    })).toEqual({
+      senderIdentityId: "",
+      audienceType: "list",
+      marketingSegmentId: "",
+      recipientListId: "list-1",
+    });
+
+    expect(deriveEditDeliveryDefaults({})).toEqual({
+      senderIdentityId: "",
+      audienceType: "none",
+      marketingSegmentId: "",
+      recipientListId: "",
+    });
   });
 });

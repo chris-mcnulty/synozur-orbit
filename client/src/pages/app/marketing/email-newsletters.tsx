@@ -61,6 +61,8 @@ import { uniqueRecipientEmails } from "@/lib/email-recipients";
 import { selectedContactIdsSchema, testRecipientsSchema } from "@shared/audience-selection";
 import {
   buildSavedNewsletterSearchParams,
+  deriveEditDeliveryDefaults,
+  deriveSendDialogDefaults,
   fetchSavedNewsletterDetailForContext,
   isCurrentDeliveryConfirmation,
   type DeliveryConfirmation,
@@ -168,6 +170,13 @@ interface SavedEmailSummary {
   stage?: string;
   callToAction?: string | null;
   recipientContext?: string | null;
+  senderIdentityId?: string | null;
+  senderIdentityName?: string | null;
+  senderIdentityEmail?: string | null;
+  marketingSegmentId?: string | null;
+  marketingSegmentName?: string | null;
+  recipientListId?: string | null;
+  recipientListName?: string | null;
 }
 
 interface SavedEmail extends SavedEmailSummary {
@@ -561,6 +570,10 @@ export default function EmailNewslettersPage() {
   const [editFontFamily, setEditFontFamily] = useState<string>("Arial");
   const [editSourceAssetIds, setEditSourceAssetIds] = useState<string[]>([]);
   const [editAssetSearch, setEditAssetSearch] = useState("");
+  const [editSenderIdentityId, setEditSenderIdentityId] = useState<string>("");
+  const [editAudienceType, setEditAudienceType] = useState<"none" | "segment" | "list">("none");
+  const [editMarketingSegmentId, setEditMarketingSegmentId] = useState<string>("");
+  const [editRecipientListId, setEditRecipientListId] = useState<string>("");
   const [editMode, setEditMode] = useState<"visual" | "source">("visual");
   const editableRef = useRef<HTMLDivElement>(null);
   // Typing in the visual editor does not update editBody (that would re-inject
@@ -912,7 +925,7 @@ export default function EmailNewslettersPage() {
   });
 
   const sendEmailMutation = useMutation({
-    mutationFn: async ({ emailId, listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds, context }: { emailId: string; listId?: string; segmentId?: string; testRecipient?: string; testRecipients?: string[]; scheduledAt?: string; trackOpens?: boolean; trackClicks?: boolean; excludeActiveProspects?: boolean; senderIdentityId?: string; subscriptionTypeIds?: string[]; context: string }) => {
+    mutationFn: async ({ emailId, listId, segmentId, testRecipient, testRecipients, scheduledAt, trackOpens, trackClicks, excludeActiveProspects, senderIdentityId, subscriptionTypeIds, context }: { emailId: string; listId?: string; segmentId?: string; testRecipient?: string; testRecipients?: string[]; scheduledAt?: string; trackOpens?: boolean; trackClicks?: boolean; excludeActiveProspects?: boolean; senderIdentityId?: string | null; subscriptionTypeIds?: string[]; context: string }) => {
       return fetchJsonForContext(`/api/generated-emails/${emailId}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -926,7 +939,7 @@ export default function EmailNewslettersPage() {
           trackOpens,
           trackClicks,
           excludeActiveProspects,
-          senderIdentityId: senderIdentityId || undefined,
+          senderIdentityId: senderIdentityId === null ? null : (senderIdentityId || undefined),
           subscriptionTypeIds: subscriptionTypeIds?.length ? subscriptionTypeIds : undefined,
         }),
       }, context);
@@ -1231,8 +1244,15 @@ export default function EmailNewslettersPage() {
   };
 
   const updateEmailMutation = useMutation({
-    mutationFn: async ({ emailId, subject, body, isHtml, sourceAssetIds, fontFamily, context }: { emailId: string; subject: string; body: string; isHtml: boolean; sourceAssetIds: string[]; fontFamily?: string | null; context: string }) => {
-      const payload: Record<string, unknown> = { subject, sourceAssetIds, fontFamily: fontFamily || null };
+    mutationFn: async ({ emailId, subject, body, isHtml, sourceAssetIds, fontFamily, senderIdentityId, marketingSegmentId, recipientListId, context }: { emailId: string; subject: string; body: string; isHtml: boolean; sourceAssetIds: string[]; fontFamily?: string | null; senderIdentityId?: string | null; marketingSegmentId?: string | null; recipientListId?: string | null; context: string }) => {
+      const payload: Record<string, unknown> = {
+        subject,
+        sourceAssetIds,
+        fontFamily: fontFamily || null,
+        senderIdentityId: senderIdentityId || null,
+        marketingSegmentId: marketingSegmentId || null,
+        recipientListId: recipientListId || null,
+      };
       if (isHtml) {
         const stack = effectiveFontList.find(font => font.value === fontFamily)?.stack || EMAIL_FONT_STACK;
         payload.htmlBody = normalizeFontFamily(body, stack);
@@ -1368,6 +1388,11 @@ export default function EmailNewslettersPage() {
         setEditFontFamily(saved.fontFamily || "Arial");
         setEditSourceAssetIds(Array.isArray(saved.sourceAssetIds) ? saved.sourceAssetIds : []);
         setEditAssetSearch("");
+        const delivery = deriveEditDeliveryDefaults(saved);
+        setEditSenderIdentityId(delivery.senderIdentityId);
+        setEditAudienceType(delivery.audienceType);
+        setEditMarketingSegmentId(delivery.marketingSegmentId);
+        setEditRecipientListId(delivery.recipientListId);
         toast({ title: "Email saved", description: "Add sections like case studies and upcoming events below." });
       } else {
         toast({ title: "Email saved" });
@@ -1448,6 +1473,10 @@ export default function EmailNewslettersPage() {
           subjectLineSuggestions: email.subjectLineSuggestions,
           coachingTips: email.coachingTips,
           sourceAssetIds: Array.isArray(email.sourceAssetIds) && email.sourceAssetIds.length > 0 ? email.sourceAssetIds : undefined,
+          fontFamily: email.fontFamily || undefined,
+          senderIdentityId: email.senderIdentityId ?? null,
+          marketingSegmentId: email.marketingSegmentId ?? null,
+          recipientListId: email.recipientListId ?? null,
           scheduledAt,
         }),
       }, context);
@@ -2079,6 +2108,21 @@ export default function EmailNewslettersPage() {
                             <span>Based on {email.sourceAssetIds.length} asset{email.sourceAssetIds.length !== 1 ? "s" : ""}</span>
                           </Badge>
                         )}
+                        {email.senderIdentityId && (email.senderIdentityName || email.senderIdentityEmail) && (
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground gap-1" data-testid={`badge-sender-${email.id}`}>
+                            <span>From: {email.senderIdentityName || email.senderIdentityEmail}</span>
+                          </Badge>
+                        )}
+                        {email.marketingSegmentId && email.marketingSegmentName && (
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground gap-1" data-testid={`badge-audience-${email.id}`}>
+                            <span>Audience: {email.marketingSegmentName}</span>
+                          </Badge>
+                        )}
+                        {!email.marketingSegmentId && email.recipientListId && email.recipientListName && (
+                          <Badge variant="outline" className="text-[10px] text-muted-foreground gap-1" data-testid={`badge-audience-${email.id}`}>
+                            <span>List: {email.recipientListName}</span>
+                          </Badge>
+                        )}
                         {email.status === "sent" && email.sentAt && (
                           <Badge variant="outline" className="text-[10px] text-green-700 border-green-400 bg-green-50 dark:bg-green-950/30 dark:text-green-400 dark:border-green-700 gap-1" data-testid={`badge-sent-${email.id}`}>
                             <CheckCircle className="w-2.5 h-2.5" />
@@ -2217,11 +2261,15 @@ export default function EmailNewslettersPage() {
                             setPickedTestContacts([]);
                             setPickedTestAddresses([]);
                             setSendTestRecipient("");
+                            setSendHubspotListId("");
                             setSendResultRows([]);
+                            const defaults = deriveSendDialogDefaults(full);
                             setSendDialogEmail(full);
-                            setSendMode("test");
-                            setSendListId("");
-                            setSendTestRecipient("");
+                            setSendMode(defaults.sendMode);
+                            setSendSegmentId(defaults.sendSegmentId);
+                            setSendListId(defaults.sendListId);
+                            setSendSenderIdentityId(defaults.sendSenderIdentityId);
+                            setSendScheduleAt(defaults.sendScheduleAt);
                             } catch (error) {
                               if (isActionContextCurrent(context)) toast({ title: "Could not prepare newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
                             }
@@ -2287,6 +2335,11 @@ export default function EmailNewslettersPage() {
                             setEditFontFamily(full.fontFamily || "Arial");
                             setEditSourceAssetIds(Array.isArray(full.sourceAssetIds) ? full.sourceAssetIds : []);
                             setEditAssetSearch("");
+                            const delivery = deriveEditDeliveryDefaults(full);
+                            setEditSenderIdentityId(delivery.senderIdentityId);
+                            setEditAudienceType(delivery.audienceType);
+                            setEditMarketingSegmentId(delivery.marketingSegmentId);
+                            setEditRecipientListId(delivery.recipientListId);
                             setAbEnabled(full.abTestEnabled ?? false);
                             setAbSplit(full.abTestSplit ?? 20);
                             setAbMetric((full.abWinnerMetric ?? "open_rate") as "open_rate" | "click_rate");
@@ -2763,6 +2816,116 @@ export default function EmailNewslettersPage() {
                 </Collapsible>
               </div>
 
+              {/* Delivery defaults: Sender & Audience */}
+              {directDeliveryEnabled && (
+                <div className="space-y-3 border-t pt-4" data-testid="edit-delivery-defaults-section">
+                  <div>
+                    <p className="text-sm font-medium">Delivery Defaults</p>
+                    <p className="text-xs text-muted-foreground">Pre-configure who this email is from and who it targets. Pre-fills Send email and carries over when rescheduled.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-sender-identity">Sender</Label>
+                    <select
+                      id="edit-sender-identity"
+                      className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                      value={editSenderIdentityId}
+                      onChange={e => setEditSenderIdentityId(e.target.value)}
+                      data-testid="select-edit-sender-identity"
+                    >
+                      <option value="">
+                        {defaultSenderIdentity
+                          ? `Workspace default — ${defaultSenderIdentity.name} <${defaultSenderIdentity.email}>`
+                          : "Workspace default (SendGrid account sender)"}
+                      </option>
+                      {senderIdentities.map(si => (
+                        <option key={si.id} value={si.id}>
+                          {si.name} &lt;{si.email}&gt;{si.isDefault ? " (default)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Target Audience</Label>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant={editAudienceType === "none" ? "default" : "outline"}
+                        size="sm"
+                        className="flex-1"
+                        onClick={() => {
+                          setEditAudienceType("none");
+                          setEditMarketingSegmentId("");
+                          setEditRecipientListId("");
+                        }}
+                        data-testid="button-edit-audience-none"
+                      >
+                        None
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={editAudienceType === "segment" ? "default" : "outline"}
+                        size="sm"
+                        className="flex-1"
+                        onClick={() => {
+                          setEditAudienceType("segment");
+                          setEditRecipientListId("");
+                        }}
+                        data-testid="button-edit-audience-segment"
+                      >
+                        Audience
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={editAudienceType === "list" ? "default" : "outline"}
+                        size="sm"
+                        className="flex-1"
+                        onClick={() => {
+                          setEditAudienceType("list");
+                          setEditMarketingSegmentId("");
+                        }}
+                        data-testid="button-edit-audience-list"
+                      >
+                        Recipient list
+                      </Button>
+                    </div>
+                    {editAudienceType === "segment" && (
+                      <AudienceSelect
+                        value={editMarketingSegmentId}
+                        onChange={setEditMarketingSegmentId}
+                        enabled={isAllowed && !directDeliveryFlagLoading && directDeliveryEnabled}
+                        label="Saved audience"
+                        id="edit-audience-select"
+                        testId="select-edit-audience"
+                      />
+                    )}
+                    {editAudienceType === "list" && (
+                      <div className="space-y-1">
+                        <Label htmlFor="edit-recipient-list">Recipient list</Label>
+                        {recipientLists.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            No recipient lists yet. Manage lists in{" "}
+                            <a href={audiencesHref()} className="underline">Audiences &amp; Consent</a>.
+                          </p>
+                        ) : (
+                          <Select value={editRecipientListId} onValueChange={setEditRecipientListId}>
+                            <SelectTrigger id="edit-recipient-list" data-testid="select-edit-recipient-list">
+                              <SelectValue placeholder="Choose a recipient list..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {recipientLists.map(l => (
+                                <SelectItem key={l.id} value={l.id}>
+                                  {l.name} ({l.recipientCount})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <Button
                 className="w-full"
                 disabled={!editSubject.trim() || updateEmailMutation.isPending}
@@ -2779,6 +2942,9 @@ export default function EmailNewslettersPage() {
                       isHtml: editingEmail.platform === "hubspot-marketing",
                       sourceAssetIds: editSourceAssetIds,
                       fontFamily: editFontFamily || null,
+                      senderIdentityId: editSenderIdentityId || null,
+                      marketingSegmentId: editAudienceType === "segment" && editMarketingSegmentId ? editMarketingSegmentId : null,
+                      recipientListId: editAudienceType === "list" && editRecipientListId ? editRecipientListId : null,
                       context: captureActionContext(),
                     });
                   }
@@ -3550,7 +3716,7 @@ export default function EmailNewslettersPage() {
                       trackOpens: isBulk ? sendTrackOpens : undefined,
                       trackClicks: isBulk ? sendTrackClicks : undefined,
                       excludeActiveProspects: isBulk ? sendExcludeActiveProspects : undefined,
-                      senderIdentityId: sendSenderIdentityId || defaultSenderIdentity?.id || undefined,
+                      senderIdentityId: sendSenderIdentityId || defaultSenderIdentity?.id || null,
                       subscriptionTypeIds: isBulk ? sendSubscriptionTypeIds : undefined,
                       context: sendContextAtStart,
                     });
@@ -3756,6 +3922,11 @@ export default function EmailNewslettersPage() {
                       setEditFontFamily(full.fontFamily || "Arial");
                       setEditSourceAssetIds(Array.isArray(full.sourceAssetIds) ? full.sourceAssetIds : []);
                       setEditAssetSearch("");
+                      const delivery = deriveEditDeliveryDefaults(full);
+                      setEditSenderIdentityId(delivery.senderIdentityId);
+                      setEditAudienceType(delivery.audienceType);
+                      setEditMarketingSegmentId(delivery.marketingSegmentId);
+                      setEditRecipientListId(delivery.recipientListId);
                       setViewingEmail(null);
                       } catch (error) {
                         if (isActionContextCurrent(context)) toast({ title: "Could not open newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });

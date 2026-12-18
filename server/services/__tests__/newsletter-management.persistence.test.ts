@@ -84,4 +84,73 @@ describe.skipIf(!process.env.DATABASE_URL)("multi-year newsletter management in 
   ])("rejects invalid management filters %j", async filters => {
     await expect(listSavedNewsletters(scope, filters)).rejects.toThrow();
   });
+
+  it("resolves saved sender and audience display names and clears references safely on delete", async () => {
+    await client.query(`
+      CREATE TEMP TABLE email_sender_identities (LIKE public.email_sender_identities INCLUDING DEFAULTS);
+      CREATE TEMP TABLE marketing_segments (LIKE public.marketing_segments INCLUDING DEFAULTS);
+      CREATE TEMP TABLE email_recipient_lists (LIKE public.email_recipient_lists INCLUDING DEFAULTS);
+      ALTER TABLE email_sender_identities ADD PRIMARY KEY (id);
+      ALTER TABLE marketing_segments ADD PRIMARY KEY (id);
+      ALTER TABLE email_recipient_lists ADD PRIMARY KEY (id);
+      ALTER TABLE generated_emails ADD CONSTRAINT tmp_ge_sender_fk FOREIGN KEY (sender_identity_id) REFERENCES email_sender_identities(id) ON DELETE SET NULL;
+      ALTER TABLE generated_emails ADD CONSTRAINT tmp_ge_seg_fk FOREIGN KEY (marketing_segment_id) REFERENCES marketing_segments(id) ON DELETE SET NULL;
+      ALTER TABLE generated_emails ADD CONSTRAINT tmp_ge_list_fk FOREIGN KEY (recipient_list_id) REFERENCES email_recipient_lists(id) ON DELETE SET NULL;
+      ALTER TABLE generated_emails ADD CONSTRAINT tmp_ge_excl_chk CHECK (NOT (marketing_segment_id IS NOT NULL AND recipient_list_id IS NOT NULL));
+
+      INSERT INTO email_sender_identities(id, tenant_domain, name, email)
+        VALUES('sender-a', 'newsletter.example.test', 'Marketing Team', 'marketing@newsletter.example.test');
+      INSERT INTO marketing_segments(id, tenant_domain, name, created_by)
+        VALUES('seg-a', 'newsletter.example.test', 'Enterprise Buyers', 'fixture');
+      INSERT INTO email_recipient_lists(id, tenant_domain, market_id, name, created_by)
+        VALUES('list-a', 'newsletter.example.test', 'market-a', 'VIP List', 'fixture');
+
+      INSERT INTO generated_emails(id, tenant_domain, market_id, subject, html_body, created_by, status, sender_identity_id, marketing_segment_id, created_at)
+        VALUES('with-seg', 'newsletter.example.test', 'market-a', 'With Segment', '<p>Hi</p>', 'fixture', 'draft', 'sender-a', 'seg-a', '2035-01-01');
+      INSERT INTO generated_emails(id, tenant_domain, market_id, subject, html_body, created_by, status, recipient_list_id, created_at)
+        VALUES('with-list', 'newsletter.example.test', 'market-a', 'With List', '<p>Hi</p>', 'fixture', 'draft', 'list-a', '2035-01-02');
+    `);
+
+    const page = await listSavedNewsletters(scope, { page: 1, pageSize: 5 });
+    const segItem = page.items.find(item => item.id === "with-seg");
+    const listItem = page.items.find(item => item.id === "with-list");
+    expect(segItem).toMatchObject({
+      senderIdentityId: "sender-a",
+      senderIdentityName: "Marketing Team",
+      senderIdentityEmail: "marketing@newsletter.example.test",
+      marketingSegmentId: "seg-a",
+      marketingSegmentName: "Enterprise Buyers",
+      recipientListId: null,
+      recipientListName: null,
+    });
+    expect(listItem).toMatchObject({
+      senderIdentityId: null,
+      marketingSegmentId: null,
+      recipientListId: "list-a",
+      recipientListName: "VIP List",
+    });
+
+    const detail = await getSavedNewsletter(scope, "with-seg");
+    expect(detail).toMatchObject({
+      senderIdentityId: "sender-a",
+      senderIdentityName: "Marketing Team",
+      marketingSegmentId: "seg-a",
+      marketingSegmentName: "Enterprise Buyers",
+    });
+
+    // Mutual exclusivity CHECK constraint rejects setting both columns at DB layer
+    await expect(client.query(
+      `UPDATE generated_emails SET recipient_list_id = 'list-a' WHERE id = 'with-seg'`,
+    )).rejects.toThrow(/tmp_ge_excl_chk/);
+
+    // Deleting referenced sender & segment safely sets draft columns to NULL
+    await client.query(`DELETE FROM email_sender_identities WHERE id = 'sender-a'`);
+    await client.query(`DELETE FROM marketing_segments WHERE id = 'seg-a'`);
+    const afterDelete = await getSavedNewsletter(scope, "with-seg");
+    expect(afterDelete).toBeDefined();
+    expect(afterDelete?.senderIdentityId).toBeNull();
+    expect(afterDelete?.senderIdentityName).toBeNull();
+    expect(afterDelete?.marketingSegmentId).toBeNull();
+    expect(afterDelete?.marketingSegmentName).toBeNull();
+  });
 });

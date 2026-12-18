@@ -62,3 +62,75 @@ export async function fetchSavedNewsletterDetailForContext<T = unknown>(
   }
   return result as T;
 }
+
+export interface DraftDeliveryFields {
+  senderIdentityId?: string | null;
+  marketingSegmentId?: string | null;
+  recipientListId?: string | null;
+  scheduledAt?: string | null;
+}
+
+export interface SendDialogDefaults {
+  sendMode: "list" | "segment" | "test";
+  sendSegmentId: string;
+  sendListId: string;
+  sendSenderIdentityId: string;
+  sendScheduleAt: string;
+}
+
+export function formatDateTimeLocalInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function deriveSendDialogDefaults(
+  email: DraftDeliveryFields,
+  now: Date = new Date(),
+): SendDialogDefaults {
+  const sendSegmentId = email.marketingSegmentId?.trim() || "";
+  const sendListId = !sendSegmentId ? (email.recipientListId?.trim() || "") : "";
+  const sendMode: "list" | "segment" | "test" = sendSegmentId
+    ? "segment"
+    : sendListId
+      ? "list"
+      : "test";
+
+  let sendScheduleAt = "";
+  if (email.scheduledAt) {
+    const parsed = new Date(email.scheduledAt);
+    if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > now.getTime()) {
+      sendScheduleAt = formatDateTimeLocalInput(parsed);
+    }
+  }
+
+  return {
+    sendMode,
+    sendSegmentId,
+    sendListId,
+    sendSenderIdentityId: email.senderIdentityId?.trim() || "",
+    sendScheduleAt,
+  };
+}
+
+export interface EditDeliveryDefaults {
+  senderIdentityId: string;
+  audienceType: "none" | "segment" | "list";
+  marketingSegmentId: string;
+  recipientListId: string;
+}
+
+export function deriveEditDeliveryDefaults(email: DraftDeliveryFields): EditDeliveryDefaults {
+  const marketingSegmentId = email.marketingSegmentId?.trim() || "";
+  const recipientListId = !marketingSegmentId ? (email.recipientListId?.trim() || "") : "";
+  const audienceType: "none" | "segment" | "list" = marketingSegmentId
+    ? "segment"
+    : recipientListId
+      ? "list"
+      : "none";
+  return {
+    senderIdentityId: email.senderIdentityId?.trim() || "",
+    audienceType,
+    marketingSegmentId,
+    recipientListId,
+  };
+}
