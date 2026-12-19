@@ -51,6 +51,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
+import { useOptionalUser } from "@/lib/userContext";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useFeatureFlag, useFeatureFlagWithLoading } from "@/hooks/useFeatureFlag";
 import { useSearch, useLocation } from "wouter";
@@ -525,6 +526,7 @@ const EMAIL_STATUS_FILTER_KEY = "orbit:email-newsletters:statusFilter";
 
 // hint: Logic changed on both sides. Requires understanding intent of each change.
 export default function EmailNewslettersPage() {
+  const currentUser = useOptionalUser();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
@@ -3301,6 +3303,7 @@ export default function EmailNewslettersPage() {
                     onSelectedContactsChange={setPickedTestContacts}
                     typedEmails={pickedTestAddresses}
                     onTypedEmailsChange={setPickedTestAddresses}
+                    selfEmail={currentUser?.email ?? null}
                   />
                   <div className="space-y-1 pt-2">
                     <Label htmlFor="input-test-recipient">Single test address (optional)</Label>

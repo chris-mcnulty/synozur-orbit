@@ -105,6 +105,63 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
       ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ${offset}`);
     res.json({ entries: result.rows.slice(0, 50), nextOffset: result.rows.length > 50 ? offset + 50 : null });
   }));
+  app.get("/api/marketing-contacts/:id/email-status", route(async (req, res, ctx) => {
+    const contact = await person(ctx.tenantDomain, req.params.id);
+    const email = contact.email?.trim().toLowerCase() ?? null;
+    const suppressionsResult = email
+      ? await db.execute(sql`SELECT id, email, reason, source, notes, created_at AS "createdAt"
+          FROM email_suppressions
+          WHERE tenant_domain=${ctx.tenantDomain} AND lower(email)=${email}
+          ORDER BY created_at DESC`)
+      : { rows: [] };
+    const subsResult = await db.execute(sql`SELECT t.id, t.name, t.is_transactional AS "isTransactional",
+        p.opted_out_at AS "optedOutAt", p.source
+      FROM email_subscription_types t
+      LEFT JOIN email_subscription_preferences p
+        ON p.subscription_type_id = t.id
+        AND p.tenant_domain = t.tenant_domain
+        AND ${email ? sql`lower(p.email) = ${email}` : sql`false`}
+      WHERE t.tenant_domain=${ctx.tenantDomain} AND t.is_enabled = true
+      ORDER BY t.sort_order ASC, t.name ASC`);
+    res.json({
+      email,
+      emailOptOut: Boolean(contact.emailOptOut),
+      emailOptOutSource: contact.emailOptOutSource ?? null,
+      emailOptOutAt: contact.emailOptOutAt ?? null,
+      suppressions: suppressionsResult.rows,
+      subscriptions: (subsResult.rows as any[]).map(r => ({
+        id: r.id,
+        name: r.name,
+        isTransactional: Boolean(r.isTransactional),
+        status: r.optedOutAt ? "opted_out" : "subscribed",
+        optedOutAt: r.optedOutAt ?? null,
+      })),
+    });
+  }));
+  app.delete("/api/marketing-contacts/:id/suppressions/:suppressionId", route(async (req, res, ctx) => {
+    await admin(ctx.userId);
+    const contact = await person(ctx.tenantDomain, req.params.id);
+    const email = contact.email?.trim().toLowerCase();
+    if (!email) return res.status(400).json({ error: "Contact has no email address." });
+    const removed = await db.transaction(async tx => {
+      const deleted = await tx.execute(sql`DELETE FROM email_suppressions
+        WHERE id=${req.params.suppressionId} AND tenant_domain=${ctx.tenantDomain} AND lower(email)=${email}
+        RETURNING id, reason, source`);
+      if (!deleted.rows.length) return null;
+      const row = deleted.rows[0] as { id: string; reason: string; source: string | null };
+      const actor = await contactChangeActor(ctx.userId);
+      await tx.execute(sql`INSERT INTO contact_change_history(tenant_domain, contact_id, actor_id, actor_name, origin, action, changed_fields)
+        VALUES (${ctx.tenantDomain}, ${contact.id}, ${actor.id}, ${actor.name}, 'ui', 'suppression_removed',
+          ${JSON.stringify({ suppressionId: row.id, reason: row.reason, source: row.source })}::jsonb)`);
+      await tx.execute(sql`INSERT INTO marketing_audit_log(tenant_domain, user_id, action, entity_type, entity_id, status, message, details)
+        VALUES (${ctx.tenantDomain}, ${ctx.userId}, 'email_suppression_removed', 'marketing_contact', ${contact.id}, 'ok',
+          ${`Removed ${row.reason} send block for ${email}`},
+          ${JSON.stringify({ email, suppressionId: row.id, reason: row.reason, source: row.source })}::jsonb)`);
+      return row;
+    });
+    if (!removed) return res.status(404).json({ error: "Send block not found for this contact." });
+    res.json({ removed: true, id: removed.id });
+  }));
   app.get("/api/marketing-contacts/:id/notes", route(async (req, res, ctx) => {
     await person(ctx.tenantDomain, req.params.id);
     const result = await db.execute(sql`SELECT id,body,author_name AS "authorName",author_id AS "authorId",

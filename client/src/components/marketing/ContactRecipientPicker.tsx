@@ -29,6 +29,7 @@ interface ContactRecipientPickerProps {
   typedEmails?: string[];
   onTypedEmailsChange?: (emails: string[]) => void;
   onSelectedContactsChange?: (contacts: MarketingContact[]) => void;
+  selfEmail?: string | null;
   className?: string;
 }
 
@@ -48,6 +49,7 @@ export default function ContactRecipientPicker({
   typedEmails = [],
   onTypedEmailsChange,
   onSelectedContactsChange,
+  selfEmail: selfEmailProp,
   className = "",
 }: ContactRecipientPickerProps) {
   const [search, setSearch] = useState("");
@@ -135,11 +137,34 @@ export default function ContactRecipientPicker({
   const recipientEmails = uniqueRecipientEmails([...typedEmails, ...selectedRecords.filter(item => selectedSet.has(item.id)).map(item => item.email)]);
   const recipientCount = recipientEmails.length;
   const emailLimit = uniqueRecipientEmails([...recipientEmails, ...parsedDraft.emails]).length > 10;
+  const selfEmail = normalizeRecipientEmail(selfEmailProp);
+  const canAddSelf = mode === "test" && !!selfEmail && !recipientEmails.includes(selfEmail) && recipientCount < 10;
+  const searchedEmail = mode === "test" && EMAIL_RE.test(search.trim().toLowerCase()) ? search.trim().toLowerCase() : null;
+  const canAddSearchedEmail = !!searchedEmail && !recipientEmails.includes(searchedEmail) && recipientCount < 10;
+  const addDirectTestEmail = (email: string) => {
+    const next = uniqueRecipientEmails([...typedEmails, email]);
+    if (uniqueRecipientEmails([...next, ...selectedRecordsRef.current.map(item => item.email)]).length > 10) return;
+    onTypedEmailsChange?.(next);
+  };
 
   return (
     <section className={`space-y-3 ${className}`} aria-label="Choose email recipients">
       <div className="rounded-md border border-border/80 bg-muted/25 p-3">
-        <p className="text-sm font-medium">{mode === "campaign" ? "Campaign audience" : "Test recipients"}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium">{mode === "campaign" ? "Campaign audience" : "Test recipients"}</p>
+          {canAddSelf && selfEmail && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={() => addDirectTestEmail(selfEmail)}
+              data-testid="button-add-self-test-recipient"
+            >
+              Add myself ({selfEmail})
+            </Button>
+          )}
+        </div>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
           {mode === "campaign"
             ? "Choose tenant contacts. They will be saved as a static audience and sent through the campaign audience path."
@@ -160,8 +185,19 @@ export default function ContactRecipientPicker({
           </AlertDescription>
         </Alert>
       ) : contacts.length === 0 ? (
-        <div className="rounded-md border border-dashed px-4 py-7 text-center text-sm text-muted-foreground">
-          {search ? "No tenant contacts match this search." : "No contacts are available in this tenant."}
+        <div className="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground space-y-2">
+          <p>{search ? "No tenant contacts match this search." : "No contacts are available in this tenant."}</p>
+          {canAddSearchedEmail && searchedEmail && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => { addDirectTestEmail(searchedEmail); setSearch(""); }}
+              data-testid="button-add-searched-test-email"
+            >
+              Add {searchedEmail} as test recipient
+            </Button>
+          )}
         </div>
       ) : (
         <div className="divide-y rounded-md border">

@@ -1745,6 +1745,11 @@ export default function ContactsPage() {
         open={contactEditorOpen}
         contact={editingContact}
         onClose={() => setContactEditorOpen(false)}
+        onViewDetails={editingContact ? () => {
+          const target = editingContact;
+          setContactEditorOpen(false);
+          setSelectedContact(target);
+        } : undefined}
         onSaved={(contactId) => {
           refreshContacts();
           if (selectedContact?.id === contactId) {
@@ -1967,11 +1972,13 @@ function ContactEditorDialog({
   open,
   contact,
   onClose,
+  onViewDetails,
   onSaved,
 }: {
   open: boolean;
   contact: MarketingContact | null;
   onClose: () => void;
+  onViewDetails?: () => void;
   onSaved: (contactId: string) => void;
 }) {
   const { toast } = useToast();
@@ -2048,6 +2055,14 @@ function ContactEditorDialog({
               </span>
             </span>
           </label>
+          {contact && onViewDetails && (
+            <div className="pt-1 border-t flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>Need to check audience memberships, email subscriptions, or remove a send block?</span>
+              <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs shrink-0" onClick={onViewDetails} data-testid="button-editor-view-details">
+                View full contact details
+              </Button>
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>

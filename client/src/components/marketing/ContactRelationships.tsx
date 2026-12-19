@@ -13,6 +13,14 @@ import ContactChangeHistory from "./ContactChangeHistory";
 
 interface Note { id: string; body: string; authorName: string; createdAt: string; updatedAt: string }
 interface Membership { id: string; name: string; kind: string; type: string; member: boolean; email?: string; entryId?: string; rules?: unknown; sourceUrl?: string | null }
+interface EmailStatus {
+  email: string | null;
+  emailOptOut: boolean;
+  emailOptOutSource: string | null;
+  emailOptOutAt: string | null;
+  suppressions: Array<{ id: string; email: string; reason: string; source: string | null; notes: string | null; createdAt: string }>;
+  subscriptions: Array<{ id: string; name: string; isTransactional: boolean; status: "subscribed" | "opted_out"; optedOutAt: string | null }>;
+}
 
 function describeRules(rules: any): string {
   const conditions = Array.isArray(rules) ? rules : rules?.conditions ?? [];
@@ -47,12 +55,15 @@ function Relationships({ contactId, name, onDeleted, onRestored, restorationHeld
     queryFn: () => contactManagementRequest(context, `${base}/notes`), enabled: !contactDeleted });
   const audiences = useQuery<Membership[]>({ queryKey: ["/api/marketing-contacts", context, contactId, "audiences"],
     queryFn: () => contactManagementRequest(context, `${base}/audiences`), enabled: !contactDeleted });
+  const emailStatus = useQuery<EmailStatus>({ queryKey: ["/api/marketing-contacts", context, contactId, "email-status"],
+    queryFn: () => contactManagementRequest(context, `${base}/email-status`), enabled: !contactDeleted });
   const mutation = useMutation({
     mutationFn: (action: { url: string; method: string; data?: unknown; close?: boolean }) =>
       contactManagementRequest(context, action.url, action.method, action.data),
     onSuccess: (_, action) => {
       if (getContactManagementScope() !== context) return;
       for (const prefix of contactManagementQueryPrefixes) client.invalidateQueries({ queryKey: [prefix] });
+      client.invalidateQueries({ queryKey: ["/api/email-suppressions"] });
       if (action.url.includes("/notes")) { setBody(""); setEditing(null); setDeleteNote(null); }
       if (action.close) { setContactDeleted(true); setDeleting(false); onDeleted(); }
       if (action.url === `${base}/restore`) { setContactDeleted(false); setRestoring(false); setRestoreConfirmation(""); setRestoredHere(true); onRestored?.(); }
@@ -116,6 +127,68 @@ function Relationships({ contactId, name, onDeleted, onRestored, restorationHeld
       {canManage && <Button size="sm" variant="outline" onClick={() => setAddAudience(!addAudience)}>{addAudience ? "Cancel" : "Add to audience"}</Button>}
       {addAudience && <div className="space-y-2">{!available.length ? <p className="text-sm">No other locally managed audiences available.</p> : available.map(a =>
         <div className="flex items-center justify-between gap-2" key={`${a.kind}:${a.id}`}><span className="text-sm">{a.name} · {a.type}</span><Button size="sm" disabled={mutation.isPending} onClick={() => membershipAction(a, "add")}>Add</Button></div>)}</div>}
+    </section>
+    <section className="space-y-2" aria-label="Email subscriptions and blocks">
+      <h3 className="text-sm font-semibold">Email subscriptions &amp; blocks</h3>
+      {emailStatus.isLoading ? <p className="text-xs text-muted-foreground">Loading email status…</p> : emailStatus.isError ? (
+        <p role="alert" className="text-xs text-destructive">Could not load email status. <Button variant="link" size="sm" onClick={() => emailStatus.refetch()}>Retry</Button></p>
+      ) : emailStatus.data && (
+        <div className="space-y-2">
+          {emailStatus.data.emailOptOut && (
+            <div className="rounded border border-amber-300/70 bg-amber-50 dark:bg-amber-950/30 p-2.5 text-xs text-amber-900 dark:text-amber-200">
+              {emailStatus.data.emailOptOutSource === "recovery_hold"
+                ? "Contact has a recovery hold and is blocked from commercial email until reviewed."
+                : `Contact is opted out of email${emailStatus.data.emailOptOutSource ? ` (${emailStatus.data.emailOptOutSource})` : ""}.`}
+            </div>
+          )}
+          {(emailStatus.data.suppressions ?? []).length > 0 ? (
+            <div className="space-y-1.5">
+              {(emailStatus.data.suppressions ?? []).map(s => (
+                <div key={s.id} className="rounded border border-red-300/70 bg-red-50/70 dark:bg-red-950/30 p-2.5 flex items-center justify-between gap-2" data-testid={`contact-suppression-${s.id}`}>
+                  <div className="text-xs space-y-0.5">
+                    <p className="font-medium text-red-900 dark:text-red-200">
+                      Blocked from sending · <span className="capitalize">{s.reason.replace(/_/g, " ")}</span>
+                    </p>
+                    <p className="text-red-800/80 dark:text-red-300/80">
+                      {s.source ? `Source: ${s.source} · ` : ""}{new Date(s.createdAt).toLocaleDateString()}
+                      {s.notes ? ` · ${s.notes}` : ""}
+                    </p>
+                  </div>
+                  {canManage && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ url: `${base}/suppressions/${s.id}`, method: "DELETE" })}
+                      data-testid={`button-remove-suppression-${s.id}`}
+                    >
+                      Remove block
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">No active send blocks (suppressions) for this address.</p>
+          )}
+          {(emailStatus.data.subscriptions ?? []).length > 0 && (
+            <div className="space-y-1 pt-1">
+              <p className="text-xs font-medium text-muted-foreground">Email categories</p>
+              <div className="flex flex-wrap gap-1.5">
+                {(emailStatus.data.subscriptions ?? []).map(sub => (
+                  <Badge
+                    key={sub.id}
+                    variant="outline"
+                    className={sub.status === "opted_out" ? "text-xs text-amber-700 border-amber-300" : "text-xs text-green-700 border-green-300"}
+                  >
+                    {sub.name}: {sub.status === "opted_out" ? "Opted out" : "Subscribed"}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
     {mutation.isError && <p role="alert" className="text-sm text-destructive">{mutation.error.message}</p>}
     <ContactChangeHistory contactId={contactId} context={context} />
