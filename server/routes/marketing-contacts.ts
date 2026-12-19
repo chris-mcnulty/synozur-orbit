@@ -54,7 +54,12 @@ import { previewKnownMailboxes, confirmKnownMailboxes } from "../services/bulk-k
 import { activeContact, findManagedContact, savePerson, validatePerson } from "../services/contact-management";
 import { registerContactManagement } from "./contact-management";
 import { contactChangeActor } from "../services/contact-change-history";
-import { contactEngagementCondition, contactEngagementProjection, type EngagementStatus } from "../services/contact-engagement-service";
+import {
+  contactEngagementCondition,
+  contactEngagementProjection,
+  getTenantEngagementPolicy,
+  type EngagementStatus,
+} from "../services/contact-engagement-service";
 
 // ---------------------------------------------------------------------------
 // Sales context (single contact table: memberships live on prospects.contactId)
@@ -522,6 +527,8 @@ export function registerMarketingContactsRoutes(app: Express) {
       return res.status(400).json({ error: "Choose a valid subscription, import hold or contact view filter." });
     }
 
+    const engagementPolicy = await getTenantEngagementPolicy(ctx.tenantDomain);
+
     const conditions: any[] = [
       eq(marketingContacts.tenantDomain, ctx.tenantDomain),
       activeContact,
@@ -531,7 +538,7 @@ export function registerMarketingContactsRoutes(app: Express) {
     if (origin) conditions.push(eq(marketingContacts.source, origin));
     if (marketingContact === "marketing") conditions.push(eq(marketingContacts.isMarketingContact, true));
     if (marketingContact === "non_marketing") conditions.push(eq(marketingContacts.isMarketingContact, false));
-    if (engagement) conditions.push(contactEngagementCondition(engagement as EngagementStatus));
+    if (engagement) conditions.push(contactEngagementCondition(engagement as EngagementStatus, engagementPolicy));
     if (q) {
       const pattern = `%${q.replace(/%/g, "\\%")}%`;
       conditions.push(
@@ -571,7 +578,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         emailOptOutAt: marketingContacts.emailOptOutAt,
         emailOptOutSource: marketingContacts.emailOptOutSource,
         protectionSummary: contactProtectionProjection(),
-        engagement: contactEngagementProjection(),
+        engagement: contactEngagementProjection(engagementPolicy),
         createdAt: marketingContacts.createdAt,
         updatedAt: marketingContacts.updatedAt,
       })
@@ -921,6 +928,7 @@ export function registerMarketingContactsRoutes(app: Express) {
     // registered later in this module.
     if (req.params.id === "segments") return next();
     const ctx = await getRequestContext(req);
+    const engagementPolicy = await getTenantEngagementPolicy(ctx.tenantDomain);
 
     const [contact] = await db
       .select({
@@ -942,7 +950,7 @@ export function registerMarketingContactsRoutes(app: Express) {
         emailOptOut: marketingContacts.emailOptOut,
         emailOptOutAt: marketingContacts.emailOptOutAt,
         emailOptOutSource: marketingContacts.emailOptOutSource,
-        engagement: contactEngagementProjection(),
+        engagement: contactEngagementProjection(engagementPolicy),
         createdAt: marketingContacts.createdAt,
         updatedAt: marketingContacts.updatedAt,
       })

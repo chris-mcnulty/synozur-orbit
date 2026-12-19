@@ -58,6 +58,8 @@ import {
   classifyEngagement,
   evaluateContactEngagement,
   extractHubspotUnengagedSignal,
+  getTenantEngagementPolicy,
+  resolveTenantEngagementSettings,
 } from "../contact-engagement-service";
 import { registerMarketingContactsRoutes } from "../../routes/marketing-contacts";
 import { evaluateSegmentRule } from "../segment-evaluation-service";
@@ -102,6 +104,36 @@ describe("contact engagement classifier — pure rules", () => {
     expect(reEngaged.source).toBe("orbit");
     expect(reEngaged.hubspotUnengaged).toBe(true);
   });
+
+  it("resolves tenant engagement settings with safe fallbacks to 180 days / 5 deliveries", () => {
+    expect(resolveTenantEngagementSettings(null)).toEqual({
+      windowDays: 180,
+      minDelivered: 5,
+      defaultExcludeUnengaged: false,
+      defaultMarketingContactsOnly: false,
+    });
+    expect(resolveTenantEngagementSettings({
+      engagementWindowDays: 45,
+      engagementMinDelivered: 3,
+      defaultExcludeUnengaged: true,
+      defaultMarketingContactsOnly: true,
+    })).toEqual({
+      windowDays: 45,
+      minDelivered: 3,
+      defaultExcludeUnengaged: true,
+      defaultMarketingContactsOnly: true,
+    });
+    // Out-of-range values fall back safely
+    expect(resolveTenantEngagementSettings({
+      engagementWindowDays: 0,
+      engagementMinDelivered: 500,
+    })).toEqual({
+      windowDays: 180,
+      minDelivered: 5,
+      defaultExcludeUnengaged: false,
+      defaultMarketingContactsOnly: false,
+    });
+  });
 });
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -144,6 +176,9 @@ describe.skipIf(!process.env.DATABASE_URL)("marketing contact & engagement contr
     await client.query(
       readFileSync("migrations/0134_marketing_contact_and_engagement_controls.sql", "utf8")
         .replaceAll("record_contact_change()", "pg_temp.record_contact_change()"),
+    );
+    await client.query(
+      readFileSync("migrations/0135_tenant_engagement_settings.sql", "utf8"),
     );
   });
 
@@ -374,5 +409,126 @@ describe.skipIf(!process.env.DATABASE_URL)("marketing contact & engagement contr
       delete process.env.REPLIT_CONNECTORS_HOSTNAME;
       delete process.env.REPL_IDENTITY;
     }
+  });
+
+  it("applies tenant-configured engagement thresholds across contact list, detail, segments, and send-time exclusions", async () => {
+    // Default 180d / 5 deliveries classifies unengaged-orbit (5 deliveries in 180d, first 200d ago) as unengaged.
+    // Raise min_delivered to 6 and tighten window to 90 days:
+    //  - unengaged-orbit only has 3 deliveries in the last 90 days (90d, 60d, 30d) -> becomes "unknown"
+    //  - Add a new contact with 3 deliveries over 100 days (100d, 50d, 20d) -> stays "unknown" at 6, becomes "unengaged" at 90d / 2!
+    await client.query(`
+      UPDATE pg_temp.tenants
+      SET engagement_window_days = 90,
+          engagement_min_delivered = 6,
+          default_exclude_unengaged = true,
+          default_marketing_contacts_only = true
+      WHERE domain = 'standalone.test';
+    `);
+
+    const policy = await getTenantEngagementPolicy("standalone.test", state.db);
+    expect(policy).toEqual({
+      windowDays: 90,
+      minDelivered: 6,
+      defaultExcludeUnengaged: true,
+      defaultMarketingContactsOnly: true,
+    });
+
+    const server = app();
+
+    // 1) Contact list & detail reflect the stricter 90d / 6 threshold: unengaged-orbit is no longer unengaged.
+    const unengagedList = await request(server).get("/api/marketing-contacts?engagement=unengaged");
+    expect(unengagedList.status).toBe(200);
+    expect(unengagedList.body.data.map((c: any) => c.id)).toEqual(["unengaged-hs"]);
+
+    const detailRes = await request(server).get("/api/marketing-contacts/unengaged-orbit");
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.engagement).toMatchObject({
+      status: "unknown",
+      nativeStatus: "unknown",
+      windowDays: 90,
+      minDelivered: 6,
+    });
+
+    // 2) Modern and legacy segment evaluation both respect 90d / 6
+    const modernUnengaged = await evaluateSegmentRule("standalone.test", {
+      logic: "AND",
+      conditions: [{ type: "field", field: "engagementStatus", operator: "eq", value: "unengaged" }],
+    });
+    expect(modernUnengaged).toEqual(["unengaged-hs"]);
+
+    const legacyUnengaged = await evaluateSegmentRules("standalone.test", [
+      { field: "engagementStatus", op: "eq", value: "unengaged" },
+    ]);
+    expect(legacyUnengaged.map(c => c.id)).toEqual(["unengaged-hs"]);
+
+    // 3) Lower threshold to 90d / 2 -> unengaged-orbit (3 deliveries in last 90d, first 200d ago) becomes unengaged again
+    //    and send-time exclusion uses the tenant's 90-day window in its suppression detail.
+    await client.query(`
+      UPDATE pg_temp.tenants
+      SET engagement_window_days = 90, engagement_min_delivered = 2
+      WHERE domain = 'standalone.test';
+    `);
+
+    const detailAfterLower = await request(server).get("/api/marketing-contacts/unengaged-orbit");
+    expect(detailAfterLower.body.engagement).toMatchObject({
+      status: "unengaged",
+      nativeStatus: "unengaged",
+      windowDays: 90,
+      minDelivered: 2,
+    });
+
+    const [email] = await state.db.select().from(
+      (await import("@shared/schema")).generatedEmails,
+    );
+    const queued = await dispatchEmailSend({
+      tenantDomain: "standalone.test",
+      marketId: "market-1",
+      email,
+      listId: "list-all",
+      createdBy: "operator-1",
+      baseUrl: "https://app.example.test",
+      excludeUnengaged: true,
+      marketingContactsOnly: false,
+    });
+
+    process.env.REPLIT_CONNECTORS_HOSTNAME = "connectors.test";
+    process.env.REPL_IDENTITY = "test-identity";
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      items: [{ settings: { api_key: "SG.test", from_email: "news@standalone.test" } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+
+    try {
+      await deliverEmailSend({
+        tenantDomain: "standalone.test",
+        marketId: "market-1",
+        email,
+        listId: "list-all",
+        createdBy: "operator-1",
+        baseUrl: "https://app.example.test",
+        excludeUnengaged: true,
+        marketingContactsOnly: false,
+      }, queued.send.id);
+
+      const rows = await state.db.select().from(emailSendRecipients)
+        .where(eq(emailSendRecipients.sendId, queued.send.id));
+      const orbitSuppressed = rows.find((r: any) => r.email === "unengaged@example.test");
+      expect(orbitSuppressed?.status).toBe("suppressed");
+      expect(orbitSuppressed?.suppressionReason).toBe("unengaged_contact");
+      expect(orbitSuppressed?.errorMessage).toContain("last 90 days");
+    } finally {
+      globalThis.fetch = origFetch;
+      delete process.env.REPLIT_CONNECTORS_HOSTNAME;
+      delete process.env.REPL_IDENTITY;
+    }
+
+    // 4) Missing tenant falls back safely to 180d / 5 deliveries
+    const fallbackPolicy = await getTenantEngagementPolicy("missing.test", state.db);
+    expect(fallbackPolicy).toEqual({
+      windowDays: 180,
+      minDelivered: 5,
+      defaultExcludeUnengaged: false,
+      defaultMarketingContactsOnly: false,
+    });
   });
 });

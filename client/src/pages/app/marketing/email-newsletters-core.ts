@@ -112,6 +112,23 @@ export function deriveSendDialogDefaults(
   };
 }
 
+export interface SendExclusionDefaults {
+  sendExcludeUnengaged: boolean;
+  sendMarketingContactsOnly: boolean;
+}
+
+export function deriveSendExclusionDefaults(
+  tenantInfo?: {
+    defaultExcludeUnengaged?: boolean | null;
+    defaultMarketingContactsOnly?: boolean | null;
+  } | null,
+): SendExclusionDefaults {
+  return {
+    sendExcludeUnengaged: tenantInfo?.defaultExcludeUnengaged === true,
+    sendMarketingContactsOnly: tenantInfo?.defaultMarketingContactsOnly === true,
+  };
+}
+
 export interface EditDeliveryDefaults {
   senderIdentityId: string;
   audienceType: "none" | "segment" | "list";

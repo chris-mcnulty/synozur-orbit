@@ -40,7 +40,12 @@ import {
 } from "@shared/schema";
 import { eq, and, or, inArray, notInArray, ilike, isNull, isNotNull, sql, count } from "drizzle-orm";
 import { targetableContact, withContactIdentityLock } from "./contact-management";
-import { contactEngagementCondition, type EngagementStatus } from "./contact-engagement-service";
+import {
+  contactEngagementCondition,
+  getTenantEngagementPolicy,
+  type EngagementPolicyOptions,
+  type EngagementStatus,
+} from "./contact-engagement-service";
 
 // ─── Rule types ───────────────────────────────────────────────────────────────
 
@@ -111,6 +116,9 @@ export async function evaluateSegmentRule(
 
   const fieldConds = rule.conditions.filter((c): c is FieldCondition => c.type === "field");
   const eventConds = rule.conditions.filter((c): c is EventCondition => c.type === "event");
+  const engagementPolicy = fieldConds.some((c) => c.field === "engagementStatus")
+    ? await getTenantEngagementPolicy(tenantDomain)
+    : undefined;
 
   // Start with all contacts for this tenant, then apply filters.
   let candidateIds: string[] | null = null; // null = "all contacts" (lazy initialisation)
@@ -118,7 +126,7 @@ export async function evaluateSegmentRule(
   if (rule.logic === "AND") {
     // All field conditions must match → build WHERE clauses for a single query
     if (fieldConds.length > 0) {
-      const whereClauses = buildFieldWhere(tenantDomain, fieldConds, "AND");
+      const whereClauses = buildFieldWhere(tenantDomain, fieldConds, "AND", engagementPolicy);
       const rows = await db
         .select({ id: marketingContacts.id })
         .from(marketingContacts)
@@ -144,7 +152,7 @@ export async function evaluateSegmentRule(
     const allMatchIds = new Set<string>();
 
     if (fieldConds.length > 0) {
-      const whereClauses = buildFieldWhere(tenantDomain, fieldConds, "OR");
+      const whereClauses = buildFieldWhere(tenantDomain, fieldConds, "OR", engagementPolicy);
       const rows = await db
         .select({ id: marketingContacts.id })
         .from(marketingContacts)
@@ -167,10 +175,11 @@ function buildFieldWhere(
   tenantDomain: string,
   conditions: FieldCondition[],
   logic: "AND" | "OR",
+  engagementPolicy?: EngagementPolicyOptions,
 ): any {
   const clauses: any[] = [eq(marketingContacts.tenantDomain, tenantDomain), targetableContact];
 
-  const condClauses = conditions.map((cond) => buildSingleFieldClause(cond)).filter(Boolean);
+  const condClauses = conditions.map((cond) => buildSingleFieldClause(cond, engagementPolicy)).filter(Boolean);
 
   if (condClauses.length === 0) return and(...clauses);
 
@@ -181,7 +190,10 @@ function buildFieldWhere(
   }
 }
 
-function buildSingleFieldClause(cond: FieldCondition): any | null {
+function buildSingleFieldClause(
+  cond: FieldCondition,
+  engagementPolicy?: EngagementPolicyOptions,
+): any | null {
   if (cond.field === "isMarketingContact") {
     const raw = String(cond.value ?? "").trim().toLowerCase();
     const boolVal = raw === "true" || raw === "marketing" ? true
@@ -197,8 +209,8 @@ function buildSingleFieldClause(cond: FieldCondition): any | null {
     const raw = String(cond.value ?? "").trim().toLowerCase();
     if (!["engaged", "unengaged", "unknown"].includes(raw)) return null;
     const status = raw as EngagementStatus;
-    if (cond.operator === "eq") return contactEngagementCondition(status);
-    if (cond.operator === "neq") return contactEngagementCondition(status, { negate: true });
+    if (cond.operator === "eq") return contactEngagementCondition(status, engagementPolicy);
+    if (cond.operator === "neq") return contactEngagementCondition(status, { ...engagementPolicy, negate: true });
     return null;
   }
 

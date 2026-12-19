@@ -198,6 +198,11 @@ export const tenants = pgTable("tenants", {
   // Tenants can disable this globally; individual posts can override with
   // exactSchedule = true regardless of this setting.
   socialPostingJitterEnabled: boolean("social_posting_jitter_enabled").notNull().default(true),
+  // Configurable contact engagement thresholds and default send-time exclusion toggles.
+  engagementWindowDays: integer("engagement_window_days").notNull().default(180),
+  engagementMinDelivered: integer("engagement_min_delivered").notNull().default(5),
+  defaultExcludeUnengaged: boolean("default_exclude_unengaged").notNull().default(false),
+  defaultMarketingContactsOnly: boolean("default_marketing_contacts_only").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

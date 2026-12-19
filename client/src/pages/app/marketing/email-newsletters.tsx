@@ -65,6 +65,7 @@ import {
   buildSavedNewsletterSearchParams,
   deriveEditDeliveryDefaults,
   deriveSendDialogDefaults,
+  deriveSendExclusionDefaults,
   fetchSavedNewsletterDetailForContext,
   isCurrentDeliveryConfirmation,
   type DeliveryConfirmation,
@@ -788,7 +789,14 @@ export default function EmailNewslettersPage() {
     setListPage(1);
   }), []);
 
-  const { data: tenantInfo } = useQuery<{ features?: Record<string, boolean>; mailingAddress?: string | null }>({
+  const { data: tenantInfo } = useQuery<{
+    features?: Record<string, boolean>;
+    mailingAddress?: string | null;
+    engagementWindowDays?: number;
+    engagementMinDelivered?: number;
+    defaultExcludeUnengaged?: boolean;
+    defaultMarketingContactsOnly?: boolean;
+  }>({
     queryKey: ["/api/tenant/info"],
     queryFn: async () => {
       const r = await fetch("/api/tenant/info", { credentials: "include" });
@@ -2303,12 +2311,15 @@ export default function EmailNewslettersPage() {
                             setSendHubspotListId("");
                             setSendResultRows([]);
                             const defaults = deriveSendDialogDefaults(full);
+                            const exclusionDefaults = deriveSendExclusionDefaults(tenantInfo);
                             setSendDialogEmail(full);
                             setSendMode(defaults.sendMode);
                             setSendSegmentId(defaults.sendSegmentId);
                             setSendListId(defaults.sendListId);
                             setSendSenderIdentityId(defaults.sendSenderIdentityId);
                             setSendScheduleAt(defaults.sendScheduleAt);
+                            setSendExcludeUnengaged(exclusionDefaults.sendExcludeUnengaged);
+                            setSendMarketingContactsOnly(exclusionDefaults.sendMarketingContactsOnly);
                             } catch (error) {
                               if (isActionContextCurrent(context)) toast({ title: "Could not prepare newsletter", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" });
                             }
@@ -3479,7 +3490,9 @@ export default function EmailNewslettersPage() {
                       />
                       <span>
                         <strong>Exclude unengaged contacts</strong>
-                        <span className="block text-xs text-muted-foreground">Skip contacts classified as unengaged from Orbit delivery history or HubSpot signal. Never alters opt-out or hold status.</span>
+                        <span className="block text-xs text-muted-foreground">
+                          Skip contacts classified as unengaged from Orbit delivery history ({tenantInfo?.engagementMinDelivered ?? 5}+ delivered over {tenantInfo?.engagementWindowDays ?? 180} days with no clicks, replies, or form submissions) or HubSpot signal. Never alters opt-out or hold status.
+                        </span>
                       </span>
                     </label>
                     <label className="flex items-start gap-2 text-sm cursor-pointer">

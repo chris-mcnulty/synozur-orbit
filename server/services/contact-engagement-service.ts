@@ -12,22 +12,35 @@
  * "unengaged": they stay "unknown".
  */
 
-import { sql, type SQL } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
+import { tenants } from "@shared/schema";
 import {
   DEFAULT_ENGAGEMENT_MIN_DELIVERED,
   DEFAULT_ENGAGEMENT_WINDOW_DAYS,
+  MAX_ENGAGEMENT_MIN_DELIVERED,
+  MAX_ENGAGEMENT_WINDOW_DAYS,
+  MIN_ENGAGEMENT_MIN_DELIVERED,
+  MIN_ENGAGEMENT_WINDOW_DAYS,
+  resolveTenantEngagementSettings,
   type ContactEngagementSummary,
   type EngagementSource,
   type EngagementStatus,
+  type TenantEngagementSettings,
 } from "@shared/contact-engagement";
 
 export {
   DEFAULT_ENGAGEMENT_MIN_DELIVERED,
   DEFAULT_ENGAGEMENT_WINDOW_DAYS,
+  MAX_ENGAGEMENT_MIN_DELIVERED,
+  MAX_ENGAGEMENT_WINDOW_DAYS,
+  MIN_ENGAGEMENT_MIN_DELIVERED,
+  MIN_ENGAGEMENT_WINDOW_DAYS,
+  resolveTenantEngagementSettings,
   type ContactEngagementSummary,
   type EngagementSource,
   type EngagementStatus,
+  type TenantEngagementSettings,
 };
 
 export interface EngagementPolicyOptions {
@@ -48,9 +61,62 @@ export function resolveEngagementPolicy(opts?: EngagementPolicyOptions): {
   const rawWindow = opts?.windowDays ?? DEFAULT_ENGAGEMENT_WINDOW_DAYS;
   const rawMin = opts?.minDelivered ?? DEFAULT_ENGAGEMENT_MIN_DELIVERED;
   return {
-    windowDays: Number.isFinite(rawWindow) && rawWindow > 0 ? Math.floor(rawWindow) : DEFAULT_ENGAGEMENT_WINDOW_DAYS,
-    minDelivered: Number.isFinite(rawMin) && rawMin > 0 ? Math.floor(rawMin) : DEFAULT_ENGAGEMENT_MIN_DELIVERED,
+    windowDays:
+      Number.isFinite(rawWindow) &&
+      rawWindow >= MIN_ENGAGEMENT_WINDOW_DAYS &&
+      rawWindow <= MAX_ENGAGEMENT_WINDOW_DAYS
+        ? Math.floor(rawWindow)
+        : DEFAULT_ENGAGEMENT_WINDOW_DAYS,
+    minDelivered:
+      Number.isFinite(rawMin) &&
+      rawMin >= MIN_ENGAGEMENT_MIN_DELIVERED &&
+      rawMin <= MAX_ENGAGEMENT_MIN_DELIVERED
+        ? Math.floor(rawMin)
+        : DEFAULT_ENGAGEMENT_MIN_DELIVERED,
   };
+}
+
+/**
+ * Load a tenant's saved engagement thresholds and default send-time exclusion
+ * toggles, falling back safely to 180 days / 5 deliveries / false toggles if
+ * the tenant row is missing or holds out-of-range values.
+ */
+export async function getTenantEngagementPolicy(
+  tenantDomain: string,
+  executor: Partial<Pick<typeof db, "select" | "execute">> = db,
+): Promise<TenantEngagementSettings> {
+  try {
+    if (typeof executor.execute === "function") {
+      const result = await executor.execute(sql`
+        SELECT
+          engagement_window_days AS "engagementWindowDays",
+          engagement_min_delivered AS "engagementMinDelivered",
+          default_exclude_unengaged AS "defaultExcludeUnengaged",
+          default_marketing_contacts_only AS "defaultMarketingContactsOnly"
+        FROM tenants
+        WHERE domain = ${tenantDomain}
+        LIMIT 1
+      `);
+      const row = (result.rows as Array<any>)[0] ?? null;
+      return resolveTenantEngagementSettings(row);
+    }
+    if (typeof executor.select === "function") {
+      const [row] = await executor
+        .select({
+          engagementWindowDays: tenants.engagementWindowDays,
+          engagementMinDelivered: tenants.engagementMinDelivered,
+          defaultExcludeUnengaged: tenants.defaultExcludeUnengaged,
+          defaultMarketingContactsOnly: tenants.defaultMarketingContactsOnly,
+        })
+        .from(tenants)
+        .where(eq(tenants.domain, tenantDomain))
+        .limit(1);
+      return resolveTenantEngagementSettings(row ?? null);
+    }
+  } catch {
+    // Safe fallback if tenants table is unavailable in an isolated unit test
+  }
+  return resolveTenantEngagementSettings(null);
 }
 
 /**
@@ -272,7 +338,16 @@ export async function getUnengagedEmailsForSend(
   const excluded = new Map<string, { detail: string; source: EngagementSource; deliveredInWindow: number }>();
   if (!unique.length) return excluded;
 
-  const p = buildEngagementSqlParts(opts);
+  let resolvedOpts: EngagementPolicyOptions = opts ?? {};
+  if (opts?.windowDays === undefined || opts?.minDelivered === undefined) {
+    const tenantPolicy = await getTenantEngagementPolicy(tenantDomain, executor);
+    resolvedOpts = {
+      windowDays: opts?.windowDays ?? tenantPolicy.windowDays,
+      minDelivered: opts?.minDelivered ?? tenantPolicy.minDelivered,
+    };
+  }
+
+  const p = buildEngagementSqlParts(resolvedOpts);
   const emailList = sql.join(unique.map(e => sql`${e}`), sql`,`);
   const result = await executor.execute(sql`
     SELECT

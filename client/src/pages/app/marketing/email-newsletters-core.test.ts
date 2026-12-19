@@ -4,6 +4,7 @@ import {
   buildSavedNewsletterSearchParams,
   deriveEditDeliveryDefaults,
   deriveSendDialogDefaults,
+  deriveSendExclusionDefaults,
   formatDateTimeLocalInput,
   fetchSavedNewsletterDetailForContext,
   isCurrentDeliveryConfirmation,
@@ -158,6 +159,27 @@ describe("send dialog pre-population from draft defaults", () => {
       sendListId: "",
       sendSenderIdentityId: "sender-3",
       sendScheduleAt: "",
+    });
+  });
+
+  it("derives send-time exclusion toggle defaults from workspace settings", () => {
+    expect(deriveSendExclusionDefaults(undefined)).toEqual({
+      sendExcludeUnengaged: false,
+      sendMarketingContactsOnly: false,
+    });
+    expect(deriveSendExclusionDefaults({
+      defaultExcludeUnengaged: true,
+      defaultMarketingContactsOnly: false,
+    })).toEqual({
+      sendExcludeUnengaged: true,
+      sendMarketingContactsOnly: false,
+    });
+    expect(deriveSendExclusionDefaults({
+      defaultExcludeUnengaged: true,
+      defaultMarketingContactsOnly: true,
+    })).toEqual({
+      sendExcludeUnengaged: true,
+      sendMarketingContactsOnly: true,
     });
   });
 

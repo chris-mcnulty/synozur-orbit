@@ -12,6 +12,15 @@ import { normalizeToCanonicalDomain } from "../utils/url-normalization";
 import { REDIRECT_URI } from "../auth/msal-config";
 import { toPublicUser } from "../utils/public-user";
 import { markSessionAuthenticated, passwordRuleError } from "../auth/password-expiry";
+import {
+  DEFAULT_ENGAGEMENT_MIN_DELIVERED,
+  DEFAULT_ENGAGEMENT_WINDOW_DAYS,
+  MAX_ENGAGEMENT_MIN_DELIVERED,
+  MAX_ENGAGEMENT_WINDOW_DAYS,
+  MIN_ENGAGEMENT_MIN_DELIVERED,
+  MIN_ENGAGEMENT_WINDOW_DAYS,
+  resolveTenantEngagementSettings,
+} from "@shared/contact-engagement";
 
 export function registerTenantAdminRoutes(app: Express) {
   const resolveEntraConsentTenant = async (req: any, currentUser: any) => {
@@ -1026,7 +1035,16 @@ export function registerTenantAdminRoutes(app: Express) {
       
       if (!tenant) {
         const defaultFeatures = getPlanFeatures("trial");
-        return res.json({ plan: "trial", isPremium: false, features: defaultFeatures, usage: { competitorCount: 0, monthlyAnalysisCount: 0 } });
+        return res.json({
+          plan: "trial",
+          isPremium: false,
+          features: defaultFeatures,
+          engagementWindowDays: DEFAULT_ENGAGEMENT_WINDOW_DAYS,
+          engagementMinDelivered: DEFAULT_ENGAGEMENT_MIN_DELIVERED,
+          defaultExcludeUnengaged: false,
+          defaultMarketingContactsOnly: false,
+          usage: { competitorCount: 0, monthlyAnalysisCount: 0 },
+        });
       }
 
       const domain = tenant.domain;
@@ -1044,6 +1062,8 @@ export function registerTenantAdminRoutes(app: Express) {
       const manualActionUsage: Record<string, typeof manualActionRows[number]> = {};
       for (const row of manualActionRows) manualActionUsage[row.action] = row;
 
+      const engagementSettings = resolveTenantEngagementSettings(tenant);
+
       res.json({
         plan: tenant.plan,
         isPremium,
@@ -1055,6 +1075,10 @@ export function registerTenantAdminRoutes(app: Express) {
         // broken Connect button.
         linkedinDirectPublishEnabled: isLinkedInDirectPublishEnabled(),
         socialPostingJitterEnabled: tenant.socialPostingJitterEnabled ?? true,
+        engagementWindowDays: engagementSettings.windowDays,
+        engagementMinDelivered: engagementSettings.minDelivered,
+        defaultExcludeUnengaged: engagementSettings.defaultExcludeUnengaged,
+        defaultMarketingContactsOnly: engagementSettings.defaultMarketingContactsOnly,
         usage: {
           competitorCount,
           monthlyAnalysisCount,
@@ -1221,6 +1245,59 @@ export function registerTenantAdminRoutes(app: Express) {
       const { socialPostingJitterEnabled } = req.body;
       if (typeof socialPostingJitterEnabled === "boolean") {
         updateData.socialPostingJitterEnabled = socialPostingJitterEnabled;
+      }
+
+      const {
+        engagementWindowDays,
+        engagementMinDelivered,
+        defaultExcludeUnengaged,
+        defaultMarketingContactsOnly,
+      } = req.body;
+      if (engagementWindowDays !== undefined) {
+        const parsed = typeof engagementWindowDays === "number"
+          ? engagementWindowDays
+          : typeof engagementWindowDays === "string" && engagementWindowDays.trim() !== ""
+            ? Number(engagementWindowDays)
+            : NaN;
+        if (
+          !Number.isInteger(parsed) ||
+          parsed < MIN_ENGAGEMENT_WINDOW_DAYS ||
+          parsed > MAX_ENGAGEMENT_WINDOW_DAYS
+        ) {
+          return res.status(400).json({
+            error: `Engagement lookback window must be a whole number between ${MIN_ENGAGEMENT_WINDOW_DAYS} and ${MAX_ENGAGEMENT_WINDOW_DAYS} days`,
+          });
+        }
+        updateData.engagementWindowDays = parsed;
+      }
+      if (engagementMinDelivered !== undefined) {
+        const parsed = typeof engagementMinDelivered === "number"
+          ? engagementMinDelivered
+          : typeof engagementMinDelivered === "string" && engagementMinDelivered.trim() !== ""
+            ? Number(engagementMinDelivered)
+            : NaN;
+        if (
+          !Number.isInteger(parsed) ||
+          parsed < MIN_ENGAGEMENT_MIN_DELIVERED ||
+          parsed > MAX_ENGAGEMENT_MIN_DELIVERED
+        ) {
+          return res.status(400).json({
+            error: `Minimum delivered emails must be a whole number between ${MIN_ENGAGEMENT_MIN_DELIVERED} and ${MAX_ENGAGEMENT_MIN_DELIVERED}`,
+          });
+        }
+        updateData.engagementMinDelivered = parsed;
+      }
+      if (defaultExcludeUnengaged !== undefined) {
+        if (typeof defaultExcludeUnengaged !== "boolean") {
+          return res.status(400).json({ error: "defaultExcludeUnengaged must be a boolean" });
+        }
+        updateData.defaultExcludeUnengaged = defaultExcludeUnengaged;
+      }
+      if (defaultMarketingContactsOnly !== undefined) {
+        if (typeof defaultMarketingContactsOnly !== "boolean") {
+          return res.status(400).json({ error: "defaultMarketingContactsOnly must be a boolean" });
+        }
+        updateData.defaultMarketingContactsOnly = defaultMarketingContactsOnly;
       }
 
       if (Object.keys(updateData).length === 0) {

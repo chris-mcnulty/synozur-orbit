@@ -7,6 +7,7 @@ import { hasAdminAccess } from "./helpers";
 import { checkFeatureAccessAsync } from "../services/plan-policy";
 import { getOutboundReadiness, ROLLOUT_CHECKS } from "../services/hubspot-outbound-readiness";
 import { requireHubspotConsent } from "../services/hubspot-email-sync";
+import { getTenantEngagementPolicy } from "../services/contact-engagement-service";
 
 export function registerHubspotOutboundReadiness(app: Express) {
   async function context(req: Request, res: Response, admin = false) {
@@ -24,7 +25,8 @@ export function registerHubspotOutboundReadiness(app: Express) {
   app.get(base, async (req,res) => {
     try {
       const ctx = await context(req,res); if (!ctx) return;
-      const days = Number(req.query.windowDays ?? 180), min = Number(req.query.minDelivered ?? 5);
+      const policy = await getTenantEngagementPolicy(ctx.tenantDomain);
+      const days = Number(req.query.windowDays ?? policy.windowDays), min = Number(req.query.minDelivered ?? policy.minDelivered);
       if (!Number.isInteger(days) || days < 1 || days > 730 || !Number.isInteger(min) || min < 1 || min > 100) {
         return res.status(400).json({error:"Evidence window must be 1–730 days and threshold 1–100 delivered messages"});
       }

@@ -31,7 +31,11 @@ import {
 } from "@shared/schema";
 import { pullSubscriptionStatus } from "./hubspot-email-sync";
 import { targetableContact, findManagedContact, withContactIdentityLock } from "./contact-management";
-import { contactEngagementCondition, type EngagementStatus } from "./contact-engagement-service";
+import {
+  contactEngagementCondition,
+  getTenantEngagementPolicy,
+  type EngagementStatus,
+} from "./contact-engagement-service";
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for unit tests)
@@ -752,6 +756,9 @@ export async function evaluateSegmentRules(
   // Separate event-based rules — they require subquery joins.
   const seenEventTypes: string[] = [];
   const notSeenEventTypes: string[] = [];
+  const engagementPolicy = rules.some((r) => r.field === "engagementStatus")
+    ? await getTenantEngagementPolicy(tenantDomain, executor)
+    : undefined;
 
   for (const rule of rules) {
     switch (rule.field) {
@@ -834,13 +841,13 @@ export async function evaluateSegmentRules(
 
       case "engagementStatus":
         if (rule.op === "eq" && typeof rule.value === "string" && ["engaged", "unengaged", "unknown"].includes(rule.value)) {
-          conditions.push(contactEngagementCondition(rule.value as EngagementStatus));
+          conditions.push(contactEngagementCondition(rule.value as EngagementStatus, engagementPolicy));
         } else if (rule.op === "in" && Array.isArray(rule.value)) {
           const valid = (rule.value as string[]).filter((v): v is EngagementStatus => ["engaged", "unengaged", "unknown"].includes(v));
           if (valid.length === 1) {
-            conditions.push(contactEngagementCondition(valid[0]));
+            conditions.push(contactEngagementCondition(valid[0], engagementPolicy));
           } else if (valid.length > 1) {
-            const parts = valid.map(v => contactEngagementCondition(v));
+            const parts = valid.map(v => contactEngagementCondition(v, engagementPolicy));
             conditions.push(sql`(${parts.reduce((acc, c, i) => i === 0 ? c : sql`${acc} OR ${c}`, parts[0])})`);
           }
         }

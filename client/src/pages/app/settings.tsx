@@ -27,6 +27,15 @@ import { toast } from "sonner";
 import { brandVoiceHref } from "@/lib/brand-voice";
 import HubspotEmailDiagnostics from "@/components/marketing/HubspotEmailDiagnostics";
 import { PasswordRequirements, passwordProblem } from "@/components/auth/PasswordRequirements";
+import {
+  DEFAULT_ENGAGEMENT_MIN_DELIVERED,
+  DEFAULT_ENGAGEMENT_WINDOW_DAYS,
+  MAX_ENGAGEMENT_MIN_DELIVERED,
+  MAX_ENGAGEMENT_WINDOW_DAYS,
+  MIN_ENGAGEMENT_MIN_DELIVERED,
+  MIN_ENGAGEMENT_WINDOW_DAYS,
+  resolveTenantEngagementSettings,
+} from "@shared/contact-engagement";
 
 interface TeamMember {
   id: string;
@@ -62,6 +71,10 @@ interface TenantSettings {
   entraTenantId: string | null;
   entraEnabled: boolean;
   allowedAuthProviders?: string[] | null;
+  engagementWindowDays?: number | null;
+  engagementMinDelivered?: number | null;
+  defaultExcludeUnengaged?: boolean | null;
+  defaultMarketingContactsOnly?: boolean | null;
 }
 
 interface EntraConsentStatus {
@@ -375,6 +388,10 @@ export default function Settings() {
   const [brandingName, setBrandingName] = useState("");
   const [mailingAddress, setMailingAddress] = useState("");
   const [monitoringFreq, setMonitoringFreq] = useState("");
+  const [engagementWindowDays, setEngagementWindowDays] = useState<string>(String(DEFAULT_ENGAGEMENT_WINDOW_DAYS));
+  const [engagementMinDelivered, setEngagementMinDelivered] = useState<string>(String(DEFAULT_ENGAGEMENT_MIN_DELIVERED));
+  const [defaultExcludeUnengaged, setDefaultExcludeUnengaged] = useState(false);
+  const [defaultMarketingContactsOnly, setDefaultMarketingContactsOnly] = useState(false);
   
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -469,6 +486,11 @@ export default function Settings() {
       setAllowEntra(allowed.includes("entra"));
       setAllowGoogle(allowed.includes("google"));
       setAllowPassword(allowed.includes("password"));
+      const engagement = resolveTenantEngagementSettings(tenant);
+      setEngagementWindowDays(String(engagement.windowDays));
+      setEngagementMinDelivered(String(engagement.minDelivered));
+      setDefaultExcludeUnengaged(engagement.defaultExcludeUnengaged);
+      setDefaultMarketingContactsOnly(engagement.defaultMarketingContactsOnly);
     }
   }, [tenant]);
 
@@ -563,6 +585,56 @@ export default function Settings() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/tenant/settings"] });
       toast.success("Settings saved");
+    },
+    onError: (error: Error) => {
+      toast.error(error.message);
+    },
+  });
+
+  const updateEngagementSettingsMutation = useMutation({
+    mutationFn: async () => {
+      const parsedWindow = Number(engagementWindowDays.trim());
+      const parsedMin = Number(engagementMinDelivered.trim());
+      if (
+        !Number.isInteger(parsedWindow) ||
+        parsedWindow < MIN_ENGAGEMENT_WINDOW_DAYS ||
+        parsedWindow > MAX_ENGAGEMENT_WINDOW_DAYS
+      ) {
+        throw new Error(
+          `Lookback window must be a whole number between ${MIN_ENGAGEMENT_WINDOW_DAYS} and ${MAX_ENGAGEMENT_WINDOW_DAYS} days`,
+        );
+      }
+      if (
+        !Number.isInteger(parsedMin) ||
+        parsedMin < MIN_ENGAGEMENT_MIN_DELIVERED ||
+        parsedMin > MAX_ENGAGEMENT_MIN_DELIVERED
+      ) {
+        throw new Error(
+          `Minimum delivered emails must be a whole number between ${MIN_ENGAGEMENT_MIN_DELIVERED} and ${MAX_ENGAGEMENT_MIN_DELIVERED}`,
+        );
+      }
+      const res = await fetch("/api/tenant/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          engagementWindowDays: parsedWindow,
+          engagementMinDelivered: parsedMin,
+          defaultExcludeUnengaged,
+          defaultMarketingContactsOnly,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to update engagement settings");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/tenant/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/tenant/info"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/marketing-contacts"] });
+      toast.success("Engagement settings saved");
     },
     onError: (error: Error) => {
       toast.error(error.message);
@@ -840,6 +912,111 @@ export default function Settings() {
                   >
                     {updateSettingsMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                     Save Changes
+                  </Button>
+                </CardFooter>
+              </Card>
+            )}
+
+            {isAdmin && (
+              <Card data-testid="card-engagement-settings">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Send className="h-5 w-5" />
+                    Contact Engagement &amp; Email Defaults
+                  </CardTitle>
+                  <CardDescription>
+                    Customize how Orbit classifies unengaged contacts for your sending cadence and choose default recipient filters for marketing emails.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-6">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="engagement-window-days">Unengaged lookback window (days)</Label>
+                      <Input
+                        id="engagement-window-days"
+                        type="number"
+                        min={MIN_ENGAGEMENT_WINDOW_DAYS}
+                        max={MAX_ENGAGEMENT_WINDOW_DAYS}
+                        step={1}
+                        value={engagementWindowDays}
+                        onChange={(e) => setEngagementWindowDays(e.target.value)}
+                        data-testid="input-engagement-window-days"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Days of delivery history checked for clicks, replies, or form submissions ({MIN_ENGAGEMENT_WINDOW_DAYS}–{MAX_ENGAGEMENT_WINDOW_DAYS}, default {DEFAULT_ENGAGEMENT_WINDOW_DAYS}).
+                      </p>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="engagement-min-delivered">Minimum delivered emails</Label>
+                      <Input
+                        id="engagement-min-delivered"
+                        type="number"
+                        min={MIN_ENGAGEMENT_MIN_DELIVERED}
+                        max={MAX_ENGAGEMENT_MIN_DELIVERED}
+                        step={1}
+                        value={engagementMinDelivered}
+                        onChange={(e) => setEngagementMinDelivered(e.target.value)}
+                        data-testid="input-engagement-min-delivered"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Emails delivered in the lookback window with no engagement before marking a contact unengaged ({MIN_ENGAGEMENT_MIN_DELIVERED}–{MAX_ENGAGEMENT_MIN_DELIVERED}, default {DEFAULT_ENGAGEMENT_MIN_DELIVERED}).
+                      </p>
+                    </div>
+                  </div>
+                  <Separator />
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="default-exclude-unengaged">Exclude unengaged contacts by default</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Pre-check &ldquo;Exclude unengaged contacts&rdquo; when opening the newsletter send dialog. Senders can still change it per send.
+                        </p>
+                      </div>
+                      <Switch
+                        id="default-exclude-unengaged"
+                        checked={defaultExcludeUnengaged}
+                        onCheckedChange={setDefaultExcludeUnengaged}
+                        data-testid="switch-default-exclude-unengaged"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="default-marketing-contacts-only">Marketing contacts only by default</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Pre-check &ldquo;Marketing contacts only&rdquo; when opening the newsletter send dialog. Senders can still change it per send.
+                        </p>
+                      </div>
+                      <Switch
+                        id="default-marketing-contacts-only"
+                        checked={defaultMarketingContactsOnly}
+                        onCheckedChange={setDefaultMarketingContactsOnly}
+                        data-testid="switch-default-marketing-contacts-only"
+                      />
+                    </div>
+                  </div>
+                </CardContent>
+                <CardFooter className="border-t border-border px-6 py-4 flex flex-wrap items-center justify-between gap-2">
+                  <Button
+                    onClick={() => updateEngagementSettingsMutation.mutate()}
+                    disabled={updateEngagementSettingsMutation.isPending}
+                    data-testid="button-save-engagement-settings"
+                  >
+                    {updateEngagementSettingsMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                    Save Engagement Settings
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setEngagementWindowDays(String(DEFAULT_ENGAGEMENT_WINDOW_DAYS));
+                      setEngagementMinDelivered(String(DEFAULT_ENGAGEMENT_MIN_DELIVERED));
+                      setDefaultExcludeUnengaged(false);
+                      setDefaultMarketingContactsOnly(false);
+                    }}
+                    data-testid="button-reset-engagement-defaults"
+                  >
+                    Reset to defaults
                   </Button>
                 </CardFooter>
               </Card>
