@@ -66,6 +66,8 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
     );
     res.json({ ok: true, isMarketingContact, ...result });
   }));
+  const parseBoolParam = (value: unknown): boolean =>
+    value === true || value === "1" || (typeof value === "string" && value.toLowerCase() === "true");
   app.post("/api/marketing-contacts/selected-email-preview", route(async (req, res, ctx) => {
     const ids = req.body?.contactIds;
     if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string")) {
@@ -76,9 +78,11 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
     ));
     if (contacts.length !== new Set(ids).size) return res.status(409).json({ error: "Some selected contacts are no longer available. Choose the audience again." });
     const categories = Array.isArray(req.body?.categories) ? req.body.categories.filter((id: unknown) => typeof id === "string").slice(0, 20) : [];
+    const excludeUnengaged = parseBoolParam(req.query.excludeUnengaged) || parseBoolParam(req.body?.excludeUnengaged);
+    const marketingContactsOnly = parseBoolParam(req.query.marketingContactsOnly) || parseBoolParam(req.body?.marketingContactsOnly);
     res.json(await previewPeople(ctx.tenantDomain, contacts.map(c => ({
       id: c.id, contactId: c.id, name: [c.firstName, c.lastName].filter(Boolean).join(" "), email: c.email, reasons: [],
-    })), categories, undefined, true));
+    })), categories, undefined, true, { excludeUnengaged, marketingContactsOnly }));
   }));
   app.delete("/api/marketing-contacts/:id", route(async (req, res, ctx) => {
     if (req.body?.confirmName !== req.params.id) return res.status(400).json({ error: "Confirm the selected contact before deleting." });
@@ -206,7 +210,18 @@ export function registerContactManagement(app: Express, guard: (req: Request, re
   app.get("/api/audience-cleanup/:kind/:id", route(async (req, res, ctx) => {
     if (!["marketing", "legacy", "list"].includes(req.params.kind)) return res.status(400).json({ error: "Unknown audience type" });
     const categories = typeof req.query.categories === "string" ? req.query.categories.split(",").filter(Boolean).slice(0, 20) : [];
-    res.json(await previewAudience(ctx.tenantDomain, ctx.marketId, req.params.kind as AudienceKind, req.params.id, categories, undefined, req.query.forSend === "1"));
+    const excludeUnengaged = parseBoolParam(req.query.excludeUnengaged);
+    const marketingContactsOnly = parseBoolParam(req.query.marketingContactsOnly);
+    res.json(await previewAudience(
+      ctx.tenantDomain,
+      ctx.marketId,
+      req.params.kind as AudienceKind,
+      req.params.id,
+      categories,
+      undefined,
+      req.query.forSend === "1",
+      { excludeUnengaged, marketingContactsOnly },
+    ));
   }));
   app.post("/api/audience-cleanup/:kind/:id", route(async (req, res, ctx) => {
     await admin(req.session.userId!);

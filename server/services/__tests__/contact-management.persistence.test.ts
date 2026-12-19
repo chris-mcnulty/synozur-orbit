@@ -68,6 +68,8 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
     await client.query(readFileSync("migrations/0120_contact_list_address_history.sql", "utf8")
       .replaceAll("record_contact_change()", "pg_temp.record_contact_change()")
       .replaceAll("record_recipient_address_change()", "pg_temp.record_recipient_address_change()"));
+    await client.query(readFileSync("migrations/0134_marketing_contact_and_engagement_controls.sql", "utf8")
+      .replaceAll("record_contact_change()", "pg_temp.record_contact_change()"));
     const tables = await client.query(`SELECT relname FROM pg_class WHERE relnamespace=pg_my_temp_schema() AND relkind='r'`);
     expect(tables.rows.length).toBe(22);
   });
@@ -550,5 +552,56 @@ describe.skipIf(!process.env.DATABASE_URL)("practical contacts — isolated Post
     const before = (await client.query("SELECT * FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0];
     expect((await request(app()).post(`${base}/friend/restore`).send({ confirmName: "Old friend" })).status).toBe(409);
     expect((await client.query("SELECT * FROM pg_temp.marketing_contacts WHERE id='friend'")).rows[0]).toEqual(before);
+  });
+  it("reports skipped unengaged and non-marketing counts in pre-send audience previews without double-counting", async () => {
+    // Seed engagement & marketing-contact states on the two otherwise-usable static members:
+    // - 'friend' is non-marketing AND flagged unengaged in HubSpot metadata
+    // - 'soft' is marketing AND flagged unengaged in HubSpot metadata
+    // - 'optout' is already hard-blocked (opted out) and also non-marketing; must NOT be counted as filter-skipped
+    await client.query(`
+      UPDATE pg_temp.marketing_contacts
+        SET is_marketing_contact = false,
+            metadata = '{"hubspotSourceSnapshot":{"unengaged":true}}'::jsonb
+        WHERE id = 'friend';
+      UPDATE pg_temp.marketing_contacts
+        SET is_marketing_contact = true,
+            metadata = '{"hubspotSourceSnapshot":{"unengaged":true}}'::jsonb
+        WHERE id = 'soft';
+      UPDATE pg_temp.marketing_contacts
+        SET is_marketing_contact = false
+        WHERE id = 'optout';
+    `);
+
+    const baseline = await request(app()).get("/api/audience-cleanup/marketing/static?forSend=1");
+    expect(baseline.status).toBe(200);
+    expect(baseline.body).toMatchObject({ total: 5, usable: 2, skippedNonMarketing: 0, skippedUnengaged: 0 });
+
+    const onlyMarketing = await request(app()).get("/api/audience-cleanup/marketing/static?forSend=1&marketingContactsOnly=1");
+    expect(onlyMarketing.status).toBe(200);
+    expect(onlyMarketing.body).toMatchObject({ total: 5, usable: 1, skippedNonMarketing: 1, skippedUnengaged: 0 });
+
+    const onlyEngaged = await request(app()).get("/api/audience-cleanup/marketing/static?forSend=1&excludeUnengaged=true");
+    expect(onlyEngaged.status).toBe(200);
+    expect(onlyEngaged.body).toMatchObject({ total: 5, usable: 0, skippedNonMarketing: 0, skippedUnengaged: 2 });
+
+    // Both toggles active: 'friend' counted under non-marketing (send-time precedence), 'soft' under unengaged.
+    const both = await request(app()).get("/api/audience-cleanup/marketing/static?forSend=1&marketingContactsOnly=1&excludeUnengaged=1");
+    expect(both.status).toBe(200);
+    expect(both.body).toMatchObject({ total: 5, usable: 0, skippedNonMarketing: 1, skippedUnengaged: 1 });
+
+    // Selected-contacts pre-send preview endpoint accepts query parameters too.
+    const selectedBoth = await request(app())
+      .post(`${base}/selected-email-preview?marketingContactsOnly=1&excludeUnengaged=1`)
+      .send({ contactIds: ["friend", "soft", "optout"] });
+    expect(selectedBoth.status).toBe(200);
+    expect(selectedBoth.body).toMatchObject({ total: 3, usable: 0, skippedNonMarketing: 1, skippedUnengaged: 1 });
+
+    // Recipient list preview also honors marketingContactsOnly.
+    const listPreview = await request(app()).get("/api/audience-cleanup/list/list?forSend=1&marketingContactsOnly=1");
+    expect(listPreview.status).toBe(200);
+    expect(listPreview.body).toMatchObject({ total: 3, usable: 0, skippedNonMarketing: 1, skippedUnengaged: 0 });
+
+    // Audience cleanup itself never treats reversible send filters as removable unusable members.
+    await expect(cleanAudience("a.test", "market-a", "marketing", "static", ["friend"])).rejects.toMatchObject({ status: 409 });
   });
 });

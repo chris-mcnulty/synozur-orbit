@@ -7,22 +7,68 @@ import { getTabContextSnapshot, subscribeTabContext } from "@/lib/tabContext";
 import { contactManagementRequest, contactManagementQueryPrefixes, getContactManagementScope } from "@/lib/contact-management-request";
 import { useUser } from "@/lib/userContext";
 
-interface Preview { name: string; managed: boolean; total: number; usable: number; permissionNotice: string;
-  people: Array<{ id: string; name: string; email: string | null; reasons: string[] }> }
+interface Preview {
+  name: string;
+  managed: boolean;
+  total: number;
+  usable: number;
+  skippedUnengaged?: number;
+  skippedNonMarketing?: number;
+  permissionNotice: string;
+  people: Array<{ id: string; name: string; email: string | null; reasons: string[] }>;
+}
 
-export function SelectedContactsEmailPreview({ contactIds, categories }: { contactIds: string[]; categories: string[] }) {
+function buildFilterSkipParts(
+  preview: Pick<Preview, "skippedUnengaged" | "skippedNonMarketing">,
+  excludeUnengaged: boolean,
+  marketingContactsOnly: boolean,
+): string[] {
+  const parts: string[] = [];
+  if (marketingContactsOnly) {
+    parts.push(`${preview.skippedNonMarketing ?? 0} skipped as non-marketing`);
+  }
+  if (excludeUnengaged) {
+    parts.push(`${preview.skippedUnengaged ?? 0} skipped as unengaged`);
+  }
+  return parts;
+}
+
+export function SelectedContactsEmailPreview({
+  contactIds,
+  categories,
+  excludeUnengaged = false,
+  marketingContactsOnly = false,
+}: {
+  contactIds: string[];
+  categories: string[];
+  excludeUnengaged?: boolean;
+  marketingContactsOnly?: boolean;
+}) {
   const context = useSyncExternalStore(subscribeTabContext, getContactManagementScope);
   const query = useQuery<Preview>({
-    queryKey: ["/api/audience-cleanup", context, "selection", contactIds, categories],
-    queryFn: () => contactManagementRequest(context, "/api/marketing-contacts/selected-email-preview", "POST", { contactIds, categories }),
+    queryKey: ["/api/audience-cleanup", context, "selection", contactIds, categories, excludeUnengaged, marketingContactsOnly],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (excludeUnengaged) params.set("excludeUnengaged", "1");
+      if (marketingContactsOnly) params.set("marketingContactsOnly", "1");
+      const qs = params.toString();
+      const url = `/api/marketing-contacts/selected-email-preview${qs ? `?${qs}` : ""}`;
+      return contactManagementRequest(context, url, "POST", { contactIds, categories });
+    },
     enabled: contactIds.length > 0,
   });
   if (!contactIds.length) return null;
   if (query.isLoading) return <p className="text-xs">Checking selected recipients…</p>;
   if (query.isError) return <p role="alert" className="text-xs text-destructive">Could not check selected recipients. <Button variant="link" onClick={() => query.refetch()}>Retry</Button></p>;
   if (!query.data) return null;
+  const skipParts = buildFilterSkipParts(query.data, excludeUnengaged, marketingContactsOnly);
   return <div className="space-y-1 text-xs">
     <p>{query.data.total} selected contacts · {query.data.usable} usable email recipients · {query.data.total - query.data.usable} currently unusable</p>
+    {skipParts.length > 0 && (
+      <p className="text-muted-foreground" data-testid="preview-filter-skips">
+        Send filters: {skipParts.join(" · ")}
+      </p>
+    )}
     <p className="text-muted-foreground">{query.data.permissionNotice}</p>
     <details><summary className="cursor-pointer">Review unusable selected contacts</summary>
       {query.data.people.filter(p => p.reasons.length).map(p => <p key={p.id}>{p.name} · {p.email || "No email address"} · {p.reasons.join("; ")}</p>)}
@@ -30,13 +76,41 @@ export function SelectedContactsEmailPreview({ contactIds, categories }: { conta
   </div>;
 }
 
-export default function AudienceCleanup({ kind, id, previewOnly = false, categories = [] }: {
-  kind: "marketing" | "legacy" | "list"; id: string; previewOnly?: boolean; categories?: string[];
+export default function AudienceCleanup({
+  kind,
+  id,
+  previewOnly = false,
+  categories = [],
+  excludeUnengaged = false,
+  marketingContactsOnly = false,
+}: {
+  kind: "marketing" | "legacy" | "list";
+  id: string;
+  previewOnly?: boolean;
+  categories?: string[];
+  excludeUnengaged?: boolean;
+  marketingContactsOnly?: boolean;
 }) {
   const context = useSyncExternalStore(subscribeTabContext, getContactManagementScope);
-  return <Cleanup key={`${context}:${kind}:${id}:${categories.join(",")}`} {...{ kind, id, context, previewOnly, categories }} />;
+  return <Cleanup key={`${context}:${kind}:${id}:${categories.join(",")}`} {...{ kind, id, context, previewOnly, categories, excludeUnengaged, marketingContactsOnly }} />;
 }
-function Cleanup({ kind, id, context, previewOnly, categories }: { kind: string; id: string; context: string; previewOnly: boolean; categories: string[] }) {
+function Cleanup({
+  kind,
+  id,
+  context,
+  previewOnly,
+  categories,
+  excludeUnengaged,
+  marketingContactsOnly,
+}: {
+  kind: string;
+  id: string;
+  context: string;
+  previewOnly: boolean;
+  categories: string[];
+  excludeUnengaged: boolean;
+  marketingContactsOnly: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [finished, setFinished] = useState<number | null>(null);
@@ -45,8 +119,16 @@ function Cleanup({ kind, id, context, previewOnly, categories }: { kind: string;
   const canManage = ["Domain Admin", "Global Admin"].includes(user?.role ?? "");
   const url = `/api/audience-cleanup/${kind}/${id}`;
   const query = useQuery<Preview>({
-    queryKey: ["/api/audience-cleanup", context, kind, id, categories, previewOnly],
-    queryFn: () => contactManagementRequest(context, `${url}?forSend=${previewOnly ? "1" : "0"}&categories=${encodeURIComponent(categories.join(","))}`),
+    queryKey: ["/api/audience-cleanup", context, kind, id, categories, previewOnly, excludeUnengaged, marketingContactsOnly],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        forSend: previewOnly ? "1" : "0",
+        categories: categories.join(","),
+      });
+      if (excludeUnengaged) params.set("excludeUnengaged", "1");
+      if (marketingContactsOnly) params.set("marketingContactsOnly", "1");
+      return contactManagementRequest(context, `${url}?${params.toString()}`);
+    },
     staleTime: 0,
   });
   const mutation = useMutation({
@@ -62,8 +144,14 @@ function Cleanup({ kind, id, context, previewOnly, categories }: { kind: string;
   const preview = query.data;
   if (!preview) return null;
   const unusable = preview.people.filter(p => p.reasons.length);
+  const skipParts = buildFilterSkipParts(preview, excludeUnengaged, marketingContactsOnly);
   return <div className="space-y-2 text-xs">
     <p><strong>{preview.total}</strong> total members · <strong>{preview.usable}</strong> usable email recipients · <strong>{unusable.length}</strong> currently unusable</p>
+    {skipParts.length > 0 && (
+      <p className="text-muted-foreground" data-testid="preview-filter-skips">
+        Send filters: {skipParts.join(" · ")}
+      </p>
+    )}
     <p className="text-muted-foreground">{preview.permissionNotice}</p>
     {finished !== null && <p role="status">{finished} memberships removed. Contacts and other audiences were not deleted.</p>}
     {!previewOnly && <Button variant="outline" size="sm" onClick={() => { setFinished(null); setSelected(unusable.map(p => p.id)); setOpen(true); }}>Review unusable email recipients</Button>}

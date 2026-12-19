@@ -5,9 +5,14 @@ import { evaluateSegmentRules, type SegmentRule } from "./marketing-contact-serv
 import { importedDeliveryReasons } from "./contact-import-protection-service";
 import { activeContact } from "./contact-management";
 import { setContactChangeActor, type ContactChangeActor } from "./contact-change-history";
+import { getNonMarketingEmailsForSend, getUnengagedEmailsForSend } from "./contact-engagement-service";
 
 export type AudienceKind = "marketing" | "legacy" | "list";
 export interface AudiencePerson { id: string; contactId: string | null; name: string; email: string | null; reasons: string[] }
+export interface SendPreviewFilters {
+  excludeUnengaged?: boolean;
+  marketingContactsOnly?: boolean;
+}
 const fail = (message: string, status = 400): never => { throw Object.assign(new Error(message), { status }); };
 
 export async function lifecycleAddressRestrictions(tenant: string, emails: string[], executor: Pick<typeof db, "execute"> = db) {
@@ -64,7 +69,16 @@ export async function addressRestrictions(tenant: string, emails: string[], cate
   return reasons;
 }
 
-export async function previewAudience(tenant: string, market: string, kind: AudienceKind, id: string, categoryIds: string[] = [], executor: Pick<typeof db, "select" | "execute"> = db, forSend = false) {
+export async function previewAudience(
+  tenant: string,
+  market: string,
+  kind: AudienceKind,
+  id: string,
+  categoryIds: string[] = [],
+  executor: Pick<typeof db, "select" | "execute"> = db,
+  forSend = false,
+  sendFilters?: SendPreviewFilters,
+) {
   const audience = await audienceDefinition(tenant, market, kind, id, executor);
   let people: AudiencePerson[];
   if (kind === "list") {
@@ -97,7 +111,7 @@ export async function previewAudience(tenant: string, market: string, kind: Audi
   }
   if (people.length > 10000) fail("This audience exceeds the 10,000-member preview limit. Split it before cleanup.", 422);
   return { name: audience.name, managed: audience.source === "hubspot_list", source: audience.source ?? kind,
-    ...await previewPeople(tenant, people, categoryIds, executor, forSend) };
+    ...await previewPeople(tenant, people, categoryIds, executor, forSend, sendFilters) };
 }
 
 // Inline Send-dialog previews run over an HTTP GET; checking thousands of
@@ -106,8 +120,14 @@ export async function previewAudience(tenant: string, market: string, kind: Audi
 // run the full live per-recipient consent check in the background send worker.
 const INLINE_HUBSPOT_PREVIEW_MAX = 200;
 
-export async function previewPeople(tenant: string, people: AudiencePerson[], categoryIds: string[] = [],
-  executor: Pick<typeof db, "execute"> = db, forSend = false) {
+export async function previewPeople(
+  tenant: string,
+  people: AudiencePerson[],
+  categoryIds: string[] = [],
+  executor: Pick<typeof db, "execute"> = db,
+  forSend = false,
+  sendFilters?: SendPreviewFilters,
+) {
   const blocks = await addressRestrictions(tenant, people.flatMap(p => p.email ? [p.email] : []), categoryIds, executor);
   let permissionNotice = "Email availability is not permission. Category consent and delivery protections are checked again before sending.";
   if (forSend) {
@@ -118,7 +138,7 @@ export async function previewPeople(tenant: string, people: AudiencePerson[], ca
         WHERE tenant_domain=${tenant} AND id=${categoryIds[0]} AND is_enabled=true`);
       if (!category.rows.length) fail("Select an available email category.", 409);
       const categoryName = String(category.rows[0].name);
-      const candidates = people.flatMap(p => p.email && !blocks.has(p.email.toLowerCase()) ? [p.email.toLowerCase()] : []);
+      const candidates = people.flatMap(p => p.email && !blocks.has(p.email.trim().toLowerCase()) ? [p.email.trim().toLowerCase()] : []);
       if (candidates.length > INLINE_HUBSPOT_PREVIEW_MAX) {
         const { storage } = await import("../storage");
         const conn = await storage.getHubspotConnection(tenant);
@@ -134,9 +154,53 @@ export async function previewPeople(tenant: string, people: AudiencePerson[], ca
       }
     }
   }
-  for (const person of people) person.reasons = [...new Set([...person.reasons,
-    ...(!person.email ? ["No email address"] : blocks.get(person.email.toLowerCase()) ?? [])])];
-  return { total: people.length, usable: people.filter(p => !p.reasons.length).length, people, permissionNotice };
+  for (const person of people) {
+    const normalized = person.email?.trim().toLowerCase();
+    person.reasons = [...new Set([...person.reasons,
+      ...(!normalized ? ["No email address"] : blocks.get(normalized) ?? [])])];
+  }
+  let skippedNonMarketing = 0;
+  let skippedUnengaged = 0;
+  if (sendFilters?.marketingContactsOnly) {
+    const remaining = people
+      .filter(p => !p.reasons.length && p.email)
+      .map(p => p.email!.trim().toLowerCase());
+    if (remaining.length) {
+      const nonMarketing = await getNonMarketingEmailsForSend(tenant, remaining, executor);
+      for (const person of people) {
+        if (person.reasons.length || !person.email) continue;
+        const detail = nonMarketing.get(person.email.trim().toLowerCase());
+        if (detail) {
+          person.reasons = [...person.reasons, detail];
+          skippedNonMarketing += 1;
+        }
+      }
+    }
+  }
+  if (sendFilters?.excludeUnengaged) {
+    const remaining = people
+      .filter(p => !p.reasons.length && p.email)
+      .map(p => p.email!.trim().toLowerCase());
+    if (remaining.length) {
+      const unengaged = await getUnengagedEmailsForSend(tenant, remaining, undefined, executor);
+      for (const person of people) {
+        if (person.reasons.length || !person.email) continue;
+        const match = unengaged.get(person.email.trim().toLowerCase());
+        if (match) {
+          person.reasons = [...person.reasons, match.detail];
+          skippedUnengaged += 1;
+        }
+      }
+    }
+  }
+  return {
+    total: people.length,
+    usable: people.filter(p => !p.reasons.length).length,
+    skippedUnengaged,
+    skippedNonMarketing,
+    people,
+    permissionNotice,
+  };
 }
 
 export async function cleanAudience(tenant: string, market: string, kind: AudienceKind, id: string, ids: string[], actor?: ContactChangeActor) {

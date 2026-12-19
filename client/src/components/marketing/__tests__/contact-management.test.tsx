@@ -145,4 +145,63 @@ describe("contact management controls and context safety", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByRole("button", { name: "Review unusable email recipients" });
   });
+  it("updates pre-send audience preview live when excludeUnengaged and marketingContactsOnly toggle", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const parsed = new URL(url, "http://localhost");
+      const exUnengaged = parsed.searchParams.get("excludeUnengaged") === "1";
+      const mktOnly = parsed.searchParams.get("marketingContactsOnly") === "1";
+      const skippedNonMarketing = mktOnly ? 1 : 0;
+      const skippedUnengaged = exUnengaged ? 2 : 0;
+      return json({
+        ...preview,
+        total: 5,
+        usable: 5 - skippedNonMarketing - skippedUnengaged,
+        skippedNonMarketing,
+        skippedUnengaged,
+        people: preview.people,
+      });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <AudienceCleanup kind="marketing" id="static" previewOnly excludeUnengaged={false} marketingContactsOnly={false} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("total members", { exact: false });
+    expect(screen.queryByTestId("preview-filter-skips")).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <AudienceCleanup kind="marketing" id="static" previewOnly excludeUnengaged={true} marketingContactsOnly={true} />
+      </QueryClientProvider>,
+    );
+    const skips = await screen.findByTestId("preview-filter-skips");
+    expect(skips.textContent).toContain("1 skipped as non-marketing");
+    expect(skips.textContent).toContain("2 skipped as unengaged");
+    expect(fetchMock.mock.calls.some(([url]) =>
+      String(url).includes("excludeUnengaged=1") && String(url).includes("marketingContactsOnly=1"),
+    )).toBe(true);
+  });
+  it("passes excludeUnengaged and marketingContactsOnly query params for selected-contacts pre-send preview", async () => {
+    fetchMock.mockResolvedValueOnce(json({
+      ...preview,
+      total: 3,
+      usable: 1,
+      skippedNonMarketing: 1,
+      skippedUnengaged: 1,
+    }));
+    mount(
+      <SelectedContactsEmailPreview
+        contactIds={["one", "two", "three"]}
+        categories={[]}
+        excludeUnengaged={true}
+        marketingContactsOnly={true}
+      />,
+    );
+    const skips = await screen.findByTestId("preview-filter-skips");
+    expect(skips.textContent).toContain("1 skipped as non-marketing");
+    expect(skips.textContent).toContain("1 skipped as unengaged");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("excludeUnengaged=1");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("marketingContactsOnly=1");
+  });
 });

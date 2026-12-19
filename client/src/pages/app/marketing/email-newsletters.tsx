@@ -3412,10 +3412,10 @@ export default function EmailNewslettersPage() {
                     <p className="text-xs text-muted-foreground mt-1">Leave blank to send immediately. Scheduled sends queue up and dispatch automatically.</p>
                   </div>
                   <ProspectCheckBanner listId={sendListId} />
-                  {sendMode === "list" && sendListId && <AudienceCleanup kind="list" id={sendListId} categories={sendSubscriptionTypeIds} previewOnly />}
-                  {sendMode === "contacts" && <SelectedContactsEmailPreview contactIds={pickedRecipientIds} categories={sendSubscriptionTypeIds} />}
-                  {sendMode === "segment" && sendSegmentId && <AudienceCleanup kind="marketing" id={sendSegmentId} categories={sendSubscriptionTypeIds} previewOnly />}
-                  {sendMode === "hubspot" && hubspotAudienceLists.find(l => l.listId === sendHubspotListId)?.linkedSegment?.id && <AudienceCleanup kind="marketing" id={hubspotAudienceLists.find(l => l.listId === sendHubspotListId)!.linkedSegment!.id} categories={sendSubscriptionTypeIds} previewOnly />}
+                  {sendMode === "list" && sendListId && <AudienceCleanup kind="list" id={sendListId} categories={sendSubscriptionTypeIds} excludeUnengaged={sendExcludeUnengaged} marketingContactsOnly={sendMarketingContactsOnly} previewOnly />}
+                  {sendMode === "contacts" && <SelectedContactsEmailPreview contactIds={pickedRecipientIds} categories={sendSubscriptionTypeIds} excludeUnengaged={sendExcludeUnengaged} marketingContactsOnly={sendMarketingContactsOnly} />}
+                  {sendMode === "segment" && sendSegmentId && <AudienceCleanup kind="marketing" id={sendSegmentId} categories={sendSubscriptionTypeIds} excludeUnengaged={sendExcludeUnengaged} marketingContactsOnly={sendMarketingContactsOnly} previewOnly />}
+                  {sendMode === "hubspot" && hubspotAudienceLists.find(l => l.listId === sendHubspotListId)?.linkedSegment?.id && <AudienceCleanup kind="marketing" id={hubspotAudienceLists.find(l => l.listId === sendHubspotListId)!.linkedSegment!.id} categories={sendSubscriptionTypeIds} excludeUnengaged={sendExcludeUnengaged} marketingContactsOnly={sendMarketingContactsOnly} previewOnly />}
                     <div className="space-y-2 pt-1 border-t">
                       <Label className="text-xs uppercase tracking-wide text-muted-foreground">From address</Label>
                       <select
